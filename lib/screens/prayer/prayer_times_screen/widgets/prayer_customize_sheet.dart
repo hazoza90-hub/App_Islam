@@ -14,7 +14,7 @@ class PrayerCustomizeSheet extends StatefulWidget {
   final Future<void> Function(String soundName) onPreviewReminder;
   final Future<void> Function(String soundId) onPreviewIqama;
   final Future<void> Function(PrayerCustomization config) onSave;
-  final Future<void> Function() onResetDefault;
+  final Future<String?> Function() onResetDefault;
 
   const PrayerCustomizeSheet({
     super.key,
@@ -57,9 +57,7 @@ class _PrayerCustomizeSheetState extends State<PrayerCustomizeSheet> {
         ? Colors.white.withValues(alpha: 0.07)
         : Colors.black.withValues(alpha: 0.07);
 
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Container(
+    return Container(
         constraints: BoxConstraints(maxHeight: screenH * 0.92),
         margin: const EdgeInsets.fromLTRB(10, 0, 10, 10),
         decoration: BoxDecoration(
@@ -85,7 +83,7 @@ class _PrayerCustomizeSheetState extends State<PrayerCustomizeSheet> {
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                 child: Column(
                   children: [
-                    // â”€â”€ ط§ظ„ظ…ط¤ط°ظ† â”€â”€
+                    // المؤذن
                     _SectionCard(
                       isDark: isDark,
                       cardBg: cardBg,
@@ -110,7 +108,7 @@ class _PrayerCustomizeSheetState extends State<PrayerCustomizeSheet> {
 
                     const SizedBox(height: 12),
 
-                    // â”€â”€ ط§ظ„ط£ط°ط§ظ† â”€â”€
+                    // الأذان
                     _SectionCard(
                       isDark: isDark,
                       cardBg: cardBg,
@@ -131,7 +129,7 @@ class _PrayerCustomizeSheetState extends State<PrayerCustomizeSheet> {
 
                     const SizedBox(height: 12),
 
-                    // â”€â”€ ط§ظ„طھظ†ط¨ظٹظ‡ â”€â”€
+                    // التنبيه
                     _SectionCard(
                       isDark: isDark,
                       cardBg: cardBg,
@@ -200,7 +198,7 @@ class _PrayerCustomizeSheetState extends State<PrayerCustomizeSheet> {
 
                     const SizedBox(height: 12),
 
-                    // â”€â”€ ط§ظ„ط¥ظ‚ط§ظ…ط© â”€â”€
+                    // الإقامة
                     _SectionCard(
                       isDark: isDark,
                       cardBg: cardBg,
@@ -252,7 +250,8 @@ class _PrayerCustomizeSheetState extends State<PrayerCustomizeSheet> {
                                   ? config.iqamaSound
                                   : iqamaCatalog.first.id,
                               items: {
-                                for (final s in iqamaCatalog) s.id: s.name
+                                for (final s in iqamaCatalog)
+                                  s.id: context.tr.t(s.name),
                               },
                               onChanged: (v) async {
                                 setState(() =>
@@ -271,8 +270,14 @@ class _PrayerCustomizeSheetState extends State<PrayerCustomizeSheet> {
                       resetLabel: context.tr.resetToDefault,
                       saveLabel: context.tr.saveCustomization,
                       onReset: () async {
-                        await widget.onResetDefault();
-                        setState(() => config = PrayerCustomization.defaults());
+                        final resetMuezzin = await widget.onResetDefault();
+                        if (!mounted) return;
+                        setState(() {
+                          config = PrayerCustomization.defaults();
+                          if (resetMuezzin != null) {
+                            _muezzinName = resetMuezzin;
+                          }
+                        });
                       },
                       onSave: () => widget.onSave(config),
                     ),
@@ -283,14 +288,11 @@ class _PrayerCustomizeSheetState extends State<PrayerCustomizeSheet> {
             ),
           ],
         ),
-      ),
-    );
+      );
   }
 }
 
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-// âœ… ط§ظ„ظ‡ظٹط¯ط±
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
+// الهيدر
 class _Header extends StatelessWidget {
   final PrayerRow row;
   final Color gold;
@@ -316,7 +318,7 @@ class _Header extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // ط´ط±ظٹط· ط§ظ„ط³ط­ط¨
+          // شريط السحب
           Container(
             width: 38,
             height: 4,
@@ -328,7 +330,7 @@ class _Header extends StatelessWidget {
           const SizedBox(height: 16),
           Row(
             children: [
-              // ط£ظٹظ‚ظˆظ†ط© ط§ظ„طµظ„ط§ط©
+              // أيقونة الصلاة
               Container(
                 width: 50,
                 height: 50,
@@ -379,7 +381,7 @@ class _Header extends StatelessWidget {
                   ],
                 ),
               ),
-              // ط´ط§ط±ط© ط§ظ„طھط®طµظٹطµ
+              // شارة التخصيص
               Container(
                 padding: const EdgeInsets.symmetric(
                     horizontal: 10, vertical: 5),
@@ -390,7 +392,7 @@ class _Header extends StatelessWidget {
                   Border.all(color: gold.withValues(alpha: 0.2)),
                 ),
                 child: Text(
-                  'تخصيص',
+                  context.tr.customize,
                   style: GoogleFonts.cairo(
                     fontSize: 11,
                     color: gold,
@@ -406,9 +408,7 @@ class _Header extends StatelessWidget {
   }
 }
 
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-// âœ… ط¨ط·ط§ظ‚ط© ط§ظ„ظ‚ط³ظ…
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
+// بطاقة القسم
 class _SectionCard extends StatelessWidget {
   final bool isDark;
   final Color cardBg;
@@ -439,7 +439,7 @@ class _SectionCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // ط¹ظ†ظˆط§ظ† ط§ظ„ظ‚ط³ظ…
+          // عنوان القسم
           Padding(
             padding:
             const EdgeInsets.fromLTRB(14, 12, 14, 10),
@@ -466,7 +466,7 @@ class _SectionCard extends StatelessWidget {
             ),
           ),
           Divider(height: 1, color: divColor),
-          // ط§ظ„ظ…ط­طھظˆظ‰
+          // المحتوى
           Padding(
             padding: const EdgeInsets.all(14),
             child: child,
@@ -477,9 +477,7 @@ class _SectionCard extends StatelessWidget {
   }
 }
 
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-// âœ… طµظپ ط§ظ„ظ…ط¤ط°ظ†
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
+// صف المؤذن
 class _MuezzinRow extends StatelessWidget {
   final String name;
   final Color gold;
@@ -502,7 +500,7 @@ class _MuezzinRow extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // âœ… ط§ط³ظ… ط§ظ„ظ…ط¤ط°ظ† ظƒط§ظ…ظ„ط§ظ‹ ظپظٹ ط³ط·ط± ظ…ظ†ظپطµظ„
+        // اسم المؤذن كاملاً في سطر منفصل
         Row(
           children: [
             Container(
@@ -525,14 +523,14 @@ class _MuezzinRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'المؤذن الحالي',
+                    context.tr.currentMuezzin,
                     style: GoogleFonts.cairo(
                       fontSize: 10,
                       color: subColor,
                     ),
                   ),
                   const SizedBox(height: 2),
-                  // âœ… ط§ط³ظ… ط§ظ„ظ…ط¤ط°ظ† ظƒط§ظ…ظ„ط§ظ‹ ط¨ط¯ظˆظ† overflow
+                  // اسم المؤذن كاملاً بدون overflow
                   Text(
                     name,
                     style: GoogleFonts.cairo(
@@ -541,7 +539,7 @@ class _MuezzinRow extends StatelessWidget {
                       fontSize: 13,
                       height: 1.3,
                     ),
-                    // âœ… ظٹظƒط³ط± ط§ظ„ط³ط·ط± ط¥ط°ط§ ط§ط­طھط§ط¬
+                    // يكسر السطر إذا احتاج
                     softWrap: true,
                     maxLines: 3,
                     overflow: TextOverflow.visible,
@@ -554,7 +552,7 @@ class _MuezzinRow extends StatelessWidget {
 
         const SizedBox(height: 12),
 
-        // âœ… ط²ط± ط§ظ„طھط؛ظٹظٹط± ظپظٹ ط³ط·ط± ظ…ظ†ظپطµظ„ ط¨ط¹ط±ط¶ ظƒط§ظ…ظ„
+        // زر التغيير في سطر منفصل بعرض كامل
         SizedBox(
           width: double.infinity,
           child: GestureDetector(
@@ -601,9 +599,7 @@ class _MuezzinRow extends StatelessWidget {
   }
 }
 
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-// âœ… طµظپ طھط¨ط¯ظٹظ„
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
+// صف تبديل
 class _ToggleRow extends StatelessWidget {
   final String label;
   final bool value;
@@ -650,7 +646,7 @@ class _ToggleRow extends StatelessWidget {
                   ),
                   const SizedBox(width: 5),
                   Text(
-                    value ? 'مفعّل' : 'معطّل',
+                    value ? context.tr.statusEnabled : context.tr.statusDisabled,
                     style: GoogleFonts.cairo(
                       fontSize: 11,
                       color: value ? Colors.green : subColor,
@@ -665,7 +661,7 @@ class _ToggleRow extends StatelessWidget {
           scale: 0.88,
           child: Switch(
             value: value,
-            activeColor: activeColor,
+            activeThumbColor: activeColor,
             onChanged: onChanged,
           ),
         ),
@@ -674,9 +670,7 @@ class _ToggleRow extends StatelessWidget {
   }
 }
 
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-// âœ… طµظپ Dropdown - ط¨ط¯ظˆظ† overflow
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
+// صف Dropdown بدون overflow
 class _DropRow<T> extends StatelessWidget {
   final String label;
   final bool isDark;
@@ -793,9 +787,7 @@ class _DropRow<T> extends StatelessWidget {
   }
 }
 
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-// âœ… ط§ظ„ط£ط²ط±ط§ط±
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
+// الأزرار
 class _Buttons extends StatelessWidget {
   final Color gold;
   final String resetLabel;
@@ -815,7 +807,7 @@ class _Buttons extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        // ط²ط± ط¥ط¹ط§ط¯ط© ط§ظ„ط¶ط¨ط·
+        // زر إعادة الضبط
         Expanded(
           child: OutlinedButton.icon(
             style: OutlinedButton.styleFrom(
@@ -838,7 +830,7 @@ class _Buttons extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 10),
-        // ط²ط± ط§ظ„ط­ظپط¸
+        // زر الحفظ
         Expanded(
           flex: 2,
           child: Container(

@@ -1,6 +1,4 @@
-﻿import 'dart:io';
-
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:just_audio/just_audio.dart';
 
@@ -86,12 +84,13 @@ class _MuezzinListScreenState extends State<MuezzinListScreen> {
       _isDownloading[m.id] = false;
       _isDownloaded[m.id] = path != null;
     });
+    final localizedName = context.tr.t(m.name);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
           path != null
-              ? context.tr.downloadSuccess(m.name)
-              : context.tr.downloadFailed(m.name),
+              ? context.tr.downloadSuccess(localizedName)
+              : context.tr.downloadFailed(localizedName),
           style: GoogleFonts.cairo(),
         ),
         backgroundColor: path != null ? Colors.green : Colors.red,
@@ -107,8 +106,9 @@ class _MuezzinListScreenState extends State<MuezzinListScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-            context.tr.deleteSuccess(m.name),
-            style: GoogleFonts.cairo()),
+          context.tr.deleteSuccess(context.tr.t(m.name)),
+          style: GoogleFonts.cairo(),
+        ),
         backgroundColor: Colors.orange,
       ),
     );
@@ -173,7 +173,7 @@ class _MuezzinListScreenState extends State<MuezzinListScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          context.tr.setAsDefaultSuccess(m.name),
+          context.tr.setAsDefaultSuccess(context.tr.t(m.name)),
           style: GoogleFonts.cairo(),
         ),
         backgroundColor: _gold,
@@ -211,7 +211,7 @@ class _MuezzinListScreenState extends State<MuezzinListScreen> {
         elevation: 0,
         centerTitle: true,
         title: Text(
-          widget.categoryName,
+          context.tr.t(widget.categoryName),
           style: GoogleFonts.cairo(
             fontWeight: FontWeight.bold,
             fontSize: 22,

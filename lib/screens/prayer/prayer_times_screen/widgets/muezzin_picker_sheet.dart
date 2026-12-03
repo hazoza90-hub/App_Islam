@@ -131,7 +131,7 @@ class MuezzinPickerSheet extends StatelessWidget {
                           ),
                           const SizedBox(width: 8),
                           Text(
-                            it.categoryName,
+                            context.tr.t(it.categoryName),
                             style: GoogleFonts.cairo(
                               color: gold,
                               fontWeight: FontWeight.bold,

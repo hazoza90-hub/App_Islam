@@ -2,6 +2,7 @@ package com.example.appislam
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import io.flutter.embedding.android.FlutterActivity
@@ -20,7 +21,16 @@ class MainActivity : FlutterActivity() {
 
         createAllNotificationChannels()
         DailyRescheduleManager.scheduleDailyReschedule(this)
-        NativePrayerScheduler.scheduleAll(this)
+
+        val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+        val adhanEnabled = prefs.getBoolean("flutter.adhan_enabled", false)
+        val fullScheduleSaved = prefs.getBoolean("flutter.full_schedule_saved", false)
+        val needsUpdate = prefs.getBoolean("flutter.prayer_schedule_needs_update", false)
+        if (adhanEnabled && fullScheduleSaved && !needsUpdate &&
+            PrayerTimesScheduleStorage.loadSchedule(this).isNotEmpty()
+        ) {
+            NativePrayerScheduler.scheduleAll(this)
+        }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
@@ -153,6 +163,7 @@ class MainActivity : FlutterActivity() {
     private fun parsePrayerCustomization(map: Map<String, Any>): PrayerCustomizationData {
         return PrayerCustomizationData(
             time = (map["time"] as Number).toLong(),
+            adhanEnabled = (map["adhanEnabled"] as? Boolean) ?: true,
             muezzinSound = (map["muezzinSound"] as? String) ?: "makkah",
             muezzinLocalPath = map["muezzinLocalPath"] as? String,
             reminderEnabled = (map["reminderEnabled"] as? Boolean) ?: false,
@@ -167,43 +178,17 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun createAllNotificationChannels() {
+        AdhanPlaybackService.ensureNotificationChannels(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = getSystemService(NotificationManager::class.java)
-            val channels = listOf(
-                NotificationChannel(
-                    "adhan_native_channel",
-                    "الأذان",
-                    NotificationManager.IMPORTANCE_HIGH
-                ).apply {
-                    description = "تنبيهات الأذان"
-                    setBypassDnd(true)
-                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
-                },
-                NotificationChannel(
-                    "reminder_channel",
-                    "التنبيه القبلي للصلاة",
-                    NotificationManager.IMPORTANCE_HIGH
-                ).apply {
-                    description = "تنبيه قبل موعد الأذان بدقائق"
-                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
-                },
-                NotificationChannel(
-                    "iqama_channel",
-                    "الإقامة",
-                    NotificationManager.IMPORTANCE_HIGH
-                ).apply {
-                    description = "تنبيه إقامة الصلاة"
-                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
-                },
-                NotificationChannel(
-                    "salawat_channel",
-                    "الصلاة على النبي ﷺ",
-                    NotificationManager.IMPORTANCE_HIGH
-                ).apply {
-                    description = "تنبيهات التذكير بالصلاة على النبي ﷺ"
-                }
-            )
-            channels.forEach { manager.createNotificationChannel(it) }
+            val salawatChannel = NotificationChannel(
+                "salawat_channel",
+                "الصلاة على النبي ﷺ",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "تنبيهات التذكير بالصلاة على النبي ﷺ"
+            }
+            manager.createNotificationChannel(salawatChannel)
         }
     }
 

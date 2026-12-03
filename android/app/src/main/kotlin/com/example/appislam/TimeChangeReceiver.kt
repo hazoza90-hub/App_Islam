@@ -22,11 +22,13 @@ class TimeChangeReceiver : BroadcastReceiver() {
             .apply()
 
         try {
-            if (prefs.getBoolean("flutter.adhan_enabled", false)) {
+            if (action == Intent.ACTION_DATE_CHANGED &&
+                prefs.getBoolean("flutter.adhan_enabled", false)
+            ) {
                 NativePrayerScheduler.scheduleAll(context)
             }
             DailyRescheduleManager.scheduleDailyReschedule(context)
-            Log.d("TimeChangeReceiver", "Prayer alarms refreshed for $action")
+            Log.d("TimeChangeReceiver", "Handled $action (needs_update=true)")
         } catch (error: Exception) {
             Log.e("TimeChangeReceiver", "Unable to refresh prayer alarms", error)
         }

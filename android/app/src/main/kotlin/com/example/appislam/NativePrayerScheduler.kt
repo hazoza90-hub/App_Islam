@@ -12,6 +12,15 @@ object NativePrayerScheduler {
         return BASE_REQUEST_CODE + (dayIndex * 5) + prayerIndex + (type * 1000)
     }
 
+    private fun hasUpcomingEvent(customization: PrayerCustomizationData, now: Long): Boolean {
+        if (customization.time > now) return true
+        if (customization.iqamaEnabled && customization.iqamaDelay > 0) {
+            val iqamaTime = customization.time + (customization.iqamaDelay * 60_000L)
+            if (iqamaTime > now) return true
+        }
+        return false
+    }
+
     fun scheduleAll(context: Context) {
         val schedule = PrayerTimesScheduleStorage.loadSchedule(context)
         if (schedule.isEmpty()) {
@@ -29,11 +38,11 @@ object NativePrayerScheduler {
 
         val now = System.currentTimeMillis()
         val futureDays = schedule.filter { day ->
-            day.fajr.time > now ||
-                day.dhuhr.time > now ||
-                day.asr.time > now ||
-                day.maghrib.time > now ||
-                day.isha.time > now
+            hasUpcomingEvent(day.fajr, now) ||
+                hasUpcomingEvent(day.dhuhr, now) ||
+                hasUpcomingEvent(day.asr, now) ||
+                hasUpcomingEvent(day.maghrib, now) ||
+                hasUpcomingEvent(day.isha, now)
         }.take(MAX_SCHEDULE_DAYS)
 
         if (futureDays.isEmpty()) {
@@ -75,11 +84,11 @@ object NativePrayerScheduler {
         )
 
         prayers.forEach { (prayerIndex, prayerName, customization) ->
-            if (customization.time > now) {
-                val adhanCode = generateRequestCode(dayIndex, prayerIndex, 0)
-                val reminderCode = generateRequestCode(dayIndex, prayerIndex, 1)
-                val iqamaCode = generateRequestCode(dayIndex, prayerIndex, 2)
+            val adhanCode = generateRequestCode(dayIndex, prayerIndex, 0)
+            val reminderCode = generateRequestCode(dayIndex, prayerIndex, 1)
+            val iqamaCode = generateRequestCode(dayIndex, prayerIndex, 2)
 
+            if (customization.adhanEnabled && customization.time > now) {
                 val adhanScheduled = AlarmScheduler.scheduleAdhan(
                     context = context,
                     triggerAtMillis = customization.time,
@@ -92,38 +101,38 @@ object NativePrayerScheduler {
                 if (adhanScheduled) {
                     count++
                 }
+            }
 
-                if (customization.reminderEnabled && customization.reminderOffset > 0) {
-                    val reminderTime = customization.time - (customization.reminderOffset * 60 * 1000L)
-                    if (reminderTime > now) {
-                        if (AlarmScheduler.scheduleReminder(
-                                context = context,
-                                triggerAtMillis = reminderTime,
-                                prayerName = prayerName,
-                                requestCode = reminderCode,
-                                soundName = customization.reminderSound,
-                                localPath = customization.reminderLocalPath
-                            )
-                        ) {
-                            count++
-                        }
+            if (customization.reminderEnabled && customization.reminderOffset > 0) {
+                val reminderTime = customization.time - (customization.reminderOffset * 60_000L)
+                if (reminderTime > now) {
+                    if (AlarmScheduler.scheduleReminder(
+                            context = context,
+                            triggerAtMillis = reminderTime,
+                            prayerName = prayerName,
+                            requestCode = reminderCode,
+                            soundName = customization.reminderSound,
+                            localPath = customization.reminderLocalPath
+                        )
+                    ) {
+                        count++
                     }
                 }
+            }
 
-                if (customization.iqamaEnabled && customization.iqamaDelay > 0) {
-                    val iqamaTime = customization.time + (customization.iqamaDelay * 60 * 1000L)
-                    if (iqamaTime > now) {
-                        if (AlarmScheduler.scheduleIqama(
-                                context = context,
-                                triggerAtMillis = iqamaTime,
-                                prayerName = prayerName,
-                                requestCode = iqamaCode,
-                                soundName = customization.iqamaSound,
-                                localPath = customization.iqamaLocalPath
-                            )
-                        ) {
-                            count++
-                        }
+            if (customization.iqamaEnabled && customization.iqamaDelay > 0) {
+                val iqamaTime = customization.time + (customization.iqamaDelay * 60_000L)
+                if (iqamaTime > now) {
+                    if (AlarmScheduler.scheduleIqama(
+                            context = context,
+                            triggerAtMillis = iqamaTime,
+                            prayerName = prayerName,
+                            requestCode = iqamaCode,
+                            soundName = customization.iqamaSound,
+                            localPath = customization.iqamaLocalPath
+                        )
+                    ) {
+                        count++
                     }
                 }
             }
@@ -132,9 +141,7 @@ object NativePrayerScheduler {
     }
 
     fun cancelAll(context: Context) {
-        val prefs = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
-        val daysCount = prefs.getInt("flutter.scheduled_days_count", MAX_SCHEDULE_DAYS)
-        for (dayIndex in 0 until daysCount) {
+        for (dayIndex in 0 until MAX_SCHEDULE_DAYS) {
             for (prayerIndex in 0 until 5) {
                 for (type in 0 until 3) {
                     val code = generateRequestCode(dayIndex, prayerIndex, type)

@@ -1,27 +1,22 @@
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:intl/intl.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 
 import '../../../languages/app_localizations.dart';
+import '../../../services/native_adhan_bridge.dart';
+import '../../../services/prayer_schedule_service.dart';
 import 'widgets/radio_widget.dart';
 import '../features/prayer_os/presentation/screens/prayer_os_screen.dart';
 import '../more/controllers/prayer_times_controller.dart';
 import '../more/data/iqama_catalog.dart';
 import '../more/data/muezzin_catalog.dart';
 import '../more/services/adahn_audio_services.dart';
-import '../more/services/adahn_notification.dart';
 import '../more/services/muazzin_store.dart';
-import '../../../services/native_adhan_bridge.dart';
 import '../core/prayer_time_core.dart';
 
 import '../adhan_player_screen/adhan_player_screen.dart';
@@ -74,7 +69,6 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
   bool _loading = true;
   bool _adhanEnabled = false;
   bool _isWaitingForSettingsReturn = false;
-  String _currentCalculationMethod = 'umm_al_qura';
   final AudioPlayer _previewPlayer = AudioPlayer();
 
   MuezzinInfo? _defaultMuezzin;
@@ -90,13 +84,13 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
   PrayerTimesController? _boundController;
   String _lastControllerSignature = '';
   bool _syncInProgress = false;
-  bool _scheduleRunInProgress = false;
 
+  final ValueNotifier<String> _remainingNotifier = ValueNotifier<String>(
+    '--:--',
+  );
   Timer? _tick;
 
-  // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
   // Lifecycle
-  // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
 
   @override
   void initState() {
@@ -104,7 +98,6 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     WidgetsBinding.instance.addObserver(this);
     onApplyCalculationMethod = widget.onApplyCalculationMethod;
     _bootstrap();
-    _checkScheduleNeedsUpdate();
   }
 
   @override
@@ -112,6 +105,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     WidgetsBinding.instance.removeObserver(this);
     _boundController?.removeListener(_onControllerChanged);
     _tick?.cancel();
+    _remainingNotifier.dispose();
     _previewPlayer.dispose();
     super.dispose();
   }
@@ -125,10 +119,10 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
       _boundController = controller;
       _boundController!.addListener(_onControllerChanged);
     }
-    // ظ‡ط°ظ‡ ط§ظ„ط¯ط§ظ„ط© طھط¹ظ…ظ„ طھظ„ظ‚ط§ط¦ظٹط§ظ‹ ظپظˆط±ط§ظ‹ ط¹ظ†ط¯ طھط؛ظٹظٹط± ظ„ط؛ط© ط§ظ„طھط·ط¨ظٹظ‚
+    // إعادة بناء الصفوف عند تغيير لغة التطبيق
     if (!_loading && _rows.isNotEmpty) {
       setState(() {
-        _buildPrayerRows(); // ط£ط¹ط¯ ط¨ظ†ط§ط، ط§ظ„طµظ„ظˆط§طھ ط¨ط§ظ„ظ„ط؛ط© ط§ظ„ط¬ط¯ظٹط¯ط©
+        _buildPrayerRows();
       });
     }
   }
@@ -196,15 +190,12 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     );
     _timeZoneId = controller.timeZoneId;
     _prayerDate = controller.prayerDate;
-    _currentCalculationMethod = controller.calculationMethod;
     _buildPrayerRows();
     if (mounted) setState(() {});
     if (_adhanEnabled) unawaited(_checkAndCompleteScheduling());
   }
 
-  // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-  // All business logic methods unchanged
-  // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
+  // Business logic
 
   String _iqamaSoundUrl(String soundId) {
     final sound = iqamaCatalog.firstWhere(
@@ -214,50 +205,18 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     return sound.url;
   }
 
-  Future<String?> _downloadIqamaSoundIfNeeded(String soundId) async {
-    try {
-      final dir = await getApplicationDocumentsDirectory();
-      final soundsDir = Directory('${dir.path}/iqama_sounds');
-      if (!await soundsDir.exists()) {
-        await soundsDir.create(recursive: true);
-      }
-      final filePath = '${soundsDir.path}/$soundId.mp3';
-      final file = File(filePath);
-      if (await file.exists()) return file.path;
-      final url = _iqamaSoundUrl(soundId);
-      debugPrint('Downloading iqama sound from: $url');
-      final response = await http.get(Uri.parse(url));
-      if (response.statusCode == 200) {
-        await file.writeAsBytes(response.bodyBytes);
-        return file.path;
-      } else {
-        debugPrint('Failed to download iqama: ${response.statusCode}');
-        return null;
-      }
-    } catch (e) {
-      debugPrint('Iqama download error: $e');
-      return null;
-    }
-  }
-
-  Future<String?> _getIqamaLocalPath(String prayerKey, String soundId) async {
-    final prefs = await SharedPreferences.getInstance();
-    final savedPathKey = 'prayer_${prayerKey}_iqama_local_path';
-    final savedPath = prefs.getString(savedPathKey);
-    if (savedPath != null && File(savedPath).existsSync()) return savedPath;
-    final downloadedPath = await _downloadIqamaSoundIfNeeded(soundId);
-    if (downloadedPath != null) {
-      await prefs.setString(savedPathKey, downloadedPath);
-      return downloadedPath;
-    }
-    return null;
-  }
-
   Future<void> _previewIqamaSound(String soundId) async {
     try {
-      final url = _iqamaSoundUrl(soundId);
       await _previewPlayer.stop();
-      await _previewPlayer.setUrl(url);
+      if (soundId == 'iqama1') {
+        await _previewPlayer.setAsset('assets/audio/iqama1.mp3');
+      } else {
+        try {
+          await _previewPlayer.setUrl(_iqamaSoundUrl(soundId));
+        } catch (_) {
+          await _previewPlayer.setAsset('assets/audio/iqama1.mp3');
+        }
+      }
       await _previewPlayer.play();
     } catch (e) {
       debugPrint('Preview iqama error: $e');
@@ -268,54 +227,18 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     return 'https://raw.githubusercontent.com/hozifa460/islamic-audios/main/tazkeer_salat/$soundName.mp3';
   }
 
-  Future<String?> _downloadReminderSoundIfNeeded(String soundName) async {
-    try {
-      final dir = await getApplicationDocumentsDirectory();
-      final soundsDir = Directory('${dir.path}/prayer_reminder_sounds');
-      if (!await soundsDir.exists()) {
-        await soundsDir.create(recursive: true);
-      }
-      final filePath = '${soundsDir.path}/$soundName.mp3';
-      final file = File(filePath);
-      if (await file.exists()) return file.path;
-      final url = _reminderSoundUrl(soundName);
-      debugPrint('Downloading reminder sound from: $url');
-      final response = await http.get(Uri.parse(url));
-      if (response.statusCode == 200) {
-        await file.writeAsBytes(response.bodyBytes);
-        return file.path;
-      } else {
-        debugPrint('Failed to download reminder sound: ${response.statusCode}');
-        return null;
-      }
-    } catch (e) {
-      debugPrint('Reminder sound download error: $e');
-      return null;
-    }
-  }
-
-  Future<String?> _getReminderLocalPath(
-    String prayerKey,
-    String soundName,
-  ) async {
-    final prefs = await SharedPreferences.getInstance();
-    final savedPathKey = 'prayer_${prayerKey}_reminder_local_path';
-    final savedPath = prefs.getString(savedPathKey);
-    if (savedPath != null && File(savedPath).existsSync()) return savedPath;
-    final downloadedPath = await _downloadReminderSoundIfNeeded(soundName);
-    if (downloadedPath != null) {
-      await prefs.setString(savedPathKey, downloadedPath);
-      return downloadedPath;
-    }
-    return null;
-  }
-
   Future<void> _previewReminderSound(String soundName) async {
     try {
-      final url = _reminderSoundUrl(soundName);
-      debugPrint('Trying preview reminder sound url: $url');
       await _previewPlayer.stop();
-      await _previewPlayer.setUrl(url);
+      if (soundName == 'hayalaaslah' || soundName == 'prayfajr') {
+        await _previewPlayer.setAsset('assets/audio/$soundName.mp3');
+      } else {
+        try {
+          await _previewPlayer.setUrl(_reminderSoundUrl(soundName));
+        } catch (_) {
+          await _previewPlayer.setAsset('assets/audio/hayalaaslah.mp3');
+        }
+      }
       await _previewPlayer.play();
     } catch (e) {
       debugPrint('Preview sound error for $soundName: $e');
@@ -341,68 +264,23 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     debugPrint('✅ Quick save: $key');
   }
 
-  void _scheduleInBackground() {
-    if (_scheduleRunInProgress) return;
-    _scheduleRunInProgress = true;
-    Future(() async {
-      debugPrint('🔄 Background scheduling started...');
-      final prefs = await SharedPreferences.getInstance();
-      try {
-        for (final key in const ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha']) {
-          final config = _customizationFor(key);
-          if (config.reminderEnabled) {
-            final path = await _downloadReminderSoundIfNeeded(
-              config.reminderSound,
-            );
-            if (path != null) {
-              await prefs.setString('prayer_${key}_reminder_local_path', path);
-            }
-          }
-          if (config.iqamaEnabled) {
-            final path = await _downloadIqamaSoundIfNeeded(config.iqamaSound);
-            if (path != null) {
-              await prefs.setString('prayer_${key}_iqama_local_path', path);
-            }
-          }
-        }
-        final schedule = await _calculateNext14DaysWithCustomization();
-        if (schedule.isNotEmpty) {
-          await NativeAdhanBridge.savePrayerSchedule(schedule: schedule);
-          await prefs.setBool('full_schedule_saved', true);
-          await prefs.remove('prayer_schedule_needs_update');
-          debugPrint('✅ Full ${schedule.length}-day schedule saved!');
-        } else {
-          await prefs.setBool('full_schedule_saved', false);
-          debugPrint('⚠️ Schedule calculation failed, will retry later');
-        }
-      } catch (e) {
-        await prefs.setBool('full_schedule_saved', false);
-        debugPrint('❌ Background scheduling error: $e');
-      } finally {
-        _scheduleRunInProgress = false;
-      }
-    });
-  }
-
   bool _isPrayerUsingDefaultMuezzin(String prayerKey) {
     final effective = _effectiveForKey(prayerKey);
     final defaultM = _defaultMuezzin ?? muezzinCatalog.first.items.first;
     return effective.id == defaultM.id;
   }
 
-  /// âœ… طھط­ط¯ظٹط¯ ط·ط±ظٹظ‚ط© ط§ظ„ط­ط³ط§ط¨ ط¨ط­ط³ط¨ ط§ظ„ظ…ظˆظ‚ط¹
+  /// تهيئة الشاشة ومزامنة المواقيت والجدولة
   Future<void> _bootstrap() async {
     final prayerController = context.read<PrayerTimesController>();
     await prayerController.initialize();
     if (!mounted) return;
-    _currentCalculationMethod = prayerController.calculationMethod;
 
     await _loadDefaultAndEffective();
     if (!mounted) return;
     await _loadPrayerCustomizations();
     if (!mounted) return;
 
-    // âœ… ط§ط³طھط®ط¯ظ… ط§ظ„ط£ظˆظ‚ط§طھ ط§ظ„ظ…ط­ط³ظˆط¨ط© ط§ظ„ط¬ط¯ظٹط¯ط© ط¥ط°ط§ طھظˆظپط±طھ
     _syncFromController();
     await _loadAdhanEnabled();
     if (!mounted) return;
@@ -414,12 +292,31 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
         _refreshPrayerData();
         return;
       }
-      setState(() => _computeCurrentNext());
+      final prevCurrent = _currentIndex;
+      final prevNext = _nextIndex;
+      final prevTomorrow =
+          _nextIndex >= 0 && _nextIndex < _rows.length
+              ? _rows[_nextIndex].isTomorrow
+              : false;
+
+      _computeCurrentNext();
+      _remainingNotifier.value = _fmtRemain(_remainingToNext());
+
+      final nextTomorrow =
+          _nextIndex >= 0 && _nextIndex < _rows.length
+              ? _rows[_nextIndex].isTomorrow
+              : false;
+      if (_currentIndex != prevCurrent ||
+          _nextIndex != prevNext ||
+          nextTomorrow != prevTomorrow) {
+        setState(() {});
+      }
     });
 
     setState(() => _loading = false);
 
     if (_adhanEnabled) {
+      await _checkScheduleNeedsUpdate();
       await _checkAndCompleteScheduling();
     }
   }
@@ -441,10 +338,10 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     final needsUpdate = prefs.getBool('prayer_schedule_needs_update') ?? false;
     if (needsUpdate && _adhanEnabled) {
       debugPrint('⚠️ Schedule needs update, recalculating...');
-      await Future.delayed(const Duration(seconds: 2));
-      await _scheduleAllAdhans();
-      await prefs.remove('prayer_schedule_needs_update');
-      if (mounted) {
+      final saved = await PrayerScheduleService.rebuildAndSaveSchedule(
+        force: true,
+      );
+      if (saved && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
@@ -532,12 +429,12 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     final prefs = await SharedPreferences.getInstance();
     final hasNotification = await Permission.notification.isGranted;
     final hasExactAlarm = await Permission.scheduleExactAlarm.isGranted;
-    final downloadedOk = await _ensureSelectedMuezzinsDownloaded();
+    await _ensureSelectedMuezzinsDownloaded();
     if (!mounted) return;
-    if (hasNotification && hasExactAlarm && downloadedOk) {
+    if (hasNotification && hasExactAlarm) {
       setState(() => _adhanEnabled = true);
       await prefs.setBool('adhan_enabled', true);
-      await _scheduleAllAdhans();
+      await _rescheduleConfiguredPrayers();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -586,7 +483,6 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     setState(() => _autoReminderEnabled = value);
     await prefs.setBool('auto_reminder_enabled', value);
     if (value) {
-      await _downloadReminderSoundIfNeeded('hayalaaslah');
       for (final key in const ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha']) {
         final current = _customizationFor(key);
         if (!current.reminderEnabled) {
@@ -601,7 +497,6 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
       if (_adhanEnabled) {
         await _rescheduleConfiguredPrayers();
       }
-      // ظ„ظ„ط±ط³ط§ظ„ط© ط§ظ„ط®ط¶ط±ط§ط،
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -617,12 +512,11 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
       for (final key in const ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha']) {
         final current = _customizationFor(key);
         final updated = current.copyWith(reminderEnabled: false);
-        await _savePrayerCustomization(key, updated);
+        await _saveCustomizationQuick(key, updated);
       }
       if (_adhanEnabled) {
         await _rescheduleConfiguredPrayers();
       }
-      // ظ„ظ„ط±ط³ط§ظ„ط© ط§ظ„ط¨ط±طھظ‚ط§ظ„ظٹط© (ظپظٹ ظ‚ط³ظ… else)
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -635,7 +529,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
         );
       }
     }
-    setState(() {});
+    if (mounted) setState(() {});
   }
 
   Future<void> _toggleAutoIqama(bool value) async {
@@ -643,7 +537,6 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     setState(() => _autoIqamaEnabled = value);
     await prefs.setBool('auto_iqama_enabled', value);
     if (value) {
-      await _downloadIqamaSoundIfNeeded(iqamaCatalog.first.id);
       for (final key in const ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha']) {
         final current = _customizationFor(key);
         if (!current.iqamaEnabled) {
@@ -658,7 +551,6 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
       if (_adhanEnabled) {
         await _rescheduleConfiguredPrayers();
       }
-      // ظ„ظ„ط±ط³ط§ظ„ط© ط§ظ„ط®ط¶ط±ط§ط،
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -671,12 +563,11 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
       for (final key in const ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha']) {
         final current = _customizationFor(key);
         final updated = current.copyWith(iqamaEnabled: false);
-        await _savePrayerCustomization(key, updated);
+        await _saveCustomizationQuick(key, updated);
       }
       if (_adhanEnabled) {
         await _rescheduleConfiguredPrayers();
       }
-      // ظ„ظ„ط±ط³ط§ظ„ط© ط§ظ„ط¨ط±طھظ‚ط§ظ„ظٹط© (ظپظٹ ظ‚ط³ظ… else)
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -689,40 +580,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
         );
       }
     }
-    setState(() {});
-  }
-
-  Future<void> _savePrayerCustomization(
-    String key,
-    PrayerCustomization config,
-  ) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('prayer_${key}_adhan_enabled', config.adhanEnabled);
-    await prefs.setBool(
-      'prayer_${key}_reminder_enabled',
-      config.reminderEnabled,
-    );
-    await prefs.setInt('prayer_${key}_reminder_offset', config.reminderOffset);
-    await prefs.setString('prayer_${key}_reminder_sound', config.reminderSound);
-    await prefs.setBool('prayer_${key}_iqama_enabled', config.iqamaEnabled);
-    await prefs.setInt('prayer_${key}_iqama_delay', config.iqamaDelay);
-    await prefs.setString('prayer_${key}_iqama_sound', config.iqamaSound);
-    if (config.reminderEnabled) {
-      final localPath = await _downloadReminderSoundIfNeeded(
-        config.reminderSound,
-      );
-      if (localPath != null) {
-        await prefs.setString('prayer_${key}_reminder_local_path', localPath);
-      }
-    }
-    if (config.iqamaEnabled) {
-      final localPath = await _downloadIqamaSoundIfNeeded(config.iqamaSound);
-      if (localPath != null) {
-        await prefs.setString('prayer_${key}_iqama_local_path', localPath);
-      }
-    }
-    _prayerCustomizations[key] = config;
-    debugPrint('✅ Saved customization for $key: $config');
+    if (mounted) setState(() {});
   }
 
   void _buildPrayerRows() {
@@ -777,6 +635,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
       _currentIndex = -1;
       _nextIndex = -1;
     }
+    _remainingNotifier.value = _fmtRemain(_remainingToNext());
   }
 
   DateTime _parseTimeToday(String timeStr, DateTime now) {
@@ -820,15 +679,14 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
 
   Duration _remainingToNext() {
     if (_nextIndex < 0) return Duration.zero;
-    final now = DateTime.now();
+    final now = PrayerClock.nowAt(_timeZoneId);
     final nextRow = _rows[_nextIndex];
     var target = nextRow.dateTime;
     if (nextRow.isTomorrow == true || now.isAfter(target)) {
-      final localNow = PrayerClock.nowAt(_timeZoneId);
       final tomorrow = DateTime(
-        localNow.year,
-        localNow.month,
-        localNow.day + 1,
+        now.year,
+        now.month,
+        now.day + 1,
       );
       final tomorrowTime = _tomorrowPrayerTimes[nextRow.key] ?? nextRow.time;
       target = PrayerClock.wallTime(
@@ -844,7 +702,8 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
   String _fmtRemain(Duration d) {
     final h = d.inHours.toString().padLeft(2, '0');
     final m = (d.inMinutes % 60).toString().padLeft(2, '0');
-    return '$h:$m';
+    final s = (d.inSeconds % 60).toString().padLeft(2, '0');
+    return '$h:$m:$s';
   }
 
   MuezzinInfo _effectiveForKey(String key) {
@@ -882,6 +741,8 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     String currentMethod =
         prefs.getString('calc_method_manual') ??
         PrayerMethodCatalog.automaticKey;
+    String currentMadhab =
+        prefs.getString(PrayerMethodCatalog.madhabPrefKey) ?? 'shafi';
     if (!mounted) return;
 
     final prayerTimesController = context.read<PrayerTimesController>();
@@ -1027,9 +888,11 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                                 child: Switch(
                                   value: _autoReminderEnabled,
                                   activeThumbColor: Colors.blue,
-                                  onChanged: (bool value) {
-                                    setModalState(() {});
-                                    _toggleAutoReminder(value);
+                                  onChanged: (bool value) async {
+                                    await _toggleAutoReminder(value);
+                                    if (bottomSheetContext.mounted) {
+                                      setModalState(() {});
+                                    }
                                   },
                                 ),
                               ),
@@ -1058,9 +921,11 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                                 child: Switch(
                                   value: _autoIqamaEnabled,
                                   activeThumbColor: Colors.purple,
-                                  onChanged: (bool value) {
-                                    setModalState(() {});
-                                    _toggleAutoIqama(value);
+                                  onChanged: (bool value) async {
+                                    await _toggleAutoIqama(value);
+                                    if (bottomSheetContext.mounted) {
+                                      setModalState(() {});
+                                    }
                                   },
                                 ),
                               ),
@@ -1176,9 +1041,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                                           ],
                                         ),
                                       ),
-                                      // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-                                      // ًں•Œ ط§ظ„ط¬ط²ظٹط±ط© ط§ظ„ط¹ط±ط¨ظٹط© ظˆط§ظ„ط®ظ„ظٹط¬
-                                      // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
+                                      // الجزيرة العربية والخليج
                                       DropdownMenuItem(
                                         enabled: false,
                                         value: '__header_gulf__',
@@ -1286,9 +1149,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                                         ),
                                       ),
 
-                                      // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-                                      // ًںŒ™ ط´ظ…ط§ظ„ ط£ظپط±ظٹظ‚ظٹط§
-                                      // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
+                                      // شمال أفريقيا
                                       DropdownMenuItem(
                                         enabled: false,
                                         value: '__header_africa__',
@@ -1382,9 +1243,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                                         ),
                                       ),
 
-                                      // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-                                      // âکھï¸ڈ ط§ظ„ظ…ط´ط±ظ‚ ط§ظ„ط¹ط±ط¨ظٹ
-                                      // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
+                                      // المشرق العربي
                                       DropdownMenuItem(
                                         enabled: false,
                                         value: '__header_levant__',
@@ -1450,9 +1309,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                                         ),
                                       ),
 
-                                      // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-                                      // ًںŒچ طھط±ظƒظٹط§ ظˆط¥ظٹط±ط§ظ†
-                                      // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
+                                      // تركيا وإيران
                                       DropdownMenuItem(
                                         enabled: false,
                                         value: '__header_turkey_iran__',
@@ -1518,9 +1375,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                                         ),
                                       ),
 
-                                      // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-                                      // ًں•Œ ط¬ظ†ظˆط¨ ط¢ط³ظٹط§
-                                      // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
+                                      // جنوب آسيا
                                       DropdownMenuItem(
                                         enabled: false,
                                         value: '__header_south_asia__',
@@ -1572,9 +1427,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                                         ),
                                       ),
 
-                                      // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-                                      // ًںŒڈ ط¬ظ†ظˆط¨ ط´ط±ظ‚ ط¢ط³ظٹط§
-                                      // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
+                                      // جنوب شرق آسيا
                                       DropdownMenuItem(
                                         enabled: false,
                                         value: '__header_sea__',
@@ -1654,9 +1507,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                                         ),
                                       ),
 
-                                      // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-                                      // ًں‡ھًں‡؛ ط£ظˆط±ظˆط¨ط§
-                                      // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
+                                      // أوروبا
                                       DropdownMenuItem(
                                         enabled: false,
                                         value: '__header_europe__',
@@ -1736,9 +1587,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                                         ),
                                       ),
 
-                                      // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-                                      // ًںŒژ ط£ظ…ط±ظٹظƒط§ ظˆط£ظˆظ‚ظٹط§ظ†ظˆط³ظٹط§
-                                      // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
+                                      // أمريكا وأوقيانوسيا
                                       DropdownMenuItem(
                                         enabled: false,
                                         value: '__header_americas__',
@@ -1790,9 +1639,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                                         ),
                                       ),
 
-                                      // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-                                      // ًںŒگ ط¹ط§ظ„ظ…ظٹ
-                                      // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
+                                      // عالمي
                                       DropdownMenuItem(
                                         enabled: false,
                                         value: '__header_global__',
@@ -1870,8 +1717,6 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                                               prayerTimesController
                                                   .calculationMethod;
                                           setState(() {
-                                            _currentCalculationMethod =
-                                                resolvedMethod;
                                             _livePrayerTimes =
                                                 Map<String, String>.from(
                                                   newTimes,
@@ -1937,6 +1782,139 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                                         ),
                                       ),
                                     ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+
+                            // المذهب الفقهي لصلاة العصر
+                            Container(
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                color: cardBg,
+                                borderRadius: BorderRadius.circular(18),
+                                border: Border.all(color: borderCol),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.all(8),
+                                        decoration: BoxDecoration(
+                                          color: _gold.withValues(alpha: 0.12),
+                                          borderRadius: BorderRadius.circular(10),
+                                        ),
+                                        child: Icon(
+                                          Icons.balance_rounded,
+                                          color: _gold,
+                                          size: 20,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Text(
+                                        'المذهب الفقهي (وقت العصر)',
+                                        style: GoogleFonts.cairo(
+                                          color: textColor,
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 14,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 12),
+                                  DropdownButtonFormField<String>(
+                                    key: ValueKey<String>(currentMadhab),
+                                    isExpanded: true,
+                                    dropdownColor: bg,
+                                    initialValue: currentMadhab,
+                                    style: GoogleFonts.cairo(
+                                      color: textColor,
+                                      fontSize: 13,
+                                    ),
+                                    decoration: InputDecoration(
+                                      filled: true,
+                                      fillColor:
+                                          isDark
+                                              ? Colors.white.withValues(
+                                                alpha: 0.04,
+                                              )
+                                              : Colors.white,
+                                      contentPadding:
+                                          const EdgeInsets.symmetric(
+                                            horizontal: 14,
+                                            vertical: 10,
+                                          ),
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(12),
+                                        borderSide: BorderSide(
+                                          color: _gold.withValues(alpha: 0.15),
+                                        ),
+                                      ),
+                                      enabledBorder: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(12),
+                                        borderSide: BorderSide(
+                                          color: _gold.withValues(alpha: 0.15),
+                                        ),
+                                      ),
+                                    ),
+                                    items: [
+                                      DropdownMenuItem(
+                                        value: 'shafi',
+                                        child: Text(
+                                          'الجمهور (الشافعي والمالكي والحنبلي)',
+                                          style: GoogleFonts.cairo(fontSize: 13),
+                                        ),
+                                      ),
+                                      DropdownMenuItem(
+                                        value: 'hanafi',
+                                        child: Text(
+                                          'المذهب الحنفي',
+                                          style: GoogleFonts.cairo(fontSize: 13),
+                                        ),
+                                      ),
+                                    ],
+                                    onChanged: (String? newMadhab) async {
+                                      if (newMadhab == null ||
+                                          newMadhab == currentMadhab) {
+                                        return;
+                                      }
+                                      final messenger = ScaffoldMessenger.of(
+                                        context,
+                                      );
+                                      final updatedMessage =
+                                          context.tr.prayerTimesUpdated;
+                                      setModalState(
+                                        () => currentMadhab = newMadhab,
+                                      );
+                                      final newTimes =
+                                          await prayerTimesController
+                                              .applyMadhab(newMadhab);
+                                      if (!mounted || !context.mounted) return;
+                                      if (newTimes != null) {
+                                        setState(() {
+                                          _livePrayerTimes =
+                                              Map<String, String>.from(
+                                                newTimes,
+                                              );
+                                          _buildPrayerRows();
+                                        });
+                                        if (_adhanEnabled) {
+                                          await _rescheduleConfiguredPrayers();
+                                        }
+                                        messenger.showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              updatedMessage,
+                                              style: GoogleFonts.cairo(),
+                                            ),
+                                            backgroundColor: Colors.green,
+                                          ),
+                                        );
+                                      }
+                                    },
                                   ),
                                 ],
                               ),
@@ -2077,7 +2055,10 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
       return;
     }
 
-    PrayerCustomization config = _customizationFor(row.key);
+    final PrayerCustomization config = _customizationFor(row.key);
+    final tr = context.tr;
+    MuezzinInfo? pendingMuezzin;
+    bool resetToDefaultMuezzin = false;
     if (!mounted) return;
 
     await showModalBottomSheet(
@@ -2088,13 +2069,14 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
         return PrayerCustomizeSheet(
           row: row,
           initialConfig: config,
-          currentMuezzinName: context.tr.t(_effectiveForKey(row.key).name),
+          currentMuezzinName: tr.t(_effectiveForKey(row.key).name),
           gold: _gold,
-
-          // âœ… ط§ظ„ط¯ط§ظ„ط© ط§ظ„ظ…ط¹ط¯ظ‘ظ„ط© - طھطھط­ظ‚ظ‚ ظ…ظ† ط§ظ„طھط­ظ…ظٹظ„ ظ‚ط¨ظ„ ط§ظ„ط­ظپط¸
-          // âœ… ط¨ط¹ط¯ - ظ†ظپط³ ط§ظ„ظ…ظ†ط·ظ‚ طھظ…ط§ظ…ط§ظ‹ ظ„ظƒظ† ظٹظڈط¹ظٹط¯ String?
           onChangeMuezzin: () async {
             final isDark = Theme.of(context).brightness == Brightness.dark;
+            final currentId =
+                resetToDefaultMuezzin
+                    ? (_defaultMuezzin?.id ?? '')
+                    : (pendingMuezzin?.id ?? _effectiveForKey(row.key).id);
             final selected = await showModalBottomSheet<MuezzinInfo?>(
               context: context,
               backgroundColor: Colors.transparent,
@@ -2103,26 +2085,54 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                   (ctx) => MuezzinPickerSheet(
                     gold: _gold,
                     bg: isDark ? const Color(0xFF151B26) : Colors.white,
-                    title: context.tr.customizeMuezzinFor(row.name),
-                    currentId: _effectiveForKey(row.key).id,
+                    title: tr.customizeMuezzinFor(row.name),
+                    currentId: currentId,
                   ),
             );
-            if (selected == null) return null; // âœ… ظپظ‚ط· null ط¨ط¯ظ„ return
+            if (selected == null) return null;
             if (selected.id == '__DEFAULT__') {
-              await MuezzinStore.clearCustomForPrayer(row.key);
+              resetToDefaultMuezzin = true;
+              pendingMuezzin = null;
+              final defMuezzin =
+                  _defaultMuezzin ?? muezzinCatalog.first.items.first;
+              return tr.t(defMuezzin.name);
             } else {
-              await MuezzinStore.setCustomForPrayer(row.key, selected);
+              resetToDefaultMuezzin = false;
+              pendingMuezzin = selected;
+              return tr.t(selected.name);
             }
-            await _loadDefaultAndEffective();
-            if (!mounted) return null;
-            setState(() {});
-            // âœ… ط£ط¹ط¯ ط§ظ„ط§ط³ظ… ط§ظ„ط¬ط¯ظٹط¯ ظپظˆط±ط§ظ‹
-            return context.tr.t(_effectiveForKey(row.key).name);
           },
-
           onPreviewReminder: (soundName) => _previewReminderSound(soundName),
           onPreviewIqama: (soundId) => _previewIqamaSound(soundId),
           onSave: (newConfig) async {
+            if (resetToDefaultMuezzin) {
+              await MuezzinStore.clearCustomForPrayer(row.key);
+            } else if (pendingMuezzin != null) {
+              await MuezzinStore.setCustomForPrayer(row.key, pendingMuezzin!);
+            }
+            await _loadDefaultAndEffective();
+            final effectiveMuezzin = _effectiveForKey(row.key);
+            if (!effectiveMuezzin.isBuiltIn) {
+              final localPath = await AdhanAudioService.instance.getLocalPath(
+                effectiveMuezzin.id,
+              );
+              if (localPath == null || localPath.isEmpty) {
+                final downloaded = await AdhanAudioService.instance
+                    .downloadAndSave(effectiveMuezzin.id, effectiveMuezzin.url);
+                if ((downloaded == null || downloaded.isEmpty) && mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        context.tr.muezzinSoundsNotDownloaded,
+                        style: GoogleFonts.cairo(),
+                      ),
+                      backgroundColor: Colors.orange,
+                      duration: const Duration(seconds: 4),
+                    ),
+                  );
+                }
+              }
+            }
             await _saveCustomizationQuick(row.key, newConfig);
             await _previewPlayer.stop();
             if (ctx.mounted) Navigator.pop(ctx);
@@ -2150,19 +2160,24 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                 ),
               );
             }
-            setState(() {});
+            if (mounted) setState(() {});
             if (_adhanEnabled) {
               await _rescheduleConfiguredPrayers();
             }
           },
           onResetDefault: () async {
+            pendingMuezzin = null;
+            resetToDefaultMuezzin = false;
+            await MuezzinStore.clearCustomForPrayer(row.key);
+            await _loadDefaultAndEffective();
             final defaultConfig = PrayerCustomization.defaults();
-            await _savePrayerCustomization(row.key, defaultConfig);
+            await _saveCustomizationQuick(row.key, defaultConfig);
             await _previewPlayer.stop();
-            setState(() {});
+            if (mounted) setState(() {});
             if (_adhanEnabled) {
               await _rescheduleConfiguredPrayers();
             }
+            return tr.t(_effectiveForKey(row.key).name);
           },
         );
       },
@@ -2179,28 +2194,17 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
       ),
     );
     await _loadDefaultAndEffective();
-    setState(() {});
+    if (mounted) setState(() {});
     if (_adhanEnabled) {
-      final downloadedOk = await _ensureSelectedMuezzinsDownloaded();
-      if (downloadedOk) {
-        await _scheduleAllAdhans();
-      } else {
-        setState(() => _adhanEnabled = false);
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setBool('adhan_enabled', false);
-      }
+      await _ensureSelectedMuezzinsDownloaded();
+      await _rescheduleConfiguredPrayers();
     }
   }
 
   Future<void> _toggleAdhan(bool value) async {
     final prefs = await SharedPreferences.getInstance();
     if (value) {
-      final downloadedOk = await _ensureSelectedMuezzinsDownloaded();
-      if (!downloadedOk) {
-        if (mounted) setState(() => _adhanEnabled = false);
-        await prefs.setBool('adhan_enabled', false);
-        return;
-      }
+      await _ensureSelectedMuezzinsDownloaded();
       final hasNotification = await Permission.notification.isGranted;
       final hasExactAlarm = await Permission.scheduleExactAlarm.isGranted;
       final ignoresBattery =
@@ -2296,7 +2300,6 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                     style: ElevatedButton.styleFrom(backgroundColor: _gold),
                     onPressed: () async {
                       Navigator.pop(ctx);
-                      _isWaitingForSettingsReturn = true;
                       if (!hasNotification) {
                         await Permission.notification.request();
                       }
@@ -2306,7 +2309,30 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                       if (!ignoresBattery) {
                         await Permission.ignoreBatteryOptimizations.request();
                       }
-                      await openAppSettings();
+                      final notifGranted =
+                          await Permission.notification.isGranted;
+                      final exactGranted =
+                          await Permission.scheduleExactAlarm.isGranted;
+                      if (notifGranted && exactGranted) {
+                        if (mounted) setState(() => _adhanEnabled = true);
+                        await prefs.setBool('adhan_enabled', true);
+                        await _rescheduleConfiguredPrayers();
+                        _showSuccessMessage();
+                        return;
+                      }
+                      final notifPermanent =
+                          await Permission.notification.isPermanentlyDenied;
+                      final exactPermanent =
+                          await Permission
+                              .scheduleExactAlarm
+                              .isPermanentlyDenied;
+                      if (!notifGranted ||
+                          !exactGranted ||
+                          notifPermanent ||
+                          exactPermanent) {
+                        _isWaitingForSettingsReturn = true;
+                        await openAppSettings();
+                      }
                     },
                     child: Text(
                       context.tr.goToSettings,
@@ -2324,7 +2350,6 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
       if (mounted) setState(() => _adhanEnabled = false);
       await prefs.setBool('adhan_enabled', false);
       await NativeAdhanBridge.cancelAllAlarms();
-      await AdahnNotification.instance.cancelAll();
       if (!mounted) return;
       _showErrorSnackBar(context.tr.autoAdhanDisabled, isOrange: true);
     }
@@ -2332,8 +2357,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
 
   Future<void> _rescheduleConfiguredPrayers() async {
     if (!_adhanEnabled) return;
-    await _scheduleAllAdhans();
-    _scheduleInBackground();
+    await PrayerScheduleService.rebuildAndSaveSchedule(force: true);
   }
 
   void _showSuccessMessage() {
@@ -2362,221 +2386,27 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     }
   }
 
-  Future<void> _scheduleAllAdhans() async {
-    final schedule = await _calculateNext14DaysWithCustomization();
-    if (schedule.isEmpty) {
-      debugPrint('❌ Failed to calculate schedule');
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool('full_schedule_saved', false);
-      return;
-    }
-    await NativeAdhanBridge.savePrayerSchedule(schedule: schedule);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('full_schedule_saved', true);
-    await prefs.remove('prayer_schedule_needs_update');
-    debugPrint('=== Scheduled ${schedule.length} days ===');
-  }
-
-  Future<List<Map<String, dynamic>>>
-  _calculateNext14DaysWithCustomization() async {
-    final prefs = await SharedPreferences.getInstance();
-    final lat = prefs.getDouble('last_lat');
-    final long = prefs.getDouble('last_long');
-    if (lat == null || long == null) {
-      debugPrint('❌ No location available');
-      return [];
-    }
-    final methodId = PrayerMethodCatalog.apiId(_currentCalculationMethod);
-    final List<Map<String, dynamic>> schedule = [];
-    final dateFormat = DateFormat('yyyy-MM-dd');
-    final now = PrayerClock.nowAt(_timeZoneId);
-    const maxDays = 14;
-    for (int monthOffset = 0; monthOffset < 2; monthOffset++) {
-      final targetDate = DateTime(now.year, now.month + monthOffset, 1);
-      try {
-        final url = Uri.https(
-          'api.aladhan.com',
-          '/v1/calendar/${targetDate.year}/${targetDate.month}',
-          {
-            'latitude': '$lat',
-            'longitude': '$long',
-            'method': '$methodId',
-            'school': '0',
-            if (_timeZoneId.trim().isNotEmpty)
-              'timezonestring': _timeZoneId.trim(),
-          },
-        );
-        final response = await http
-            .get(url)
-            .timeout(const Duration(seconds: 15));
-        if (response.statusCode == 200) {
-          final data = json.decode(response.body);
-          final days = data['data'] as List;
-          for (final dayData in days) {
-            final timings = Map<String, String>.from(dayData['timings']);
-            final dateStr = dayData['date']['gregorian']['date'] as String;
-            final parts = dateStr.split('-');
-            final date = DateTime(
-              int.parse(parts[2]),
-              int.parse(parts[1]),
-              int.parse(parts[0]),
-            );
-            if (date.isBefore(DateTime(now.year, now.month, now.day))) continue;
-            final lastAllowedDate = DateTime(
-              now.year,
-              now.month,
-              now.day + maxDays - 1,
-            );
-            if (date.isAfter(lastAllowedDate)) continue;
-            schedule.add({
-              'date': dateFormat.format(date),
-              'fajr': await _buildPrayerCustomization(
-                date,
-                timings['Fajr']!,
-                'Fajr',
-              ),
-              'sunrise': await _buildPrayerCustomization(
-                date,
-                timings['Sunrise']!,
-                'Sunrise',
-              ),
-              'dhuhr': await _buildPrayerCustomization(
-                date,
-                timings['Dhuhr']!,
-                'Dhuhr',
-              ),
-              'asr': await _buildPrayerCustomization(
-                date,
-                timings['Asr']!,
-                'Asr',
-              ),
-              'maghrib': await _buildPrayerCustomization(
-                date,
-                timings['Maghrib']!,
-                'Maghrib',
-              ),
-              'isha': await _buildPrayerCustomization(
-                date,
-                timings['Isha']!,
-                'Isha',
-              ),
-            });
-          }
-        }
-      } catch (e) {
-        debugPrint('❌ Error fetching month ${targetDate.month}: $e');
-      }
-      if (schedule.length >= maxDays) break;
-    }
-
-    // Keep alarms available without a paid service and during API outages.
-    // API results remain preferred; only missing dates are calculated locally.
-    final scheduledDates = schedule.map((day) => day['date'] as String).toSet();
-    for (var dayOffset = 0; dayOffset < maxDays; dayOffset++) {
-      final date = DateTime(now.year, now.month, now.day + dayOffset);
-      final dateKey = dateFormat.format(date);
-      if (scheduledDates.contains(dateKey)) continue;
-      try {
-        final timings = PrayerMethodCatalog.calculateDay(
-          latitude: lat,
-          longitude: long,
-          day: date,
-          method: _currentCalculationMethod,
-          timeZoneId: _timeZoneId,
-        );
-        schedule.add({
-          'date': dateKey,
-          'fajr': await _buildPrayerCustomization(
-            date,
-            timings['Fajr']!,
-            'Fajr',
-          ),
-          'sunrise': await _buildPrayerCustomization(
-            date,
-            timings['Sunrise']!,
-            'Sunrise',
-          ),
-          'dhuhr': await _buildPrayerCustomization(
-            date,
-            timings['Dhuhr']!,
-            'Dhuhr',
-          ),
-          'asr': await _buildPrayerCustomization(date, timings['Asr']!, 'Asr'),
-          'maghrib': await _buildPrayerCustomization(
-            date,
-            timings['Maghrib']!,
-            'Maghrib',
-          ),
-          'isha': await _buildPrayerCustomization(
-            date,
-            timings['Isha']!,
-            'Isha',
-          ),
-        });
-      } catch (e) {
-        debugPrint('❌ Local schedule calculation failed for $dateKey: $e');
-      }
-    }
-    schedule.sort(
-      (a, b) => (a['date'] as String).compareTo(b['date'] as String),
-    );
-    final trimmed = schedule.take(maxDays).toList();
-    debugPrint('📅 Calculated ${trimmed.length} days');
-    return trimmed;
-  }
-
-  Future<Map<String, dynamic>> _buildPrayerCustomization(
-    DateTime date,
-    String timeStr,
-    String prayerKey,
-  ) async {
-    final config = _customizationFor(prayerKey);
-    final muezzin = _effectiveForKey(prayerKey);
-    final muezzinLocalPath =
-        muezzin.isBuiltIn
-            ? null
-            : await AdhanAudioService.instance.getLocalPath(muezzin.id);
-    return {
-      'time': _parseToMillis(date, timeStr),
-      'muezzinSound':
-          muezzin.localSoundName.isNotEmpty ? muezzin.localSoundName : 'makkah',
-      'muezzinLocalPath': muezzinLocalPath,
-      'reminderEnabled': config.reminderEnabled,
-      'reminderOffset': config.reminderOffset,
-      'reminderSound': config.reminderSound,
-      'reminderLocalPath': await _getReminderLocalPath(
-        prayerKey,
-        config.reminderSound,
-      ),
-      'iqamaEnabled': config.iqamaEnabled,
-      'iqamaDelay': config.iqamaDelay,
-      'iqamaSound': config.iqamaSound,
-      'iqamaLocalPath': await _getIqamaLocalPath(prayerKey, config.iqamaSound),
-    };
-  }
-
-  int _parseToMillis(DateTime date, String timeStr) {
-    return PrayerClock.wallTime(
-      date: date,
-      time: timeStr,
-      timeZoneId: _timeZoneId,
-    ).millisecondsSinceEpoch;
-  }
-
   Future<void> _playNextAdhanPreview() async {
     if (_nextIndex < 0) return;
     final row = _rows[_nextIndex];
     if (row.noAdhan == true) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('الشروق ليس له أذان', style: GoogleFonts.cairo()),
+          content: Text(context.tr.sunriseNoAdhan, style: GoogleFonts.cairo()),
           backgroundColor: Colors.orange,
         ),
       );
       return;
     }
     final m = _effectiveForKey(row.key);
-    final local = await AdhanAudioService.instance.getLocalPath(m.id);
+    final local =
+        m.isBuiltIn
+            ? null
+            : await AdhanAudioService.instance.getLocalPath(m.id);
+    final assetPath =
+        m.isBuiltIn && m.localSoundName.isNotEmpty
+            ? 'assets/adahn/${m.localSoundName}.mp3'
+            : null;
     if (!mounted) return;
     Navigator.push(
       context,
@@ -2585,9 +2415,10 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
             (_) => AdhanPlayerScreen(
               primaryColor: widget.primaryColor,
               prayerName: row.name,
-              muezzinName: m.name,
+              muezzinName: context.tr.t(m.name),
               url: m.url,
               localPath: local,
+              assetPath: assetPath,
             ),
       ),
     );
@@ -2626,9 +2457,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     );
   }
 
-  // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
   // BUILD - Now uses extracted widgets
-  // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
 
   @override
   Widget build(BuildContext context) {
@@ -2645,7 +2474,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
       );
     }
 
-    final nextRemain = _fmtRemain(_remainingToNext());
+    final nextRemain = _remainingNotifier.value;
     final nextRow = _nextIndex >= 0 ? _rows[_nextIndex] : null;
     final nextM = nextRow == null ? null : _effectiveForKey(nextRow.key);
 
@@ -2711,12 +2540,13 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
 
                 if (!_hasResolvedLocation) const SizedBox(height: 16),
 
-                // â•گâ•گâ•گ ط¨ط·ط§ظ‚ط© ط§ظ„طµظ„ط§ط© ط§ظ„ظ‚ط§ط¯ظ…ط© â•گâ•گâ•گ
+                // بطاقة الصلاة القادمة
                 NextPrayerCard(
                   prayerName: nextRow?.name,
                   prayerTime: nextRow?.time,
                   muezzinName: nextM == null ? null : context.tr.t(nextM.name),
                   remainingTime: nextRemain,
+                  remainingTimeListenable: _remainingNotifier,
                   isDark: isDark,
                   gold: gold,
                   onListenAdhan: _playNextAdhanPreview,
@@ -2765,7 +2595,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                 RadioMiniPlayer(gold: gold),
                 const SizedBox(height: 22),
 
-                // â•گâ•گâ•گ ط¹ظ†ظˆط§ظ† ط§ظ„ط¬ط¯ظˆظ„ â•گâ•گâ•گ
+                // عنوان الجدول
                 PrayerScheduleHeader(
                   nextPrayerName: nextRow?.name,
                   isDark: isDark,
@@ -2774,7 +2604,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
 
                 const SizedBox(height: 12),
 
-                // â•گâ•گâ•گ ظ‚ط§ط¦ظ…ط© ط§ظ„طµظ„ظˆط§طھ â•گâ•گâ•گ
+                // قائمة الصلوات
                 ..._rows.map((row) {
                   final m = _effectiveForKey(row.key);
                   final isDefaultMuezzin = _isPrayerUsingDefaultMuezzin(

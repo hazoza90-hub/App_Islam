@@ -7,14 +7,12 @@ import androidx.core.app.NotificationManagerCompat
 
 class StopAdhanReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        try {
-            AdhanReceiver.mediaPlayer?.stop()
-            AdhanReceiver.mediaPlayer?.release()
-            AdhanReceiver.mediaPlayer = null
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
+        AdhanPlaybackService.stop(context)
         val notificationId = intent.getIntExtra("notificationId", 0)
-        NotificationManagerCompat.from(context).cancel(notificationId)
+        if (notificationId != 0) {
+            try {
+                NotificationManagerCompat.from(context).cancel(notificationId)
+            } catch (_: Exception) {}
+        }
     }
 }

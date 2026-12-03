@@ -37,7 +37,7 @@ object AlarmScheduler {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        return scheduleExactAlarm(context, triggerAtMillis, pendingIntent, "Adhan $prayerName")
+        return scheduleAlarmClock(context, triggerAtMillis, pendingIntent, "Adhan $prayerName")
     }
 
     fun scheduleReminder(
@@ -66,7 +66,7 @@ object AlarmScheduler {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        return scheduleExactAlarm(context, triggerAtMillis, pendingIntent, "Reminder $prayerName")
+        return scheduleAlarmClock(context, triggerAtMillis, pendingIntent, "Reminder $prayerName")
     }
 
     fun scheduleIqama(
@@ -95,7 +95,7 @@ object AlarmScheduler {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        return scheduleExactAlarm(context, triggerAtMillis, pendingIntent, "Iqama $prayerName")
+        return scheduleAlarmClock(context, triggerAtMillis, pendingIntent, "Iqama $prayerName")
     }
 
     fun scheduleSalawat(
@@ -122,6 +122,41 @@ object AlarmScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         scheduleExactAlarm(context, triggerAtMillis, pendingIntent, "Salawat")
+    }
+
+    private fun scheduleAlarmClock(
+        context: Context,
+        triggerAtMillis: Long,
+        pendingIntent: PendingIntent,
+        label: String
+    ): Boolean {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
+            Log.e(TAG, "❌ Cannot schedule alarm clock for $label - SCHEDULE_EXACT_ALARM denied")
+            return false
+        }
+        val showIntent = PendingIntent.getActivity(
+            context,
+            0,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return try {
+            alarmManager.setAlarmClock(
+                AlarmManager.AlarmClockInfo(triggerAtMillis, showIntent),
+                pendingIntent
+            )
+            Log.d(TAG, "✅ $label scheduled via setAlarmClock")
+            true
+        } catch (e: SecurityException) {
+            Log.e(TAG, "❌ SecurityException scheduling alarm clock $label", e)
+            false
+        } catch (e: Exception) {
+            Log.e(TAG, "❌ Failed to schedule alarm clock $label", e)
+            false
+        }
     }
 
     private fun scheduleExactAlarm(
@@ -152,51 +187,34 @@ object AlarmScheduler {
         }
     }
 
-    fun cancelAdhan(context: Context, requestCode: Int) {
-        val intent = Intent(context, AdhanReceiver::class.java)
+    private fun cancelBroadcastAlarm(context: Context, receiverClass: Class<*>, requestCode: Int) {
+        val intent = Intent(context, receiverClass)
         val pendingIntent = PendingIntent.getBroadcast(
             context,
             requestCode,
             intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
         )
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        alarmManager.cancel(pendingIntent)
+        if (pendingIntent != null) {
+            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            alarmManager.cancel(pendingIntent)
+            pendingIntent.cancel()
+        }
+    }
+
+    fun cancelAdhan(context: Context, requestCode: Int) {
+        cancelBroadcastAlarm(context, AdhanReceiver::class.java, requestCode)
     }
 
     fun cancelReminder(context: Context, requestCode: Int) {
-        val intent = Intent(context, ReminderReceiver::class.java)
-        val pendingIntent = PendingIntent.getBroadcast(
-            context,
-            requestCode,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        alarmManager.cancel(pendingIntent)
+        cancelBroadcastAlarm(context, ReminderReceiver::class.java, requestCode)
     }
 
     fun cancelIqama(context: Context, requestCode: Int) {
-        val intent = Intent(context, IqamaReceiver::class.java)
-        val pendingIntent = PendingIntent.getBroadcast(
-            context,
-            requestCode,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        alarmManager.cancel(pendingIntent)
+        cancelBroadcastAlarm(context, IqamaReceiver::class.java, requestCode)
     }
 
     fun cancelSalawat(context: Context, requestCode: Int) {
-        val intent = Intent(context, SalawatReceiver::class.java)
-        val pendingIntent = PendingIntent.getBroadcast(
-            context,
-            requestCode,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        alarmManager.cancel(pendingIntent)
+        cancelBroadcastAlarm(context, SalawatReceiver::class.java, requestCode)
     }
 }

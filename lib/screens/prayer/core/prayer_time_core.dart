@@ -5,6 +5,12 @@ import 'package:timezone/timezone.dart' as tz;
 /// القواعد المشتركة لكل أجزاء مواقيت الصلاة.
 class PrayerMethodCatalog {
   static const String automaticKey = 'auto';
+  static const String madhabPrefKey = 'prayer_madhab';
+
+  static Madhab parseMadhab(String? key) =>
+      key == 'hanafi' ? Madhab.hanafi : Madhab.shafi;
+
+  static int apiSchool(String? key) => key == 'hanafi' ? 1 : 0;
 
   static const Map<String, int> apiIds = {
     'karachi': 1,
@@ -80,27 +86,49 @@ class PrayerMethodCatalog {
     final lat = latitude;
     final lng = longitude;
 
-    if (lat >= 22.0 && lat <= 31.8 && lng >= 24.5 && lng <= 37.0) {
+    // Jordan & Palestine first (before Egypt/Saudi broad boxes)
+    if ((lat >= 29.5 && lat <= 33.4 && lng >= 34.9 && lng <= 39.3) ||
+        (lat >= 31.2 && lat <= 33.3 && lng >= 34.2 && lng <= 35.6)) {
+      return 'jordan';
+    }
+
+    // Specific Gulf countries
+    if (lat >= 28.4 && lat <= 30.2 && lng >= 46.4 && lng <= 48.6) {
+      return 'kuwait';
+    }
+    if (lat >= 24.3 && lat <= 26.3 && lng >= 50.75 && lng <= 51.8) {
+      return 'qatar';
+    }
+    if (lat >= 22.4 && lat <= 26.5 && lng >= 51.4 && lng <= 56.5) {
+      return 'dubai';
+    }
+
+    // Egypt with Red-Sea-aware eastern boundary so NW Saudi coast isn't swallowed
+    final egyptEastBound = lat >= 27.5 ? 34.9 : 34.9 + (27.5 - lat) * 0.35;
+    if (lat >= 22.0 && lat <= 31.8 && lng >= 24.5 && lng <= egyptEastBound) {
       return 'egyptian';
     }
-    if (lat >= 16.0 && lat <= 33.5 && lng >= 34.0 && lng <= 56.0) {
-      if (lat >= 28.4 && lat <= 30.2 && lng >= 46.4 && lng <= 48.6) {
-        return 'kuwait';
-      }
-      if (lat >= 24.3 && lat <= 26.3 && lng >= 50.5 && lng <= 51.8) {
-        return 'qatar';
-      }
-      if (lat >= 22.4 && lat <= 26.5 && lng >= 51.4 && lng <= 56.5) {
-        return 'dubai';
-      }
-      if (lat >= 29.0 && lat <= 33.5 && lng >= 34.8 && lng <= 39.4) {
-        return 'jordan';
-      }
-      if (lat >= 16.0 && lat <= 32.3 && lng >= 34.0 && lng <= 55.8) {
-        return 'umm_al_qura';
-      }
+
+    // Saudi Arabia & wider Gulf (Oman, Bahrain)
+    if (lat >= 16.0 && lat <= 32.3 && lng >= 34.5 && lng <= 55.8) {
+      return 'umm_al_qura';
+    }
+    if (lat >= 16.0 && lat <= 33.5 && lng >= 34.5 && lng <= 60.0) {
       return 'gulf';
     }
+
+    // North Africa (specific countries before broad Africa fallback)
+    if ((lat >= 27.6 && lat <= 36.0 && lng >= -13.2 && lng <= -1.0) ||
+        (lat >= 20.8 && lat <= 27.7 && lng >= -17.1 && lng <= -8.6)) {
+      return 'morocco';
+    }
+    if (lat >= 30.2 && lat <= 37.6 && lng >= 7.5 && lng <= 11.6) {
+      return 'tunisia';
+    }
+    if (lat >= 19.0 && lat <= 37.2 && lng >= -8.7 && lng <= 12.0) {
+      return 'algeria';
+    }
+
     if (lat >= 24.0 && lat <= 40.5 && lng >= 44.0 && lng <= 63.5) {
       return 'tehran';
     }
@@ -119,14 +147,14 @@ class PrayerMethodCatalog {
     if (lat >= -11.5 && lat <= 6.5 && lng >= 94.0 && lng <= 141.5) {
       return 'kemenag';
     }
-    if (lat >= 30.0 && lat <= 72.0 && lng >= 22.0 && lng <= 180.0) {
-      return 'russia';
-    }
     if (lat >= 41.0 && lat <= 51.5 && lng >= -5.5 && lng <= 10.0) {
       return 'france';
     }
     if (lat >= 36.5 && lat <= 42.5 && lng >= -10.0 && lng <= -6.0) {
       return 'portugal';
+    }
+    if (lat >= 41.0 && lat <= 72.0 && lng >= 27.0 && lng <= 180.0) {
+      return 'russia';
     }
     if (lat >= 7.0 && lat <= 84.0 && lng >= -170.0 && lng <= -52.0) {
       return 'isna';
@@ -137,7 +165,10 @@ class PrayerMethodCatalog {
     return 'mwl';
   }
 
-  static CalculationParameters parameters(String key) {
+  static CalculationParameters parameters(
+    String key, {
+    Madhab madhab = Madhab.shafi,
+  }) {
     final parameters = switch (key) {
       'karachi' => CalculationMethod.karachi.getParameters(),
       'isna' => CalculationMethod.north_america.getParameters(),
@@ -146,14 +177,30 @@ class PrayerMethodCatalog {
       'tehran' => CalculationMethod.tehran.getParameters(),
       'kuwait' => CalculationMethod.kuwait.getParameters(),
       'qatar' => CalculationMethod.qatar.getParameters(),
-      'singapore' || 'jakim' => CalculationMethod.singapore.getParameters(),
+      'singapore' => CalculationMethod.singapore.getParameters(),
+      'jakim' => CalculationParameters(fajrAngle: 20.0, ishaAngle: 18.0),
+      'kemenag' => CalculationParameters(fajrAngle: 20.0, ishaAngle: 18.0),
       'turkey' => CalculationMethod.turkey.getParameters(),
       'moonsighting' =>
         CalculationMethod.moon_sighting_committee.getParameters(),
-      'dubai' || 'gulf' => CalculationMethod.dubai.getParameters(),
+      'dubai' => CalculationMethod.dubai.getParameters(),
+      'gulf' => CalculationParameters(fajrAngle: 19.5, ishaInterval: 90),
+      'algeria' => CalculationParameters(fajrAngle: 18.0, ishaAngle: 17.0),
+      'tunisia' => CalculationParameters(fajrAngle: 18.0, ishaAngle: 18.0),
+      'morocco' => CalculationParameters(fajrAngle: 19.0, ishaAngle: 17.0),
+      'jordan' => CalculationParameters(
+        fajrAngle: 18.0,
+        ishaAngle: 18.0,
+      ).withMethodAdjustments(PrayerAdjustments(maghrib: 5)),
+      'france' => CalculationParameters(fajrAngle: 12.0, ishaAngle: 12.0),
+      'russia' => CalculationParameters(fajrAngle: 16.0, ishaAngle: 15.0),
+      'portugal' => CalculationParameters(
+        fajrAngle: 18.0,
+        ishaInterval: 77,
+      ).withMethodAdjustments(PrayerAdjustments(maghrib: 3)),
       _ => CalculationMethod.muslim_world_league.getParameters(),
     };
-    parameters.madhab = Madhab.shafi;
+    parameters.madhab = madhab;
     return parameters;
   }
 
@@ -163,27 +210,30 @@ class PrayerMethodCatalog {
     required DateTime day,
     required String method,
     String? timeZoneId,
+    Madhab madhab = Madhab.shafi,
   }) {
-    final wallNoon = PrayerClock.wallTime(
-      date: day,
-      time: '12:00',
-      timeZoneId: timeZoneId,
-    );
-    final calculated = PrayerTimes(
+    final calculated = PrayerTimes.utc(
       Coordinates(latitude, longitude),
       DateComponents(day.year, day.month, day.day),
-      parameters(method),
-      utcOffset: Duration(
-        minutes: PrayerClock.offsetMinutes(wallNoon, timeZoneId),
-      ),
+      parameters(method, madhab: madhab),
     );
+    final location = PrayerClock.tryLocation(timeZoneId);
+    final fmt = DateFormat('HH:mm');
+    String formatInstant(DateTime utcTime) {
+      final zoned =
+          location == null
+              ? utcTime.toLocal()
+              : tz.TZDateTime.from(utcTime, location);
+      return fmt.format(zoned);
+    }
+
     return {
-      'Fajr': DateFormat('HH:mm').format(calculated.fajr),
-      'Sunrise': DateFormat('HH:mm').format(calculated.sunrise),
-      'Dhuhr': DateFormat('HH:mm').format(calculated.dhuhr),
-      'Asr': DateFormat('HH:mm').format(calculated.asr),
-      'Maghrib': DateFormat('HH:mm').format(calculated.maghrib),
-      'Isha': DateFormat('HH:mm').format(calculated.isha),
+      'Fajr': formatInstant(calculated.fajr),
+      'Sunrise': formatInstant(calculated.sunrise),
+      'Dhuhr': formatInstant(calculated.dhuhr),
+      'Asr': formatInstant(calculated.asr),
+      'Maghrib': formatInstant(calculated.maghrib),
+      'Isha': formatInstant(calculated.isha),
     };
   }
 }

@@ -12,6 +12,7 @@ class AdhanPlayerScreen extends StatefulWidget {
   final String muezzinName;
   final String url;
   final String? localPath;
+  final String? assetPath;
 
   const AdhanPlayerScreen({
     super.key,
@@ -20,6 +21,7 @@ class AdhanPlayerScreen extends StatefulWidget {
     required this.muezzinName,
     required this.url,
     this.localPath,
+    this.assetPath,
   });
 
   @override
@@ -42,11 +44,19 @@ class _AdhanPlayerScreenState extends State<AdhanPlayerScreen> {
 
   Future<void> _start() async {
     try {
-      if (widget.localPath != null &&
+      if (widget.assetPath != null && widget.assetPath!.isNotEmpty) {
+        await _player.setAsset(widget.assetPath!);
+      } else if (widget.localPath != null &&
+          widget.localPath!.isNotEmpty &&
           await File(widget.localPath!).exists()) {
         await _player.setFilePath(widget.localPath!);
       } else {
-        await _player.setUrl(widget.url);
+        try {
+          await _player.setUrl(widget.url);
+        } catch (_) {
+          // Offline / 404 fallback to built-in Makkah adhan asset
+          await _player.setAsset('assets/adahn/makkah.mp3');
+        }
       }
       await _player.play();
       if (mounted) setState(() => _loading = false);
@@ -76,11 +86,12 @@ class _AdhanPlayerScreenState extends State<AdhanPlayerScreen> {
         title: Text(
           widget.muezzinName,
           style: GoogleFonts.cairo(
-              color: Colors.white, fontWeight: FontWeight.bold),
+            color: Colors.white,
+            fontWeight: FontWeight.bold,
+          ),
         ),
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new,
-              color: Colors.white),
+          icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white),
           onPressed: () => Navigator.pop(context),
         ),
       ),
@@ -88,26 +99,28 @@ class _AdhanPlayerScreenState extends State<AdhanPlayerScreen> {
         child: _loading
             ? CircularProgressIndicator(color: _gold)
             : _error
-            ? Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(Icons.error_outline,
-                color: Colors.red, size: 60),
-            const SizedBox(height: 12),
-            Text(
-              context.tr.playAudioFailed,
-              textAlign: TextAlign.center,
-              style: GoogleFonts.cairo(
-                  color: Colors.white70),
-            ),
-          ],
-        )
-            : AdhanPlayerBody(
-          prayerName: widget.prayerName,
-          muezzinName: widget.muezzinName,
-          player: _player,
-          gold: _gold,
-        ),
+                ? Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(
+                        Icons.error_outline,
+                        color: Colors.red,
+                        size: 60,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        context.tr.playAudioFailed,
+                        textAlign: TextAlign.center,
+                        style: GoogleFonts.cairo(color: Colors.white70),
+                      ),
+                    ],
+                  )
+                : AdhanPlayerBody(
+                    prayerName: widget.prayerName,
+                    muezzinName: widget.muezzinName,
+                    player: _player,
+                    gold: _gold,
+                  ),
       ),
     );
   }

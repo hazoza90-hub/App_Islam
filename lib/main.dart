@@ -40,7 +40,6 @@ import 'firebase_options.dart';
 import 'languages/app_localizations.dart';
 import 'languages/locale_provider.dart';
 import 'main_shell_screen.dart';
-import 'screens/prayer/adhan_player_screen/adhan_player_screen.dart';
 import 'screens/prayer/more/controllers/prayer_times_controller.dart';
 import 'screens/prayer/more/services/adahn_notification.dart';
 import 'screens/splash_screen.dart';
@@ -225,11 +224,10 @@ Future<void> _runDeferredStartupTasks({
     (() async {
       try {
         debugPrint('• SharedPreferences start');
-        final prefs = await SharedPreferences.getInstance().timeout(
+        await SharedPreferences.getInstance().timeout(
           const Duration(seconds: 5),
           onTimeout: () => throw TimeoutException('SharedPreferences timeout'),
         );
-        await prefs.remove('adhan_images_preloaded');
         debugPrint('• SharedPreferences done');
       } catch (e) {
         debugPrint('⚠️ SharedPreferences error: $e');
@@ -308,7 +306,6 @@ class _AppBootstrapState extends State<AppBootstrap> {
         .then((value) {
           if (!mounted) return;
           setState(() => _startupData = value);
-          _setupNotificationListener();
           WidgetsBinding.instance.addPostFrameCallback((_) {
             _preloadImages();
             _preloadRadioImages();
@@ -393,31 +390,6 @@ class _AppBootstrapState extends State<AppBootstrap> {
     } catch (e) {
       debugPrint('⚠️ Image preload error: $e');
     }
-  }
-
-  void _setupNotificationListener() {
-    if (_startupData == null) return;
-
-    AdahnNotification.instance.onNotificationTap = (payload) {
-      if (payload['type'] == 'adhan') {
-        navigatorKey.currentState?.push(
-          MaterialPageRoute(
-            builder:
-                (_) => AdhanPlayerScreen(
-                  primaryColor: appColors[_selectedColorIndex],
-                  prayerName:
-                      payload['prayerName'] ?? payload['prayer'] ?? 'الصلاة',
-                  muezzinName: payload['muezzinName'] ?? 'مؤذن',
-                  url: payload['muezzinUrl'] ?? '',
-                  localPath:
-                      (payload['localPath']?.toString().isNotEmpty ?? false)
-                          ? payload['localPath']
-                          : null,
-                ),
-          ),
-        );
-      }
-    };
   }
 
   void _onSplashFinish() {

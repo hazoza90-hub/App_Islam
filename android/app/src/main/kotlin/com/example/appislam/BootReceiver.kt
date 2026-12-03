@@ -9,12 +9,19 @@ import android.util.Log
 class BootReceiver : BroadcastReceiver() {
     companion object {
         private const val TAG = "BootReceiver"
+        private const val ACTION_QUICKBOOT_POWERON = "android.intent.action.QUICKBOOT_POWERON"
     }
 
     override fun onReceive(context: Context, intent: Intent?) {
-        if (intent?.action != Intent.ACTION_BOOT_COMPLETED) return
+        val action = intent?.action ?: return
+        if (action != Intent.ACTION_BOOT_COMPLETED &&
+            action != Intent.ACTION_MY_PACKAGE_REPLACED &&
+            action != ACTION_QUICKBOOT_POWERON
+        ) {
+            return
+        }
 
-        Log.d(TAG, "Boot completed - rescheduling everything")
+        Log.d(TAG, "Boot/package event ($action) - rescheduling everything")
         val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
         val wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "appislam:bootWakeLock")
         wakeLock.acquire(120000L)

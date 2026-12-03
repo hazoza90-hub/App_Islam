@@ -19,6 +19,7 @@ class PrayerTimesController extends ChangeNotifier {
   String timeZoneId = '';
   String prayerDate = '';
   String calculationMethod = 'umm_al_qura';
+  String madhab = 'shafi';
   bool isLoading = true;
   bool hasLocation = false;
 
@@ -47,6 +48,7 @@ class PrayerTimesController extends ChangeNotifier {
         prefs.getString('calc_method_manual') ??
         prefs.getString('calc_method') ??
         calculationMethod;
+    madhab = prefs.getString(PrayerMethodCatalog.madhabPrefKey) ?? 'shafi';
 
     final savedLocation = await LocationService.getSavedLocation();
     if (savedLocation != null) {
@@ -162,6 +164,7 @@ class PrayerTimesController extends ChangeNotifier {
         prefs.getString('calc_method_manual') ??
         prefs.getString('calc_method') ??
         calculationMethod;
+    madhab = prefs.getString(PrayerMethodCatalog.madhabPrefKey) ?? 'shafi';
     final requestedDate = PrayerClock.dateKey(DateTime.now(), timeZoneId);
 
     try {
@@ -261,7 +264,7 @@ class PrayerTimesController extends ChangeNotifier {
       'latitude': '$lat',
       'longitude': '$long',
       'method': '$methodId',
-      'school': '0',
+      'school': '${PrayerMethodCatalog.apiSchool(madhab)}',
       if (timeZoneId.trim().isNotEmpty) 'timezonestring': timeZoneId.trim(),
     };
     final url = Uri.https(
@@ -330,6 +333,22 @@ class PrayerTimesController extends ChangeNotifier {
     return prayerTimes.isEmpty ? null : prayerTimes;
   }
 
+  Future<Map<String, String>?> applyMadhab(String madhabKey) async {
+    final normalized = madhabKey == 'hanafi' ? 'hanafi' : 'shafi';
+    final prefs = await SharedPreferences.getInstance();
+    madhab = normalized;
+    await prefs.setString(PrayerMethodCatalog.madhabPrefKey, normalized);
+
+    final lat = prefs.getDouble('last_lat');
+    final long = prefs.getDouble('last_long');
+    if (lat == null || long == null) {
+      await refreshLocationAndPrayerTimes();
+      return prayerTimes.isEmpty ? null : prayerTimes;
+    }
+    await fetchPrayerTimesFromAPI(lat, long);
+    return prayerTimes.isEmpty ? null : prayerTimes;
+  }
+
   Future<bool> _restoreValidCache(
     SharedPreferences prefs, {
     required double? latitude,
@@ -344,9 +363,11 @@ class PrayerTimesController extends ChangeNotifier {
       final cacheTimeZone = data['timeZoneId']?.toString() ?? '';
       final cacheDate = data['date']?.toString() ?? '';
       final cacheMethod = data['method']?.toString() ?? '';
+      final cacheMadhab = data['madhab']?.toString() ?? 'shafi';
       if (cacheTimeZone.isNotEmpty) timeZoneId = cacheTimeZone;
       if (cacheDate != PrayerClock.dateKey(DateTime.now(), cacheTimeZone) ||
-          cacheMethod != method) {
+          cacheMethod != method ||
+          cacheMadhab != madhab) {
         return false;
       }
       final cacheOffset = (data['offsetMinutes'] as num?)?.toInt();
@@ -397,6 +418,7 @@ class PrayerTimesController extends ChangeNotifier {
         'date': date,
         'times': times,
         'method': method,
+        'madhab': madhab,
         'timeZoneId': timeZone,
         'offsetMinutes': PrayerClock.offsetMinutes(DateTime.now(), timeZone),
         'savedAt': DateTime.now().toUtc().toIso8601String(),
@@ -462,6 +484,7 @@ class PrayerTimesController extends ChangeNotifier {
       day: day,
       method: calculationMethod,
       timeZoneId: timeZoneId,
+      madhab: PrayerMethodCatalog.parseMadhab(madhab),
     );
   }
 
@@ -474,7 +497,7 @@ class PrayerTimesController extends ChangeNotifier {
   }
 
   String _signature() =>
-      '$prayerDate|$timeZoneId|$calculationMethod|${prayerTimes.entries.join(';')}';
+      '$prayerDate|$timeZoneId|$calculationMethod|$madhab|${prayerTimes.entries.join(';')}';
 }
 
 class _ApiPrayerDay {

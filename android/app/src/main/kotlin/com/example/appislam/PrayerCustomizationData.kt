@@ -4,6 +4,7 @@ import org.json.JSONObject
 
 data class PrayerCustomizationData(
     val time: Long,
+    val adhanEnabled: Boolean = true,
     val muezzinSound: String,
     val muezzinLocalPath: String?,
     val reminderEnabled: Boolean,
@@ -17,6 +18,7 @@ data class PrayerCustomizationData(
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("time", time)
+        put("adhanEnabled", adhanEnabled)
         put("muezzinSound", muezzinSound)
         put("muezzinLocalPath", muezzinLocalPath ?: "")
         put("reminderEnabled", reminderEnabled)
@@ -33,6 +35,7 @@ data class PrayerCustomizationData(
         fun fromJson(json: JSONObject): PrayerCustomizationData {
             return PrayerCustomizationData(
                 time = json.getLong("time"),
+                adhanEnabled = json.optBoolean("adhanEnabled", true),
                 muezzinSound = json.getString("muezzinSound"),
                 muezzinLocalPath = json.optString("muezzinLocalPath").takeIf { it.isNotEmpty() },
                 reminderEnabled = json.getBoolean("reminderEnabled"),

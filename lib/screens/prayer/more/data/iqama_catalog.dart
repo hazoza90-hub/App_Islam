@@ -22,6 +22,7 @@ final List<IqamaSound> iqamaCatalog = [
     name: 'iqamaName1', // مفتاح الترجمة
     description: 'iqamaDesc1', // مفتاح الترجمة
     url: '$_iqamaBaseUrl/iqama1.mp3',
+    isBuiltIn: true,
   ),
   IqamaSound(
     id: 'iqama2',

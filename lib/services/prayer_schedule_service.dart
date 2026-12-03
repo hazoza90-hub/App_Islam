@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -15,6 +16,27 @@ import '../screens/prayer/more/services/muazzin_store.dart';
 import '../screens/prayer/prayer_times_screen/widgets/prayer_models.dart';
 import 'native_adhan_bridge.dart';
 
+class _ResolvedPrayerAudio {
+  final String muezzinSound;
+  final String? muezzinLocalPath;
+  final String? reminderLocalPath;
+  final String? iqamaLocalPath;
+
+  const _ResolvedPrayerAudio({
+    required this.muezzinSound,
+    required this.muezzinLocalPath,
+    required this.reminderLocalPath,
+    required this.iqamaLocalPath,
+  });
+
+  static const empty = _ResolvedPrayerAudio(
+    muezzinSound: 'makkah',
+    muezzinLocalPath: null,
+    reminderLocalPath: null,
+    iqamaLocalPath: null,
+  );
+}
+
 /// Shared 14-day adhan schedule builder/refresher.
 ///
 /// Kept free of Flutter widgets/BuildContext so the controller and the home
@@ -23,31 +45,64 @@ class PrayerScheduleService {
   static const _scheduleSavedAtKey = 'prayer_schedule_saved_at';
   static const _cacheKey = 'prayer_times_cache_v2';
   static const _staleAfter = Duration(days: 3);
+  static const _builtInReminderSounds = {'hayalaaslah', 'prayfajr'};
+  static const _builtInIqamaSounds = {'iqama1'};
+  static const _prayerKeys = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
+  static const _sunriseConfig = PrayerCustomization(
+    adhanEnabled: false,
+    reminderEnabled: false,
+    reminderOffset: 0,
+    reminderSound: 'hayalaaslah',
+    iqamaEnabled: false,
+    iqamaDelay: 0,
+    iqamaSound: 'iqama1',
+  );
+
+  static Future<bool>? _rebuildFuture;
 
   /// Rebuilds and saves the 14-day schedule only when it is actually needed.
-  ///
-  /// The native side flags `prayer_schedule_needs_update`; we additionally
-  /// keep a Dart-side marker so a schedule older than 3 days is refreshed even
-  /// without a native signal.
   static Future<void> ensureFreshSchedule() async {
-    final prefs = await SharedPreferences.getInstance();
-    if (!(prefs.getBool('adhan_enabled') ?? false)) return;
+    await rebuildAndSaveSchedule(force: false);
+  }
 
-    final needsUpdate = prefs.getBool('prayer_schedule_needs_update') ?? false;
-    final fullSaved = prefs.getBool('full_schedule_saved') ?? false;
-    final savedAt = prefs.getInt(_scheduleSavedAtKey);
-    final stale =
-        savedAt == null ||
-        DateTime.now().millisecondsSinceEpoch - savedAt >=
-            _staleAfter.inMilliseconds;
-    if (!needsUpdate && fullSaved && !stale) return;
+  /// Single source of truth for rebuilding and saving the 14-day native schedule.
+  static Future<bool> rebuildAndSaveSchedule({bool force = false}) {
+    final pending = _rebuildFuture;
+    if (pending != null) {
+      if (!force) return pending;
+      return pending.then((_) => rebuildAndSaveSchedule(force: true));
+    }
+    final future = _rebuildAndSaveInternal(force: force);
+    _rebuildFuture = future;
+    future.whenComplete(() {
+      if (identical(_rebuildFuture, future)) {
+        _rebuildFuture = null;
+      }
+    });
+    return future;
+  }
+
+  static Future<bool> _rebuildAndSaveInternal({required bool force}) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!(prefs.getBool('adhan_enabled') ?? false)) return false;
+
+    if (!force) {
+      final needsUpdate = prefs.getBool('prayer_schedule_needs_update') ?? false;
+      final fullSaved = prefs.getBool('full_schedule_saved') ?? false;
+      final savedAt = prefs.getInt(_scheduleSavedAtKey);
+      final stale =
+          savedAt == null ||
+          DateTime.now().millisecondsSinceEpoch - savedAt >=
+              _staleAfter.inMilliseconds;
+      if (!needsUpdate && fullSaved && !stale) return true;
+    }
 
     try {
       final schedule = await build14DaySchedule();
       if (schedule.isEmpty) {
         await prefs.setBool('full_schedule_saved', false);
         debugPrint('⚠️ Schedule calculation failed, will retry later');
-        return;
+        return false;
       }
       await NativeAdhanBridge.savePrayerSchedule(schedule: schedule);
       await prefs.setBool('full_schedule_saved', true);
@@ -57,9 +112,11 @@ class PrayerScheduleService {
         DateTime.now().millisecondsSinceEpoch,
       );
       debugPrint('✅ Full ${schedule.length}-day schedule saved!');
+      return true;
     } catch (e) {
       await prefs.setBool('full_schedule_saved', false);
       debugPrint('❌ Prayer schedule refresh error: $e');
+      return false;
     }
   }
 
@@ -77,14 +134,48 @@ class PrayerScheduleService {
         prefs.getString('calc_method_manual') ??
         prefs.getString('calc_method') ??
         'umm_al_qura';
+    final madhabKey =
+        prefs.getString(PrayerMethodCatalog.madhabPrefKey) ?? 'shafi';
+    final madhab = PrayerMethodCatalog.parseMadhab(madhabKey);
+    final school = PrayerMethodCatalog.apiSchool(madhabKey);
     final timeZoneId = _readTimeZoneId(prefs);
 
     final defaultMuezzin = await MuezzinStore.getDefault();
     final effective = <String, MuezzinInfo>{};
-    for (final key in const ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha']) {
+    for (final key in _prayerKeys) {
       effective[key] = await MuezzinStore.getEffectiveForPrayer(key);
     }
     final customizations = await _loadCustomizations(prefs);
+
+    // Pre-resolve audio paths ONCE per prayer (5 times total), not inside 14-day loops.
+    final resolvedAudio = <String, _ResolvedPrayerAudio>{};
+    for (final key in _prayerKeys) {
+      final config = customizations[key]!;
+      final muezzin = effective[key] ?? defaultMuezzin;
+      final muezzinLocalPath =
+          muezzin.isBuiltIn
+              ? null
+              : await AdhanAudioService.instance.getLocalPath(muezzin.id);
+      resolvedAudio[key] = _ResolvedPrayerAudio(
+        muezzinSound:
+            muezzin.localSoundName.isNotEmpty
+                ? muezzin.localSoundName
+                : 'makkah',
+        muezzinLocalPath: muezzinLocalPath,
+        reminderLocalPath: await _getReminderLocalPath(
+          prefs,
+          key,
+          config.reminderSound,
+          config.reminderEnabled,
+        ),
+        iqamaLocalPath: await _getIqamaLocalPath(
+          prefs,
+          key,
+          config.iqamaSound,
+          config.iqamaEnabled,
+        ),
+      );
+    }
 
     final methodId = PrayerMethodCatalog.apiId(method);
     final List<Map<String, dynamic>> schedule = [];
@@ -101,7 +192,7 @@ class PrayerScheduleService {
             'latitude': '$lat',
             'longitude': '$long',
             'method': '$methodId',
-            'school': '0',
+            'school': '$school',
             if (timeZoneId.trim().isNotEmpty) 'timezonestring': timeZoneId.trim(),
           },
         );
@@ -127,73 +218,16 @@ class PrayerScheduleService {
               now.day + maxDays - 1,
             );
             if (date.isAfter(lastAllowedDate)) continue;
-            schedule.add({
-              'date': dateFormat.format(date),
-              'fajr': await _buildPrayerCustomization(
+            schedule.add(
+              _buildDayEntry(
+                dateKey: dateFormat.format(date),
                 date: date,
-                timeStr: timings['Fajr']!,
-                prayerKey: 'Fajr',
-                config: customizations['Fajr']!,
-                muezzin: _effectiveForKey(
-                  'Fajr',
-                  defaultMuezzin,
-                  effective,
-                ),
+                timings: timings,
+                customizations: customizations,
+                resolvedAudio: resolvedAudio,
                 timeZoneId: timeZoneId,
               ),
-              'sunrise': await _buildPrayerCustomization(
-                date: date,
-                timeStr: timings['Sunrise']!,
-                prayerKey: 'Sunrise',
-                config: customizations['Sunrise']!,
-                muezzin: _effectiveForKey(
-                  'Sunrise',
-                  defaultMuezzin,
-                  effective,
-                ),
-                timeZoneId: timeZoneId,
-              ),
-              'dhuhr': await _buildPrayerCustomization(
-                date: date,
-                timeStr: timings['Dhuhr']!,
-                prayerKey: 'Dhuhr',
-                config: customizations['Dhuhr']!,
-                muezzin: _effectiveForKey(
-                  'Dhuhr',
-                  defaultMuezzin,
-                  effective,
-                ),
-                timeZoneId: timeZoneId,
-              ),
-              'asr': await _buildPrayerCustomization(
-                date: date,
-                timeStr: timings['Asr']!,
-                prayerKey: 'Asr',
-                config: customizations['Asr']!,
-                muezzin: _effectiveForKey('Asr', defaultMuezzin, effective),
-                timeZoneId: timeZoneId,
-              ),
-              'maghrib': await _buildPrayerCustomization(
-                date: date,
-                timeStr: timings['Maghrib']!,
-                prayerKey: 'Maghrib',
-                config: customizations['Maghrib']!,
-                muezzin: _effectiveForKey(
-                  'Maghrib',
-                  defaultMuezzin,
-                  effective,
-                ),
-                timeZoneId: timeZoneId,
-              ),
-              'isha': await _buildPrayerCustomization(
-                date: date,
-                timeStr: timings['Isha']!,
-                prayerKey: 'Isha',
-                config: customizations['Isha']!,
-                muezzin: _effectiveForKey('Isha', defaultMuezzin, effective),
-                timeZoneId: timeZoneId,
-              ),
-            });
+            );
           }
         }
       } catch (e) {
@@ -216,62 +250,18 @@ class PrayerScheduleService {
           day: date,
           method: method,
           timeZoneId: timeZoneId,
+          madhab: madhab,
         );
-        schedule.add({
-          'date': dateKey,
-          'fajr': await _buildPrayerCustomization(
+        schedule.add(
+          _buildDayEntry(
+            dateKey: dateKey,
             date: date,
-            timeStr: timings['Fajr']!,
-            prayerKey: 'Fajr',
-            config: customizations['Fajr']!,
-            muezzin: _effectiveForKey('Fajr', defaultMuezzin, effective),
+            timings: timings,
+            customizations: customizations,
+            resolvedAudio: resolvedAudio,
             timeZoneId: timeZoneId,
           ),
-          'sunrise': await _buildPrayerCustomization(
-            date: date,
-            timeStr: timings['Sunrise']!,
-            prayerKey: 'Sunrise',
-            config: customizations['Sunrise']!,
-            muezzin: _effectiveForKey(
-              'Sunrise',
-              defaultMuezzin,
-              effective,
-            ),
-            timeZoneId: timeZoneId,
-          ),
-          'dhuhr': await _buildPrayerCustomization(
-            date: date,
-            timeStr: timings['Dhuhr']!,
-            prayerKey: 'Dhuhr',
-            config: customizations['Dhuhr']!,
-            muezzin: _effectiveForKey('Dhuhr', defaultMuezzin, effective),
-            timeZoneId: timeZoneId,
-          ),
-          'asr': await _buildPrayerCustomization(
-            date: date,
-            timeStr: timings['Asr']!,
-            prayerKey: 'Asr',
-            config: customizations['Asr']!,
-            muezzin: _effectiveForKey('Asr', defaultMuezzin, effective),
-            timeZoneId: timeZoneId,
-          ),
-          'maghrib': await _buildPrayerCustomization(
-            date: date,
-            timeStr: timings['Maghrib']!,
-            prayerKey: 'Maghrib',
-            config: customizations['Maghrib']!,
-            muezzin: _effectiveForKey('Maghrib', defaultMuezzin, effective),
-            timeZoneId: timeZoneId,
-          ),
-          'isha': await _buildPrayerCustomization(
-            date: date,
-            timeStr: timings['Isha']!,
-            prayerKey: 'Isha',
-            config: customizations['Isha']!,
-            muezzin: _effectiveForKey('Isha', defaultMuezzin, effective),
-            timeZoneId: timeZoneId,
-          ),
-        });
+        );
       } catch (e) {
         debugPrint('❌ Local schedule calculation failed for $dateKey: $e');
       }
@@ -282,6 +272,61 @@ class PrayerScheduleService {
     final trimmed = schedule.take(maxDays).toList();
     debugPrint('📅 Calculated ${trimmed.length} days');
     return trimmed;
+  }
+
+  static Map<String, dynamic> _buildDayEntry({
+    required String dateKey,
+    required DateTime date,
+    required Map<String, String> timings,
+    required Map<String, PrayerCustomization> customizations,
+    required Map<String, _ResolvedPrayerAudio> resolvedAudio,
+    required String timeZoneId,
+  }) {
+    return {
+      'date': dateKey,
+      'fajr': _buildPrayerCustomization(
+        date: date,
+        timeStr: timings['Fajr']!,
+        config: customizations['Fajr']!,
+        audio: resolvedAudio['Fajr']!,
+        timeZoneId: timeZoneId,
+      ),
+      'sunrise': _buildPrayerCustomization(
+        date: date,
+        timeStr: timings['Sunrise']!,
+        config: _sunriseConfig,
+        audio: _ResolvedPrayerAudio.empty,
+        timeZoneId: timeZoneId,
+      ),
+      'dhuhr': _buildPrayerCustomization(
+        date: date,
+        timeStr: timings['Dhuhr']!,
+        config: customizations['Dhuhr']!,
+        audio: resolvedAudio['Dhuhr']!,
+        timeZoneId: timeZoneId,
+      ),
+      'asr': _buildPrayerCustomization(
+        date: date,
+        timeStr: timings['Asr']!,
+        config: customizations['Asr']!,
+        audio: resolvedAudio['Asr']!,
+        timeZoneId: timeZoneId,
+      ),
+      'maghrib': _buildPrayerCustomization(
+        date: date,
+        timeStr: timings['Maghrib']!,
+        config: customizations['Maghrib']!,
+        audio: resolvedAudio['Maghrib']!,
+        timeZoneId: timeZoneId,
+      ),
+      'isha': _buildPrayerCustomization(
+        date: date,
+        timeStr: timings['Isha']!,
+        config: customizations['Isha']!,
+        audio: resolvedAudio['Isha']!,
+        timeZoneId: timeZoneId,
+      ),
+    };
   }
 
   static String _readTimeZoneId(SharedPreferences prefs) {
@@ -300,7 +345,7 @@ class PrayerScheduleService {
     SharedPreferences prefs,
   ) async {
     final customizations = <String, PrayerCustomization>{};
-    for (final key in const ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha']) {
+    for (final key in _prayerKeys) {
       customizations[key] = PrayerCustomization(
         adhanEnabled: prefs.getBool('prayer_${key}_adhan_enabled') ?? true,
         reminderEnabled:
@@ -316,45 +361,26 @@ class PrayerScheduleService {
     return customizations;
   }
 
-  static MuezzinInfo _effectiveForKey(
-    String key,
-    MuezzinInfo defaultMuezzin,
-    Map<String, MuezzinInfo> effective,
-  ) {
-    if (key == 'Sunrise') {
-      return defaultMuezzin;
-    }
-    return effective[key] ?? defaultMuezzin;
-  }
-
-  static Future<Map<String, dynamic>> _buildPrayerCustomization({
+  static Map<String, dynamic> _buildPrayerCustomization({
     required DateTime date,
     required String timeStr,
-    required String prayerKey,
     required PrayerCustomization config,
-    required MuezzinInfo muezzin,
+    required _ResolvedPrayerAudio audio,
     required String timeZoneId,
-  }) async {
-    final muezzinLocalPath =
-        muezzin.isBuiltIn
-            ? null
-            : await AdhanAudioService.instance.getLocalPath(muezzin.id);
+  }) {
     return {
       'time': _parseToMillis(date, timeStr, timeZoneId),
-      'muezzinSound':
-          muezzin.localSoundName.isNotEmpty ? muezzin.localSoundName : 'makkah',
-      'muezzinLocalPath': muezzinLocalPath,
+      'adhanEnabled': config.adhanEnabled,
+      'muezzinSound': audio.muezzinSound,
+      'muezzinLocalPath': audio.muezzinLocalPath,
       'reminderEnabled': config.reminderEnabled,
       'reminderOffset': config.reminderOffset,
       'reminderSound': config.reminderSound,
-      'reminderLocalPath': await _getReminderLocalPath(
-        prayerKey,
-        config.reminderSound,
-      ),
+      'reminderLocalPath': audio.reminderLocalPath,
       'iqamaEnabled': config.iqamaEnabled,
       'iqamaDelay': config.iqamaDelay,
       'iqamaSound': config.iqamaSound,
-      'iqamaLocalPath': await _getIqamaLocalPath(prayerKey, config.iqamaSound),
+      'iqamaLocalPath': audio.iqamaLocalPath,
     };
   }
 
@@ -389,10 +415,12 @@ class PrayerScheduleService {
       }
       final filePath = '${soundsDir.path}/$soundName.mp3';
       final file = File(filePath);
-      if (await file.exists()) return file.path;
+      if (await file.exists() && await file.length() > 0) return file.path;
       final url = _reminderSoundUrl(soundName);
-      final response = await http.get(Uri.parse(url));
-      if (response.statusCode == 200) {
+      final response = await http
+          .get(Uri.parse(url))
+          .timeout(const Duration(seconds: 10));
+      if (response.statusCode == 200 && response.bodyBytes.isNotEmpty) {
         await file.writeAsBytes(response.bodyBytes);
         return file.path;
       }
@@ -411,10 +439,12 @@ class PrayerScheduleService {
       }
       final filePath = '${soundsDir.path}/$soundId.mp3';
       final file = File(filePath);
-      if (await file.exists()) return file.path;
+      if (await file.exists() && await file.length() > 0) return file.path;
       final url = _iqamaSoundUrl(soundId);
-      final response = await http.get(Uri.parse(url));
-      if (response.statusCode == 200) {
+      final response = await http
+          .get(Uri.parse(url))
+          .timeout(const Duration(seconds: 10));
+      if (response.statusCode == 200 && response.bodyBytes.isNotEmpty) {
         await file.writeAsBytes(response.bodyBytes);
         return file.path;
       }
@@ -425,13 +455,26 @@ class PrayerScheduleService {
   }
 
   static Future<String?> _getReminderLocalPath(
+    SharedPreferences prefs,
     String prayerKey,
     String soundName,
+    bool enabled,
   ) async {
-    final prefs = await SharedPreferences.getInstance();
+    if (!enabled) return null;
     final savedPathKey = 'prayer_${prayerKey}_reminder_local_path';
+    if (_builtInReminderSounds.contains(soundName)) {
+      await prefs.remove(savedPathKey);
+      return null;
+    }
+    final expectedFileName = '$soundName.mp3';
     final savedPath = prefs.getString(savedPathKey);
-    if (savedPath != null && File(savedPath).existsSync()) return savedPath;
+    if (savedPath != null) {
+      if (p.basename(savedPath) == expectedFileName &&
+          File(savedPath).existsSync()) {
+        return savedPath;
+      }
+      await prefs.remove(savedPathKey);
+    }
     final downloadedPath = await _downloadReminderSoundIfNeeded(soundName);
     if (downloadedPath != null) {
       await prefs.setString(savedPathKey, downloadedPath);
@@ -441,13 +484,26 @@ class PrayerScheduleService {
   }
 
   static Future<String?> _getIqamaLocalPath(
+    SharedPreferences prefs,
     String prayerKey,
     String soundId,
+    bool enabled,
   ) async {
-    final prefs = await SharedPreferences.getInstance();
+    if (!enabled) return null;
     final savedPathKey = 'prayer_${prayerKey}_iqama_local_path';
+    if (_builtInIqamaSounds.contains(soundId)) {
+      await prefs.remove(savedPathKey);
+      return null;
+    }
+    final expectedFileName = '$soundId.mp3';
     final savedPath = prefs.getString(savedPathKey);
-    if (savedPath != null && File(savedPath).existsSync()) return savedPath;
+    if (savedPath != null) {
+      if (p.basename(savedPath) == expectedFileName &&
+          File(savedPath).existsSync()) {
+        return savedPath;
+      }
+      await prefs.remove(savedPathKey);
+    }
     final downloadedPath = await _downloadIqamaSoundIfNeeded(soundId);
     if (downloadedPath != null) {
       await prefs.setString(savedPathKey, downloadedPath);

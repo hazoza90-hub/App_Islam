@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -8,6 +9,7 @@ class NextPrayerCard extends StatelessWidget {
   final String? prayerTime;
   final String? muezzinName;
   final String remainingTime;
+  final ValueListenable<String>? remainingTimeListenable;
   final bool isDark;
   final Color gold;
   final VoidCallback onListenAdhan;
@@ -18,6 +20,7 @@ class NextPrayerCard extends StatelessWidget {
     required this.prayerTime,
     required this.muezzinName,
     required this.remainingTime,
+    this.remainingTimeListenable,
     required this.isDark,
     required this.gold,
     required this.onListenAdhan,
@@ -166,25 +169,49 @@ class NextPrayerCard extends StatelessWidget {
                       width: 2,
                     ),
                   ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
-                        remainingTime,
-                        style: GoogleFonts.cairo(
-                          fontSize: 21,
-                          fontWeight: FontWeight.bold,
-                          color: textColor,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        if (remainingTimeListenable != null)
+                          ValueListenableBuilder<String>(
+                            valueListenable: remainingTimeListenable!,
+                            builder: (context, value, _) {
+                              return FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  value,
+                                  style: GoogleFonts.cairo(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.bold,
+                                    color: textColor,
+                                  ),
+                                ),
+                              );
+                            },
+                          )
+                        else
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              remainingTime,
+                              style: GoogleFonts.cairo(
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                                color: textColor,
+                              ),
+                            ),
+                          ),
+                        Text(
+                          context.tr.remainingLabel,
+                          style: GoogleFonts.cairo(
+                            fontSize: 11,
+                            color: isDark ? gold : const Color(0xFF80683B),
+                          ),
                         ),
-                      ),
-                      Text(
-                        context.tr.remainingLabel,
-                        style: GoogleFonts.cairo(
-                          fontSize: 11,
-                          color: isDark ? gold : const Color(0xFF80683B),
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),

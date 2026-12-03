@@ -31,7 +31,6 @@ import '../prayer/more/controllers/prayer_times_controller.dart';
 import '../prayer/core/prayer_time_core.dart';
 import '../../languages/app_localizations.dart';
 import '../../services/great_muslims_service.dart';
-import '../../services/native_adhan_bridge.dart';
 import '../../services/prayer_schedule_service.dart';
 
 import '../GreatMuslim/great_muslims_screen.dart';
@@ -841,11 +840,9 @@ class _HomeScreenState extends State<HomeScreen>
     if (!mounted || _isSchedulingNotifications) return;
     _isSchedulingNotifications = true;
     try {
-      // الجدولة الوحيدة أصبحت NativePrayerScheduler للجدول ذي 14 يومًا.
-      // هذا يمنع تكرار أذان الصفحة الرئيسية مع أذان شاشة المواقيت.
-      await NativeAdhanBridge.rescheduleSavedPrayerSchedule();
+      await PrayerScheduleService.ensureFreshSchedule();
     } catch (e) {
-      debugPrint('❌ تعذر إعادة جدولة جدول الصلاة المحفوظ: $e');
+      debugPrint('❌ تعذر تحديث جدول الصلاة: $e');
     } finally {
       _isSchedulingNotifications = false;
     }
@@ -1001,9 +998,6 @@ class _HomeScreenState extends State<HomeScreen>
 
   Future<void> _applyReminderOffset(int offset) async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setInt('reminder_offset', offset);
-      await prefs.setBool('reminder_enabled', offset > 0);
       await _schedulePrayerNotifications();
     } catch (e) {
       debugPrint('❌ apply reminder offset error: $e');
