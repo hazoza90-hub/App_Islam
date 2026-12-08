@@ -20,6 +20,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import java.io.File
+import java.util.Locale
 
 class AdhanPlaybackService : Service() {
     companion object {
@@ -128,12 +129,27 @@ class AdhanPlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        ensureNotificationChannels(this)
+        val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        } else {
+            0
+        }
+
         if (intent == null || intent.action == ACTION_STOP) {
+            val stopNotification = NotificationCompat.Builder(this, CHANNEL_ADHAN)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSilent(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .build()
+            try {
+                ServiceCompat.startForeground(this, FOREGROUND_NOTIFICATION_ID, stopNotification, fgsType)
+            } catch (e: Exception) {
+                Log.w(TAG, "startForeground skipped on stop/null intent", e)
+            }
             stopPlaybackAndSelf()
             return START_NOT_STICKY
         }
-
-        ensureNotificationChannels(this)
 
         val playbackType = intent.getStringExtra(EXTRA_TYPE) ?: run {
             if (intent.getBooleanExtra(EXTRA_IS_REMINDER, false)) TYPE_REMINDER else TYPE_ADHAN
@@ -148,12 +164,19 @@ class AdhanPlaybackService : Service() {
         val localPath = intent.getStringExtra(EXTRA_LOCAL_PATH)
 
         val notification = buildNotification(playbackType, prayerName)
-        val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-        } else {
-            0
+        try {
+            ServiceCompat.startForeground(this, FOREGROUND_NOTIFICATION_ID, notification, fgsType)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to start foreground service for $playbackType ($prayerName)", e)
+            try {
+                NotificationManagerCompat.from(this).notify(FOREGROUND_NOTIFICATION_ID, notification)
+            } catch (se: SecurityException) {
+                Log.e(TAG, "Fallback notification permission denied", se)
+            }
+            releasePlaybackResources()
+            stopSelf()
+            return START_NOT_STICKY
         }
-        ServiceCompat.startForeground(this, FOREGROUND_NOTIFICATION_ID, notification, fgsType)
 
         releasePlaybackResources()
         acquireWakeLock()
@@ -168,21 +191,60 @@ class AdhanPlaybackService : Service() {
         return START_NOT_STICKY
     }
 
+    private fun isArabicLocale(): Boolean {
+        val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+        val saved = prefs.getString("flutter.app_locale", null)?.trim()
+        val lang = if (!saved.isNullOrEmpty()) saved else Locale.getDefault().language
+        return lang.lowercase(Locale.ROOT).startsWith("ar")
+    }
+
+    private fun localizedPrayerName(rawName: String, isArabic: Boolean): String {
+        if (isArabic) return rawName
+        return when (rawName.trim()) {
+            "الفجر" -> "Fajr"
+            "الظهر" -> "Dhuhr"
+            "العصر" -> "Asr"
+            "المغرب" -> "Maghrib"
+            "العشاء" -> "Isha"
+            "الشروق" -> "Sunrise"
+            "الصلاة" -> "Prayer"
+            else -> rawName
+        }
+    }
+
     private fun buildNotification(playbackType: String, prayerName: String): Notification {
+        val isArabic = isArabicLocale()
+        val displayPrayer = localizedPrayerName(prayerName, isArabic)
         val channelId = when (playbackType) {
             TYPE_IQAMA -> CHANNEL_IQAMA
             TYPE_REMINDER -> CHANNEL_REMINDER
             else -> CHANNEL_ADHAN
         }
-        val title = when (playbackType) {
-            TYPE_IQAMA -> "إقامة صلاة $prayerName"
-            TYPE_REMINDER -> "اقتربت صلاة $prayerName"
-            else -> "حان وقت صلاة $prayerName"
+        val title = if (isArabic) {
+            when (playbackType) {
+                TYPE_IQAMA -> "إقامة صلاة $displayPrayer"
+                TYPE_REMINDER -> "اقتربت صلاة $displayPrayer"
+                else -> "حان وقت صلاة $displayPrayer"
+            }
+        } else {
+            when (playbackType) {
+                TYPE_IQAMA -> "$displayPrayer Iqama"
+                TYPE_REMINDER -> "$displayPrayer prayer is approaching"
+                else -> "Time for $displayPrayer prayer"
+            }
         }
-        val body = when (playbackType) {
-            TYPE_IQAMA -> "قد قامت الصلاة.. قد قامت الصلاة"
-            TYPE_REMINDER -> "متبقي دقائق قليلة على أذان $prayerName، استعد للصلاة 🕌"
-            else -> "حي على الصلاة"
+        val body = if (isArabic) {
+            when (playbackType) {
+                TYPE_IQAMA -> "قد قامت الصلاة.. قد قامت الصلاة"
+                TYPE_REMINDER -> "متبقي دقائق قليلة على أذان $displayPrayer، استعد للصلاة 🕌"
+                else -> "حي على الصلاة"
+            }
+        } else {
+            when (playbackType) {
+                TYPE_IQAMA -> "Prayer is about to begin"
+                TYPE_REMINDER -> "Only a few minutes left until $displayPrayer Adhan. Prepare for prayer 🕌"
+                else -> "Come to prayer"
+            }
         }
         val category = if (playbackType == TYPE_REMINDER) {
             NotificationCompat.CATEGORY_REMINDER
@@ -209,10 +271,18 @@ class AdhanPlaybackService : Service() {
         val stopIntent = Intent(this, stopReceiverClass).apply {
             putExtra("notificationId", FOREGROUND_NOTIFICATION_ID)
         }
-        val stopLabel = when (playbackType) {
-            TYPE_IQAMA -> "إيقاف الإقامة"
-            TYPE_REMINDER -> "إيقاف الصوت"
-            else -> "إيقاف الأذان"
+        val stopLabel = if (isArabic) {
+            when (playbackType) {
+                TYPE_IQAMA -> "إيقاف الإقامة"
+                TYPE_REMINDER -> "إيقاف الصوت"
+                else -> "إيقاف الأذان"
+            }
+        } else {
+            when (playbackType) {
+                TYPE_IQAMA -> "Stop Iqama"
+                TYPE_REMINDER -> "Stop Audio"
+                else -> "Stop Adhan"
+            }
         }
         val stopPendingIntent = PendingIntent.getBroadcast(
             this,
@@ -254,8 +324,9 @@ class AdhanPlaybackService : Service() {
         if (!localPath.isNullOrBlank()) {
             val file = File(localPath)
             if (file.exists() && file.length() > 0L) {
+                var player: MediaPlayer? = null
                 try {
-                    val player = MediaPlayer().apply {
+                    player = MediaPlayer().apply {
                         setAudioAttributes(attributes)
                         setDataSource(localPath)
                         prepare()
@@ -272,6 +343,7 @@ class AdhanPlaybackService : Service() {
                     Log.d(TAG, "Playing $playbackType from local file: $localPath")
                     return true
                 } catch (e: Exception) {
+                    runCatching { player?.release() }
                     Log.w(TAG, "Failed playing local file $localPath, falling back to raw", e)
                 }
             }
@@ -286,25 +358,28 @@ class AdhanPlaybackService : Service() {
         for (candidate in candidates) {
             val resId = resources.getIdentifier(candidate, "raw", packageName)
             if (resId == 0) continue
+            var player: MediaPlayer? = null
             try {
-                val player = MediaPlayer()
-                player.setAudioAttributes(attributes)
-                resources.openRawResourceFd(resId).use { afd ->
-                    player.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                player = MediaPlayer().apply {
+                    setAudioAttributes(attributes)
+                    resources.openRawResourceFd(resId).use { afd ->
+                        setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                    }
+                    prepare()
+                    isLooping = false
+                    setOnCompletionListener { stopPlaybackAndSelf() }
+                    setOnErrorListener { _, what, extra ->
+                        Log.e(TAG, "MediaPlayer raw error ($what, $extra)")
+                        stopPlaybackAndSelf()
+                        true
+                    }
+                    start()
                 }
-                player.prepare()
-                player.isLooping = false
-                player.setOnCompletionListener { stopPlaybackAndSelf() }
-                player.setOnErrorListener { _, what, extra ->
-                    Log.e(TAG, "MediaPlayer raw error ($what, $extra)")
-                    stopPlaybackAndSelf()
-                    true
-                }
-                player.start()
                 mediaPlayer = player
                 Log.d(TAG, "Playing $playbackType from raw resource: $candidate")
                 return true
             } catch (e: Exception) {
+                runCatching { player?.release() }
                 Log.w(TAG, "Failed playing raw resource $candidate", e)
             }
         }

@@ -86,9 +86,19 @@ class PrayerMethodCatalog {
     final lat = latitude;
     final lng = longitude;
 
-    // Jordan & Palestine first (before Egypt/Saudi broad boxes)
-    if ((lat >= 29.5 && lat <= 33.4 && lng >= 34.9 && lng <= 39.3) ||
-        (lat >= 31.2 && lat <= 33.3 && lng >= 34.2 && lng <= 35.6)) {
+    // Palestine & Jordan (separated from northern Saudi Arabia and southern Syria)
+    final inPalestine =
+        lat >= 31.2 && lat <= 33.25 && lng >= 34.2 && lng <= 35.6;
+    final jordanSouthEastBound =
+        lat < 31.0 ? 35.0 + (lat - 29.5) * 1.15 : 36.9;
+    final inJordanWestCentral =
+        lat >= 29.5 &&
+        lat <= 32.58 &&
+        lng >= 34.95 &&
+        lng <= jordanSouthEastBound;
+    final inJordanNorthEastCorridor =
+        lat >= 32.0 && lat <= 32.65 && lng >= 36.9 && lng <= 38.8;
+    if (inPalestine || inJordanWestCentral || inJordanNorthEastCorridor) {
       return 'jordan';
     }
 
@@ -109,22 +119,42 @@ class PrayerMethodCatalog {
       return 'egyptian';
     }
 
-    // Saudi Arabia & wider Gulf (Oman, Bahrain)
+    // Saudi Arabia & Yemen (excluding Bahrain/Oman Gulf boxes below)
     if (lat >= 16.0 && lat <= 32.3 && lng >= 34.5 && lng <= 55.8) {
       return 'umm_al_qura';
     }
-    if (lat >= 16.0 && lat <= 33.5 && lng >= 34.5 && lng <= 60.0) {
+    // Bahrain & Oman
+    final inBahrain =
+        lat >= 25.5 && lat <= 26.4 && lng >= 50.3 && lng <= 50.8;
+    final inOman = lat >= 16.5 && lat <= 26.5 && lng >= 52.0 && lng <= 60.0;
+    if (inBahrain || inOman) {
       return 'gulf';
     }
 
-    // North Africa (specific countries before broad Africa fallback)
-    if ((lat >= 27.6 && lat <= 36.0 && lng >= -13.2 && lng <= -1.0) ||
-        (lat >= 20.8 && lat <= 27.7 && lng >= -17.1 && lng <= -8.6)) {
+    // Morocco (eastern boundary tracks border with western Algeria: Tlemcen/Bechar/Tindouf)
+    final double moroccoEastBound;
+    if (lat >= 32.5) {
+      moroccoEastBound = -1.7;
+    } else if (lat >= 30.0) {
+      moroccoEastBound = -2.8 - (32.5 - lat) * 0.9;
+    } else if (lat >= 27.6) {
+      moroccoEastBound = -5.0 - (30.0 - lat) * 1.55;
+    } else {
+      moroccoEastBound = -8.67;
+    }
+    if (lat >= 20.8 &&
+        lat <= 36.0 &&
+        lng >= -17.1 &&
+        lng <= moroccoEastBound) {
       return 'morocco';
     }
-    if (lat >= 30.2 && lat <= 37.6 && lng >= 7.5 && lng <= 11.6) {
+
+    // Tunisia (separated from eastern Algeria: Annaba/Souk Ahras/Tebessa)
+    final tunisiaWestBound = lat >= 34.0 ? 8.35 : 7.6;
+    if (lat >= 30.2 && lat <= 37.6 && lng >= tunisiaWestBound && lng <= 11.6) {
       return 'tunisia';
     }
+
     if (lat >= 19.0 && lat <= 37.2 && lng >= -8.7 && lng <= 12.0) {
       return 'algeria';
     }
@@ -165,9 +195,16 @@ class PrayerMethodCatalog {
     return 'mwl';
   }
 
+  static HighLatitudeRule recommendedHighLatitudeRule(Coordinates coordinates) {
+    return coordinates.latitude.abs() > 48.0
+        ? HighLatitudeRule.seventh_of_the_night
+        : HighLatitudeRule.middle_of_the_night;
+  }
+
   static CalculationParameters parameters(
     String key, {
     Madhab madhab = Madhab.shafi,
+    Coordinates? coordinates,
   }) {
     final parameters = switch (key) {
       'karachi' => CalculationMethod.karachi.getParameters(),
@@ -201,6 +238,9 @@ class PrayerMethodCatalog {
       _ => CalculationMethod.muslim_world_league.getParameters(),
     };
     parameters.madhab = madhab;
+    if (coordinates != null) {
+      parameters.highLatitudeRule = recommendedHighLatitudeRule(coordinates);
+    }
     return parameters;
   }
 
@@ -212,10 +252,11 @@ class PrayerMethodCatalog {
     String? timeZoneId,
     Madhab madhab = Madhab.shafi,
   }) {
+    final coordinates = Coordinates(latitude, longitude);
     final calculated = PrayerTimes.utc(
-      Coordinates(latitude, longitude),
+      coordinates,
       DateComponents(day.year, day.month, day.day),
-      parameters(method, madhab: madhab),
+      parameters(method, madhab: madhab, coordinates: coordinates),
     );
     final location = PrayerClock.tryLocation(timeZoneId);
     final fmt = DateFormat('HH:mm');

@@ -325,6 +325,7 @@ class PrayerTimesController extends ChangeNotifier {
 
     final lat = prefs.getDouble('last_lat');
     final long = prefs.getDouble('last_long');
+    await prefs.setBool('prayer_schedule_needs_update', true);
     if (lat == null || long == null) {
       await refreshLocationAndPrayerTimes();
       return prayerTimes.isEmpty ? null : prayerTimes;
@@ -338,6 +339,7 @@ class PrayerTimesController extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     madhab = normalized;
     await prefs.setString(PrayerMethodCatalog.madhabPrefKey, normalized);
+    await prefs.setBool('prayer_schedule_needs_update', true);
 
     final lat = prefs.getDouble('last_lat');
     final long = prefs.getDouble('last_long');
@@ -471,6 +473,9 @@ class PrayerTimesController extends ChangeNotifier {
     }
     isLoading = false;
     notifyListeners();
+    if (prayerTimes.isNotEmpty) {
+      unawaited(_refreshScheduleSafe());
+    }
   }
 
   Map<String, String> _calculateOfflineDay(

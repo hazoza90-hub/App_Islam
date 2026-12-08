@@ -955,6 +955,10 @@ Future<void> load() async {
   String get willStartAt => t('willStartAt');
   String get minutesBefore => t('minutesBefore');
   String get currentMuezzin => t('currentMuezzin');
+  String get madhabAsrTitle => t('madhabAsrTitle');
+  String get madhabMajority => t('madhabMajority');
+  String get madhabHanafi => t('madhabHanafi');
+  String get noValidLocationNotice => t('noValidLocationNotice');
 
 
   // اختصار

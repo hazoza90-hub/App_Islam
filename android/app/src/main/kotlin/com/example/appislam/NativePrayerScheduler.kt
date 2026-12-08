@@ -13,7 +13,11 @@ object NativePrayerScheduler {
     }
 
     private fun hasUpcomingEvent(customization: PrayerCustomizationData, now: Long): Boolean {
-        if (customization.time > now) return true
+        if (customization.adhanEnabled && customization.time > now) return true
+        if (customization.reminderEnabled && customization.reminderOffset > 0) {
+            val reminderTime = customization.time - (customization.reminderOffset * 60_000L)
+            if (reminderTime > now) return true
+        }
         if (customization.iqamaEnabled && customization.iqamaDelay > 0) {
             val iqamaTime = customization.time + (customization.iqamaDelay * 60_000L)
             if (iqamaTime > now) return true
@@ -21,19 +25,20 @@ object NativePrayerScheduler {
         return false
     }
 
-    fun scheduleAll(context: Context) {
+    fun scheduleAll(context: Context): Boolean {
         val schedule = PrayerTimesScheduleStorage.loadSchedule(context)
         if (schedule.isEmpty()) {
             Log.w(TAG, "No prayer schedule found. Open app to generate.")
             setNeedsUpdateFlag(context)
-            return
+            return false
         }
 
         val prefs = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
         val adhanEnabled = prefs.getBoolean("flutter.adhan_enabled", false)
         if (!adhanEnabled) {
-            Log.d(TAG, "Adhan disabled, skipping")
-            return
+            Log.d(TAG, "Adhan disabled, cancelling existing alarms and skipping")
+            cancelAll(context)
+            return false
         }
 
         val now = System.currentTimeMillis()
@@ -46,9 +51,22 @@ object NativePrayerScheduler {
         }.take(MAX_SCHEDULE_DAYS)
 
         if (futureDays.isEmpty()) {
-            Log.w(TAG, "No future days to schedule. Needs update!")
-            setNeedsUpdateFlag(context)
-            return
+            cancelAll(context)
+            val hasAnyFuturePrayerTime = schedule.any { day ->
+                day.fajr.time > now ||
+                    day.dhuhr.time > now ||
+                    day.asr.time > now ||
+                    day.maghrib.time > now ||
+                    day.isha.time > now
+            }
+            if (!hasAnyFuturePrayerTime) {
+                Log.w(TAG, "No future days to schedule. Needs update!")
+                setNeedsUpdateFlag(context)
+                return false
+            }
+            Log.d(TAG, "All upcoming prayers are disabled individually; alarms cleared")
+            prefs.edit().putInt("flutter.scheduled_days_count", 0).apply()
+            return true
         }
 
         if (futureDays.size <= 5) {
@@ -64,8 +82,15 @@ object NativePrayerScheduler {
             totalScheduled += scheduleDayPrayers(context, day, now, dayIndex)
         }
 
+        if (totalScheduled == 0) {
+            Log.e(TAG, "Future events exist but 0 alarms were scheduled (permission denied or failed)")
+            setNeedsUpdateFlag(context)
+            return false
+        }
+
         prefs.edit().putInt("flutter.scheduled_days_count", futureDays.size).apply()
         Log.d(TAG, "All prayers scheduled: $totalScheduled alarms set")
+        return true
     }
 
     private fun scheduleDayPrayers(

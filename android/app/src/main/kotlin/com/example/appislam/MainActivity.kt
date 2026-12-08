@@ -2,7 +2,6 @@ package com.example.appislam
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.content.Context
 import android.content.Intent
 import android.os.Build
 import io.flutter.embedding.android.FlutterActivity
@@ -21,16 +20,6 @@ class MainActivity : FlutterActivity() {
 
         createAllNotificationChannels()
         DailyRescheduleManager.scheduleDailyReschedule(this)
-
-        val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
-        val adhanEnabled = prefs.getBoolean("flutter.adhan_enabled", false)
-        val fullScheduleSaved = prefs.getBoolean("flutter.full_schedule_saved", false)
-        val needsUpdate = prefs.getBoolean("flutter.prayer_schedule_needs_update", false)
-        if (adhanEnabled && fullScheduleSaved && !needsUpdate &&
-            PrayerTimesScheduleStorage.loadSchedule(this).isNotEmpty()
-        ) {
-            NativePrayerScheduler.scheduleAll(this)
-        }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
@@ -103,8 +92,8 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
                 "rescheduleSavedPrayerSchedule" -> {
-                    NativePrayerScheduler.scheduleAll(this)
-                    result.success(true)
+                    val scheduled = NativePrayerScheduler.scheduleAll(this)
+                    result.success(scheduled)
                 }
                 "savePrayerSchedule" -> {
                     try {
@@ -123,8 +112,8 @@ class MainActivity : FlutterActivity() {
                                 )
                             }
                             PrayerTimesScheduleStorage.saveSchedule(this, schedule)
-                            NativePrayerScheduler.scheduleAll(this)
-                            result.success(true)
+                            val scheduled = NativePrayerScheduler.scheduleAll(this)
+                            result.success(scheduled)
                         } else {
                             result.error("INVALID_SCHEDULE", "Schedule is null", null)
                         }

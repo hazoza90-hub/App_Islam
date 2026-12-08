@@ -863,5 +863,10 @@
   "fiqhRef3": "Al-Mughni - Ibn Qudamah Al-Maqdisi",
   "fiqhRef4": "Islamic Jurisprudence and Its Evidence - Dr. Wahbah Az-Zuhayli",
   "fiqhRef5": "At-Tahqiqat Al-Mardiyyah - Salih Al-Fawzan",
-  "fiqhRef6": "Simplifying Inheritance - Dr. Muhammad Al-Uthaymeen"
+  "fiqhRef6": "Simplifying Inheritance - Dr. Muhammad Al-Uthaymeen",
+
+  "madhabAsrTitle": "Juristic School (Asr Time)",
+  "madhabMajority": "Majority (Shafi'i, Maliki, Hanbali)",
+  "madhabHanafi": "Hanafi School",
+  "noValidLocationNotice": "No valid location detected yet. Enable location permission or tap refresh location for accurate prayer times."
 }

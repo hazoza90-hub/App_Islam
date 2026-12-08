@@ -37,7 +37,11 @@ object AlarmScheduler {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        return scheduleAlarmClock(context, triggerAtMillis, pendingIntent, "Adhan $prayerName")
+        return if (isReminder) {
+            scheduleExactAlarm(context, triggerAtMillis, pendingIntent, "Reminder $prayerName")
+        } else {
+            scheduleAlarmClock(context, triggerAtMillis, pendingIntent, "Adhan $prayerName")
+        }
     }
 
     fun scheduleReminder(
@@ -66,7 +70,7 @@ object AlarmScheduler {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        return scheduleAlarmClock(context, triggerAtMillis, pendingIntent, "Reminder $prayerName")
+        return scheduleExactAlarm(context, triggerAtMillis, pendingIntent, "Reminder $prayerName")
     }
 
     fun scheduleIqama(
@@ -95,7 +99,7 @@ object AlarmScheduler {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        return scheduleAlarmClock(context, triggerAtMillis, pendingIntent, "Iqama $prayerName")
+        return scheduleExactAlarm(context, triggerAtMillis, pendingIntent, "Iqama $prayerName")
     }
 
     fun scheduleSalawat(

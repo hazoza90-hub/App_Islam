@@ -59,20 +59,23 @@ class PrayerScheduleService {
   );
 
   static Future<bool>? _rebuildFuture;
+  static bool _pendingForcedRebuild = false;
 
   /// Rebuilds and saves the 14-day schedule only when it is actually needed.
-  static Future<void> ensureFreshSchedule() async {
-    await rebuildAndSaveSchedule(force: false);
+  static Future<bool> ensureFreshSchedule() {
+    return rebuildAndSaveSchedule(force: false);
   }
 
   /// Single source of truth for rebuilding and saving the 14-day native schedule.
   static Future<bool> rebuildAndSaveSchedule({bool force = false}) {
     final pending = _rebuildFuture;
     if (pending != null) {
-      if (!force) return pending;
-      return pending.then((_) => rebuildAndSaveSchedule(force: true));
+      if (force) {
+        _pendingForcedRebuild = true;
+      }
+      return pending;
     }
-    final future = _rebuildAndSaveInternal(force: force);
+    final future = _runRebuildLoop(initialForce: force);
     _rebuildFuture = future;
     future.whenComplete(() {
       if (identical(_rebuildFuture, future)) {
@@ -80,6 +83,15 @@ class PrayerScheduleService {
       }
     });
     return future;
+  }
+
+  static Future<bool> _runRebuildLoop({required bool initialForce}) async {
+    var result = await _rebuildAndSaveInternal(force: initialForce);
+    while (_pendingForcedRebuild) {
+      _pendingForcedRebuild = false;
+      result = await _rebuildAndSaveInternal(force: true);
+    }
+    return result;
   }
 
   static Future<bool> _rebuildAndSaveInternal({required bool force}) async {
@@ -104,7 +116,15 @@ class PrayerScheduleService {
         debugPrint('⚠️ Schedule calculation failed, will retry later');
         return false;
       }
-      await NativeAdhanBridge.savePrayerSchedule(schedule: schedule);
+      final scheduled = await NativeAdhanBridge.savePrayerSchedule(
+        schedule: schedule,
+      );
+      if (!scheduled) {
+        await prefs.setBool('full_schedule_saved', false);
+        await prefs.setBool('prayer_schedule_needs_update', true);
+        debugPrint('⚠️ Native scheduler did not schedule alarms (permission or empty future)');
+        return false;
+      }
       await prefs.setBool('full_schedule_saved', true);
       await prefs.remove('prayer_schedule_needs_update');
       await prefs.setInt(
@@ -115,6 +135,7 @@ class PrayerScheduleService {
       return true;
     } catch (e) {
       await prefs.setBool('full_schedule_saved', false);
+      await prefs.setBool('prayer_schedule_needs_update', true);
       debugPrint('❌ Prayer schedule refresh error: $e');
       return false;
     }

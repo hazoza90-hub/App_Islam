@@ -146,7 +146,8 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     final controller = _boundController!;
     final signature =
         '${controller.prayerDate}|${controller.timeZoneId}|'
-        '${controller.calculationMethod}|${controller.prayerTimes.entries.join(';')}|'
+        '${controller.calculationMethod}|${controller.madhab}|'
+        '${controller.prayerTimes.entries.join(';')}|'
         '${controller.tomorrowPrayerTimes.entries.join(';')}';
     if (signature == _lastControllerSignature) return;
     _lastControllerSignature = signature;
@@ -192,7 +193,6 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     _prayerDate = controller.prayerDate;
     _buildPrayerRows();
     if (mounted) setState(() {});
-    if (_adhanEnabled) unawaited(_checkAndCompleteScheduling());
   }
 
   // Business logic
@@ -316,32 +316,11 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     setState(() => _loading = false);
 
     if (_adhanEnabled) {
-      await _checkScheduleNeedsUpdate();
-      await _checkAndCompleteScheduling();
-    }
-  }
-
-  Future<void> _checkAndCompleteScheduling() async {
-    final prefs = await SharedPreferences.getInstance();
-    final fullScheduleSaved = prefs.getBool('full_schedule_saved') ?? false;
-    final needsUpdate = prefs.getBool('prayer_schedule_needs_update') ?? false;
-    if (!fullScheduleSaved || needsUpdate) {
-      debugPrint('📌 Schedule incomplete, completing now...');
-      await _rescheduleConfiguredPrayers();
-    } else {
-      debugPrint('✅ Full schedule already saved');
-    }
-  }
-
-  Future<void> _checkScheduleNeedsUpdate() async {
-    final prefs = await SharedPreferences.getInstance();
-    final needsUpdate = prefs.getBool('prayer_schedule_needs_update') ?? false;
-    if (needsUpdate && _adhanEnabled) {
-      debugPrint('⚠️ Schedule needs update, recalculating...');
-      final saved = await PrayerScheduleService.rebuildAndSaveSchedule(
-        force: true,
-      );
-      if (saved && mounted) {
+      final prefs = await SharedPreferences.getInstance();
+      final hadNeedsUpdate =
+          prefs.getBool('prayer_schedule_needs_update') ?? false;
+      final saved = await PrayerScheduleService.ensureFreshSchedule();
+      if (hadNeedsUpdate && saved && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
@@ -1723,9 +1702,6 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                                                 );
                                             _buildPrayerRows();
                                           });
-                                          if (_adhanEnabled) {
-                                            await _rescheduleConfiguredPrayers();
-                                          }
                                           setModalState(() {
                                             currentMethod =
                                                 newValue ==
@@ -1815,7 +1791,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                                       ),
                                       const SizedBox(width: 10),
                                       Text(
-                                        'المذهب الفقهي (وقت العصر)',
+                                        context.tr.madhabAsrTitle,
                                         style: GoogleFonts.cairo(
                                           color: textColor,
                                           fontWeight: FontWeight.bold,
@@ -1864,14 +1840,14 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                                       DropdownMenuItem(
                                         value: 'shafi',
                                         child: Text(
-                                          'الجمهور (الشافعي والمالكي والحنبلي)',
+                                          context.tr.madhabMajority,
                                           style: GoogleFonts.cairo(fontSize: 13),
                                         ),
                                       ),
                                       DropdownMenuItem(
                                         value: 'hanafi',
                                         child: Text(
-                                          'المذهب الحنفي',
+                                          context.tr.madhabHanafi,
                                           style: GoogleFonts.cairo(fontSize: 13),
                                         ),
                                       ),
@@ -1901,9 +1877,6 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                                               );
                                           _buildPrayerRows();
                                         });
-                                        if (_adhanEnabled) {
-                                          await _rescheduleConfiguredPrayers();
-                                        }
                                         messenger.showSnackBar(
                                           SnackBar(
                                             content: Text(
@@ -2303,8 +2276,16 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                       if (!hasNotification) {
                         await Permission.notification.request();
                       }
-                      if (!hasExactAlarm) {
+                      final notifStatus = await Permission.notification.status;
+                      if (notifStatus.isPermanentlyDenied) {
+                        _isWaitingForSettingsReturn = true;
+                        await openAppSettings();
+                        return;
+                      }
+                      if (!await Permission.scheduleExactAlarm.isGranted) {
+                        _isWaitingForSettingsReturn = true;
                         await Permission.scheduleExactAlarm.request();
+                        return;
                       }
                       if (!ignoresBattery) {
                         await Permission.ignoreBatteryOptimizations.request();
@@ -2318,20 +2299,6 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                         await prefs.setBool('adhan_enabled', true);
                         await _rescheduleConfiguredPrayers();
                         _showSuccessMessage();
-                        return;
-                      }
-                      final notifPermanent =
-                          await Permission.notification.isPermanentlyDenied;
-                      final exactPermanent =
-                          await Permission
-                              .scheduleExactAlarm
-                              .isPermanentlyDenied;
-                      if (!notifGranted ||
-                          !exactGranted ||
-                          notifPermanent ||
-                          exactPermanent) {
-                        _isWaitingForSettingsReturn = true;
-                        await openAppSettings();
                       }
                     },
                     child: Text(
@@ -2529,7 +2496,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                       border: Border.all(color: gold.withValues(alpha: 0.35)),
                     ),
                     child: Text(
-                      'لم يتم تحديد موقع صالح بعد. فعّل إذن الموقع أو اضغط تحديث الموقع لعرض المواقيت الدقيقة.',
+                      context.tr.noValidLocationNotice,
                       textAlign: TextAlign.center,
                       style: GoogleFonts.cairo(
                         color: isDark ? Colors.white : Colors.black87,

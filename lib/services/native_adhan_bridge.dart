@@ -98,10 +98,13 @@ class NativeAdhanBridge {
   }
 
   // ✅ حفظ جدول الصلوات
-  static Future<void> savePrayerSchedule({
+  static Future<bool> savePrayerSchedule({
     required List<Map<String, dynamic>> schedule,
   }) async {
-    await _channel.invokeMethod('savePrayerSchedule', {'schedule': schedule});
+    return (await _channel.invokeMethod<bool>('savePrayerSchedule', {
+          'schedule': schedule,
+        })) ??
+        false;
   }
 
   // ✅ جديد: إلغاء جميع المنبهات
@@ -110,8 +113,11 @@ class NativeAdhanBridge {
   }
 
   /// إعادة جدولة الجدول المحفوظ فقط، دون إنشاء مسار جدولة موازٍ من الشاشة.
-  static Future<void> rescheduleSavedPrayerSchedule() async {
-    await _channel.invokeMethod('rescheduleSavedPrayerSchedule');
+  static Future<bool> rescheduleSavedPrayerSchedule() async {
+    return (await _channel.invokeMethod<bool>(
+          'rescheduleSavedPrayerSchedule',
+        )) ??
+        false;
   }
 
   // ✅ جديد: توليد requestCode موحد بين Flutter و Kotlin

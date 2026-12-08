@@ -22,7 +22,9 @@ class TimeChangeReceiver : BroadcastReceiver() {
             .apply()
 
         try {
-            if (action == Intent.ACTION_DATE_CHANGED &&
+            if (action == Intent.ACTION_TIME_CHANGED || action == Intent.ACTION_TIMEZONE_CHANGED) {
+                NativePrayerScheduler.cancelAll(context)
+            } else if (action == Intent.ACTION_DATE_CHANGED &&
                 prefs.getBoolean("flutter.adhan_enabled", false)
             ) {
                 NativePrayerScheduler.scheduleAll(context)
