@@ -366,10 +366,12 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
 
   Future<bool> _ensureSelectedMuezzinsDownloaded() async {
     bool allReady = true;
+    final seenIds = <String>{};
     for (final row in _rows) {
       if (row.noAdhan == true) continue;
       final m = _effectiveForKey(row.key);
       if (m.isBuiltIn) continue;
+      if (!seenIds.add(m.id)) continue;
       final local = await AdhanAudioService.instance.getLocalPath(m.id);
       if (local == null || local.isEmpty) {
         debugPrint('⬇️ Downloading muezzin: ${m.name}...');

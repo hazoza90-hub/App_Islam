@@ -46,6 +46,7 @@ class PrayerScheduleService {
   static const _scheduleSavedAtKey = 'prayer_schedule_saved_at';
   static const _cacheKey = 'prayer_times_cache_v2';
   static const _staleAfter = Duration(days: 3);
+  static const _minValidAudioBytes = 1024;
   static const _builtInReminderSounds = {'hayalaaslah', 'prayfajr'};
   static const _builtInIqamaSounds = {'iqama1'};
   static const _prayerKeys = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
@@ -171,13 +172,18 @@ class PrayerScheduleService {
 
     // Pre-resolve audio paths ONCE per prayer (5 times total), not inside 14-day loops.
     final resolvedAudio = <String, _ResolvedPrayerAudio>{};
+    final resolvedMuezzinPaths = <String, String?>{};
     for (final key in _prayerKeys) {
       final config = customizations[key]!;
       final muezzin = effective[key] ?? defaultMuezzin;
-      final muezzinLocalPath =
-          muezzin.isBuiltIn
-              ? null
-              : await AdhanAudioService.instance.getLocalPath(muezzin.id);
+      String? muezzinLocalPath;
+      if (config.adhanEnabled && !muezzin.isBuiltIn) {
+        if (!resolvedMuezzinPaths.containsKey(muezzin.id)) {
+          resolvedMuezzinPaths[muezzin.id] = await AdhanAudioService.instance
+              .downloadAndSave(muezzin.id, muezzin.url);
+        }
+        muezzinLocalPath = resolvedMuezzinPaths[muezzin.id];
+      }
       resolvedAudio[key] = _ResolvedPrayerAudio(
         muezzinSound:
             muezzin.localSoundName.isNotEmpty
@@ -426,54 +432,74 @@ class PrayerScheduleService {
     return sound.url;
   }
 
-  static Future<String?> _downloadReminderSoundIfNeeded(
-    String soundName,
-  ) async {
+  static Future<String?> _downloadAudioFileAtomic({
+    required String subDir,
+    required String fileName,
+    required String url,
+    required String logLabel,
+  }) async {
+    File? tempFile;
     try {
       final dir = await getApplicationDocumentsDirectory();
-      final soundsDir = Directory('${dir.path}/prayer_reminder_sounds');
+      final soundsDir = Directory('${dir.path}/$subDir');
       if (!await soundsDir.exists()) {
         await soundsDir.create(recursive: true);
       }
-      final filePath = '${soundsDir.path}/$soundName.mp3';
+      final filePath = '${soundsDir.path}/$fileName';
       final file = File(filePath);
-      if (await file.exists() && await file.length() > 0) return file.path;
-      final url = _reminderSoundUrl(soundName);
+      if (await file.exists()) {
+        if (await file.length() > _minValidAudioBytes) {
+          return file.path;
+        }
+        try {
+          await file.delete();
+        } catch (_) {}
+      }
       final response = await http
           .get(Uri.parse(url))
           .timeout(const Duration(seconds: 10));
-      if (response.statusCode == 200 && response.bodyBytes.isNotEmpty) {
-        await file.writeAsBytes(response.bodyBytes);
-        return file.path;
+      if (response.statusCode == 200 &&
+          response.bodyBytes.length > _minValidAudioBytes) {
+        tempFile = File('$filePath.tmp');
+        if (await tempFile.exists()) {
+          await tempFile.delete();
+        }
+        await tempFile.writeAsBytes(response.bodyBytes, flush: true);
+        if (await file.exists()) {
+          await file.delete();
+        }
+        await tempFile.rename(filePath);
+        return filePath;
       }
     } catch (e) {
-      debugPrint('Reminder sound download error: $e');
+      debugPrint('$logLabel download error: $e');
+      try {
+        if (tempFile != null && await tempFile.exists()) {
+          await tempFile.delete();
+        }
+      } catch (_) {}
     }
     return null;
   }
 
+  static Future<String?> _downloadReminderSoundIfNeeded(
+    String soundName,
+  ) async {
+    return _downloadAudioFileAtomic(
+      subDir: 'prayer_reminder_sounds',
+      fileName: '$soundName.mp3',
+      url: _reminderSoundUrl(soundName),
+      logLabel: 'Reminder sound',
+    );
+  }
+
   static Future<String?> _downloadIqamaSoundIfNeeded(String soundId) async {
-    try {
-      final dir = await getApplicationDocumentsDirectory();
-      final soundsDir = Directory('${dir.path}/iqama_sounds');
-      if (!await soundsDir.exists()) {
-        await soundsDir.create(recursive: true);
-      }
-      final filePath = '${soundsDir.path}/$soundId.mp3';
-      final file = File(filePath);
-      if (await file.exists() && await file.length() > 0) return file.path;
-      final url = _iqamaSoundUrl(soundId);
-      final response = await http
-          .get(Uri.parse(url))
-          .timeout(const Duration(seconds: 10));
-      if (response.statusCode == 200 && response.bodyBytes.isNotEmpty) {
-        await file.writeAsBytes(response.bodyBytes);
-        return file.path;
-      }
-    } catch (e) {
-      debugPrint('Iqama download error: $e');
-    }
-    return null;
+    return _downloadAudioFileAtomic(
+      subDir: 'iqama_sounds',
+      fileName: '$soundId.mp3',
+      url: _iqamaSoundUrl(soundId),
+      logLabel: 'Iqama',
+    );
   }
 
   static Future<String?> _getReminderLocalPath(
@@ -491,9 +517,17 @@ class PrayerScheduleService {
     final expectedFileName = '$soundName.mp3';
     final savedPath = prefs.getString(savedPathKey);
     if (savedPath != null) {
+      final savedFile = File(savedPath);
       if (p.basename(savedPath) == expectedFileName &&
-          File(savedPath).existsSync()) {
+          savedFile.existsSync() &&
+          savedFile.lengthSync() > _minValidAudioBytes) {
         return savedPath;
+      }
+      if (savedFile.existsSync() &&
+          savedFile.lengthSync() <= _minValidAudioBytes) {
+        try {
+          savedFile.deleteSync();
+        } catch (_) {}
       }
       await prefs.remove(savedPathKey);
     }
@@ -520,9 +554,17 @@ class PrayerScheduleService {
     final expectedFileName = '$soundId.mp3';
     final savedPath = prefs.getString(savedPathKey);
     if (savedPath != null) {
+      final savedFile = File(savedPath);
       if (p.basename(savedPath) == expectedFileName &&
-          File(savedPath).existsSync()) {
+          savedFile.existsSync() &&
+          savedFile.lengthSync() > _minValidAudioBytes) {
         return savedPath;
+      }
+      if (savedFile.existsSync() &&
+          savedFile.lengthSync() <= _minValidAudioBytes) {
+        try {
+          savedFile.deleteSync();
+        } catch (_) {}
       }
       await prefs.remove(savedPathKey);
     }
