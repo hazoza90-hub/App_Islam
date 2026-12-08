@@ -868,5 +868,22 @@
   "madhabAsrTitle": "Juristic School (Asr Time)",
   "madhabMajority": "Majority (Shafi'i, Maliki, Hanbali)",
   "madhabHanafi": "Hanafi School",
-  "noValidLocationNotice": "No valid location detected yet. Enable location permission or tap refresh location for accurate prayer times."
+  "noValidLocationNotice": "No valid location detected yet. Enable location permission or tap refresh location for accurate prayer times.",
+
+  "sheikhNasrEldinTobar": "Sheikh Nasr Al-Din Tobar",
+  "sheikhAbdalbaset2": "Sheikh Abdul Basit 2",
+  "sheikhAboEleninSheasha": "Sheikh Abu Al-Aynayn Shuaysha",
+  "sheikhMahmoudEltokhi": "Sheikh Mahmoud Al-Tokhi",
+  "sheikhMahmoudAliAlbana": "Sheikh Mahmoud Ali Al-Banna",
+  "sheikhAhmedElemadi": "Sheikh Ahmed Al-Emadi",
+  "sheikhAhmedEltarabolsi": "Sheikh Ahmed Al-Tarabulsi",
+  "sheikhAnwarDoman": "Sheikh Anwar Doman",
+  "sheikhEssamBokhari": "Sheikh Essam Al-Bukhari",
+  "adhanGeorgia": "Georgia Adhan",
+  "sheikhAlAlbani": "Sheikh Muhammad Nasiruddin Al-Albani",
+  "sheikhNagiKazaz": "Sheikh Naji Al-Qazaz",
+  "adhanPakistan": "Pakistan Adhan",
+  "adhanWaleedMehsas": "Waleed Mehsas Adhan",
+  "adhanWaleedMehsas2": "Waleed Mehsas Adhan 2",
+  "sheikhYasserAldosari": "Sheikh Yasser Al-Dosari"
 }

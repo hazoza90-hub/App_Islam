@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../screens/prayer/core/prayer_time_core.dart';
+import '../screens/prayer/more/data/adhan_audio_config.dart';
 import '../screens/prayer/more/data/iqama_catalog.dart';
 import '../screens/prayer/more/data/muezzin_catalog.dart';
 import '../screens/prayer/more/services/adahn_audio_services.dart';
@@ -414,7 +415,7 @@ class PrayerScheduleService {
   }
 
   static String _reminderSoundUrl(String soundName) {
-    return 'https://raw.githubusercontent.com/hozifa460/islamic-audios/main/tazkeer_salat/$soundName.mp3';
+    return '$reminderAudioBaseUrl/$soundName.mp3';
   }
 
   static String _iqamaSoundUrl(String soundId) {

@@ -16,6 +16,15 @@ class MuezzinImageWidget extends StatelessWidget {
       builder: (context, snapshot) {
         final localPath = snapshot.data;
 
+        if (muezzin.imageUrl.trim().isEmpty) {
+          return Container(
+            color: Colors.black12,
+            child: const Center(
+              child: Icon(Icons.person, color: Colors.white54, size: 30),
+            ),
+          );
+        }
+
         if (localPath != null && localPath.isNotEmpty) {
           return Stack(
             fit: StackFit.expand,
@@ -32,7 +41,7 @@ class MuezzinImageWidget extends StatelessWidget {
             Image.network(
               muezzin.imageUrl,
               fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) {
+              errorBuilder: (_, _, _) {
                 return Container(
                   color: Colors.black12,
                   child: const Center(

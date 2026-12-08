@@ -1,3 +1,4 @@
+import 'adhan_audio_config.dart';
 import 'sheikhs_data.dart';
 
 class MuezzinInfo {
@@ -49,7 +50,7 @@ final muezzinCatalog = <MuezzinCategory>[
       MuezzinInfo(
         id: 'haramain_1',
         name: 'makkahDefault',
-        url: 'https://cdn.jsdelivr.net/gh/hozifa460/islamic-audios@main/makkah.mp3',
+        url: '$adhanAudioBaseUrl/makkah.mp3',
         description: 'makkahAdhan',
         imageUrl: 'https://i.pinimg.com/736x/cd/d2/6a/cdd26a5d12ca30f27a194e63d9a6dfb6.jpg',
         localSoundName: 'makkah',
@@ -58,7 +59,7 @@ final muezzinCatalog = <MuezzinCategory>[
       MuezzinInfo(
         id: 'haramain_2',
         name: 'madinahAdhan',
-        url: 'https://cdn.jsdelivr.net/gh/hozifa460/islamic-audios@main/madinha.mp3',
+        url: '$adhanAudioBaseUrl/madinha.mp3',
         description: 'madinahAdhanDesc',
         imageUrl: 'https://i.pinimg.com/1200x/90/8d/f3/908df34470ebe163e1c9e8d2510b160c.jpg',
         localSoundName: 'madinha',
@@ -67,7 +68,7 @@ final muezzinCatalog = <MuezzinCategory>[
       MuezzinInfo(
         id: 'haramain_3',
         name: 'sheikhHamad',
-        url: 'https://cdn.jsdelivr.net/gh/hozifa460/islamic-audios@main/hamad_aldagrery.mp3',
+        url: '$adhanAudioBaseUrl/hamad_aldagrery.mp3',
         description: 'makkahHaramAdhan',
         imageUrl: 'https://surah.me/uploads/reciters/2023_04_30_10_24_44_491679.jpg',
         localSoundName: 'hamad_aldagrery',
@@ -76,7 +77,7 @@ final muezzinCatalog = <MuezzinCategory>[
       MuezzinInfo(
         id: 'haramain_4',
         name: 'sheikhAbdulmajeed',
-        url: 'https://cdn.jsdelivr.net/gh/hozifa460/islamic-audios@main/alsrehi.mp3',
+        url: '$adhanAudioBaseUrl/alsrehi.mp3',
         description: 'madinahAdhanDesc',
         imageUrl: 'https://i.ytimg.com/vi/FCu_QOajI-M/maxresdefault.jpg',
         localSoundName: 'alsrehi',
@@ -95,7 +96,7 @@ final muezzinCatalog = <MuezzinCategory>[
       MuezzinInfo(
         id: 'egypt_1',
         name: 'sheikhMenshawy',
-        url: 'https://cdn.jsdelivr.net/gh/hozifa460/islamic-audios@main/menshawy.mp3',
+        url: '$adhanAudioBaseUrl/menshawy.mp3',
         description: '',
         imageUrl: 'https://i.pinimg.com/736x/b3/03/3f/b3033f63ee96b9d06a80abfb9ab47916.jpg',
         localSoundName: 'menshawy',
@@ -104,7 +105,7 @@ final muezzinCatalog = <MuezzinCategory>[
       MuezzinInfo(
         id: 'egypt_2',
         name: 'sheikhAbdalbaset',
-        url: 'https://cdn.jsdelivr.net/gh/hozifa460/islamic-audios@main/abdalbaset.mp3',
+        url: '$adhanAudioBaseUrl/abdalbaset.mp3',
         description: '',
         imageUrl: 'https://i.pinimg.com/1200x/e4/27/59/e427591900e643ae21f75f6b75daf8fb.jpg',
         localSoundName: 'abdalbaset',
@@ -113,7 +114,7 @@ final muezzinCatalog = <MuezzinCategory>[
       MuezzinInfo(
         id: 'egypt_3',
         name: 'sheikhRifaat',
-        url: 'https://cdn.jsdelivr.net/gh/hozifa460/islamic-audios@main/morefaat.mp3',
+        url: '$adhanAudioBaseUrl/morefaat.mp3',
         description: '',
         imageUrl: 'https://3.bp.blogspot.com/-nxhSdMbLOHI/W7Xff-5GpAI/AAAAAAAAGro/-jD4TGkYny4PwsBH2oizSzI0qSc2g6UsACLcBGAs/s1600/mohammed-rif-at.JPG',
         localSoundName: 'morefaat',
@@ -122,7 +123,7 @@ final muezzinCatalog = <MuezzinCategory>[
       MuezzinInfo(
         id: 'egypt_4',
         name: 'sheikhMustafaIsmail',
-        url: 'https://cdn.jsdelivr.net/gh/hozifa460/islamic-audios@main/moismail.mp3',
+        url: '$adhanAudioBaseUrl/moismail.mp3',
         description: '',
         imageUrl: 'https://i.pinimg.com/736x/1d/4b/7b/1d4b7b749e989a738c9bfcd03dbd3244.jpg',
         localSoundName: 'moismail',
@@ -131,7 +132,7 @@ final muezzinCatalog = <MuezzinCategory>[
       MuezzinInfo(
         id: 'egypt_5',
         name: 'sheikhAlhosary',
-        url: 'https://cdn.jsdelivr.net/gh/hozifa460/islamic-audios@main/alhosary.mp3',
+        url: '$adhanAudioBaseUrl/alhosary.mp3',
         description: '',
         imageUrl: 'https://i.pinimg.com/736x/bb/3e/36/bb3e3635cb450812f910097a61fa1ce1.jpg',
         localSoundName: 'alhosary',
@@ -140,7 +141,7 @@ final muezzinCatalog = <MuezzinCategory>[
       MuezzinInfo(
         id: 'egypt_6',
         name: 'sheikhNeana',
-        url: 'https://cdn.jsdelivr.net/gh/hozifa460/islamic-audios@main/ahmedneana.mp3',
+        url: '$adhanAudioBaseUrl/ahmedneana.mp3',
         description: '',
         imageUrl: 'https://i.pinimg.com/736x/fc/84/a9/fc84a95972fc6a123715d1a02a387b3d.jpg',
         localSoundName: 'ahmedneana',
@@ -148,8 +149,8 @@ final muezzinCatalog = <MuezzinCategory>[
       ),
       MuezzinInfo(
         id: 'egypt_7',
-        name: 'الشيخ نصر الدين طوبار',
-        url: 'https://cdn.jsdelivr.net/gh/hozifa460/islamic-audios/adahn/nasr_eldin_tobar.mpeg',
+        name: 'sheikhNasrEldinTobar',
+        url: '$adhanAudioBaseUrl/nasr_eldin_tobar.mp3',
         description: '',
         imageUrl: 'https://i.pinimg.com/736x/13/37/f3/1337f33bda7b53618a6c3a1299ee820c.jpg',
         localSoundName: '',
@@ -157,8 +158,8 @@ final muezzinCatalog = <MuezzinCategory>[
       ),
       MuezzinInfo(
         id: 'egypt_8',
-        name: 'الشيخ عبد الباسط 2',
-        url: 'https://cdn.jsdelivr.net/gh/hozifa460/islamic-audios/adahn/abdelbaset2.mp3',
+        name: 'sheikhAbdalbaset2',
+        url: '$adhanAudioBaseUrl/abdelbaset2.mp3',
         description: '',
         imageUrl: 'https://i.pinimg.com/736x/6d/af/ba/6dafbaca9d297e69b71d73ac538e92c0.jpg',
         localSoundName: '',
@@ -166,8 +167,8 @@ final muezzinCatalog = <MuezzinCategory>[
       ),
       MuezzinInfo(
         id: 'egypt_9',
-        name: 'الشيخ ابو العينين شعيشع',
-        url: 'https://cdn.jsdelivr.net/gh/hozifa460/islamic-audios/adahn/aboelenin_sheasha.mp3',
+        name: 'sheikhAboEleninSheasha',
+        url: '$adhanAudioBaseUrl/aboelenin_sheasha.mp3',
         description: '',
         imageUrl: 'https://i.pinimg.com/1200x/84/c6/60/84c660a229541970760b3318afe20f39.jpg',
         localSoundName: '',
@@ -175,16 +176,16 @@ final muezzinCatalog = <MuezzinCategory>[
       ),
       MuezzinInfo(
         id: 'egypt_10',
-        name: 'الشيخ محمود الطوخي', // مفتاح الترجمة
-        url: 'https://cdn.jsdelivr.net/gh/hozifa460/islamic-audios/adahn/mahmoud_eltokhi.mp3',
+        name: 'sheikhMahmoudEltokhi',
+        url: '$adhanAudioBaseUrl/mahmoud_eltokhi.mp3',
         description: '',
         imageUrl: 'https://i.ytimg.com/vi/CZsisTlbR2g/maxresdefault.jpg',
         localSoundName: '',
       ),
       MuezzinInfo(
         id: 'egypt_11',
-        name: 'الشيخ محمود على البنا', // مفتاح الترجمة
-        url: 'https://cdn.jsdelivr.net/gh/hozifa460/islamic-audios/adahn/moamed_ali_albana.mp3',
+        name: 'sheikhMahmoudAliAlbana',
+        url: '$adhanAudioBaseUrl/moamed_ali_albana.mp3',
         description: '',
         imageUrl: 'https://i.pinimg.com/736x/35/26/90/352690ed059ae7465d4d7fc1d41e2a29.jpg',
         localSoundName: '',

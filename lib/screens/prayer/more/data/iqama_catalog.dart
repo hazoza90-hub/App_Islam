@@ -1,3 +1,5 @@
+import 'adhan_audio_config.dart';
+
 class IqamaSound {
   final String id;
   final String name;
@@ -14,26 +16,24 @@ class IqamaSound {
   });
 }
 
-const String _iqamaBaseUrl = 'https://raw.githubusercontent.com/hozifa460/islamic-audios/main/iqama';
-
 final List<IqamaSound> iqamaCatalog = [
   IqamaSound(
     id: 'iqama1',
-    name: 'iqamaName1', // مفتاح الترجمة
-    description: 'iqamaDesc1', // مفتاح الترجمة
-    url: '$_iqamaBaseUrl/iqama1.mp3',
+    name: 'iqamaName1',
+    description: 'iqamaDesc1',
+    url: '$iqamaAudioBaseUrl/iqama1.mp3',
     isBuiltIn: true,
   ),
   IqamaSound(
     id: 'iqama2',
     name: 'iqamaName2',
     description: 'iqamaDesc2',
-    url: '$_iqamaBaseUrl/iqama2.mp3',
+    url: '$iqamaAudioBaseUrl/iqama2.mp3',
   ),
   IqamaSound(
     id: 'iqama3',
     name: 'iqamaName3',
     description: 'iqamaDesc3',
-    url: '$_iqamaBaseUrl/iqama3.mp3',
+    url: '$iqamaAudioBaseUrl/iqama3.mp3',
   ),
 ];

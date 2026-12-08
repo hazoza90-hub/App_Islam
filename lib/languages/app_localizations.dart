@@ -959,6 +959,22 @@ Future<void> load() async {
   String get madhabMajority => t('madhabMajority');
   String get madhabHanafi => t('madhabHanafi');
   String get noValidLocationNotice => t('noValidLocationNotice');
+  String get sheikhNasrEldinTobar => t('sheikhNasrEldinTobar');
+  String get sheikhAbdalbaset2 => t('sheikhAbdalbaset2');
+  String get sheikhAboEleninSheasha => t('sheikhAboEleninSheasha');
+  String get sheikhMahmoudEltokhi => t('sheikhMahmoudEltokhi');
+  String get sheikhMahmoudAliAlbana => t('sheikhMahmoudAliAlbana');
+  String get sheikhAhmedElemadi => t('sheikhAhmedElemadi');
+  String get sheikhAhmedEltarabolsi => t('sheikhAhmedEltarabolsi');
+  String get sheikhAnwarDoman => t('sheikhAnwarDoman');
+  String get sheikhEssamBokhari => t('sheikhEssamBokhari');
+  String get adhanGeorgia => t('adhanGeorgia');
+  String get sheikhAlAlbani => t('sheikhAlAlbani');
+  String get sheikhNagiKazaz => t('sheikhNagiKazaz');
+  String get adhanPakistan => t('adhanPakistan');
+  String get adhanWaleedMehsas => t('adhanWaleedMehsas');
+  String get adhanWaleedMehsas2 => t('adhanWaleedMehsas2');
+  String get sheikhYasserAldosari => t('sheikhYasserAldosari');
 
 
   // اختصار

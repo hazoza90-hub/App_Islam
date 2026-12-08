@@ -951,5 +951,22 @@
   "madhabAsrTitle": "المذهب الفقهي (وقت العصر)",
   "madhabMajority": "الجمهور (الشافعي والمالكي والحنبلي)",
   "madhabHanafi": "المذهب الحنفي",
-  "noValidLocationNotice": "لم يتم تحديد موقع صالح بعد. فعّل إذن الموقع أو اضغط تحديث الموقع لعرض المواقيت الدقيقة."
+  "noValidLocationNotice": "لم يتم تحديد موقع صالح بعد. فعّل إذن الموقع أو اضغط تحديث الموقع لعرض المواقيت الدقيقة.",
+
+  "sheikhNasrEldinTobar": "الشيخ نصر الدين طوبار",
+  "sheikhAbdalbaset2": "الشيخ عبد الباسط 2",
+  "sheikhAboEleninSheasha": "الشيخ أبو العينين شعيشع",
+  "sheikhMahmoudEltokhi": "الشيخ محمود الطوخي",
+  "sheikhMahmoudAliAlbana": "الشيخ محمود علي البنا",
+  "sheikhAhmedElemadi": "الشيخ أحمد العمادي",
+  "sheikhAhmedEltarabolsi": "الشيخ أحمد الطرابلسي",
+  "sheikhAnwarDoman": "الشيخ أنور دومان",
+  "sheikhEssamBokhari": "الشيخ عصام البخاري",
+  "adhanGeorgia": "أذان جورجيا",
+  "sheikhAlAlbani": "الشيخ محمد ناصر الدين الألباني",
+  "sheikhNagiKazaz": "الشيخ ناجي القزاز",
+  "adhanPakistan": "أذان باكستان",
+  "adhanWaleedMehsas": "أذان وليد مهساس",
+  "adhanWaleedMehsas2": "أذان وليد مهساس 2",
+  "sheikhYasserAldosari": "الشيخ ياسر الدوسري"
 }

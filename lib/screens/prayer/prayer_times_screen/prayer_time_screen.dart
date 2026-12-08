@@ -13,6 +13,7 @@ import '../../../services/prayer_schedule_service.dart';
 import 'widgets/radio_widget.dart';
 import '../features/prayer_os/presentation/screens/prayer_os_screen.dart';
 import '../more/controllers/prayer_times_controller.dart';
+import '../more/data/adhan_audio_config.dart';
 import '../more/data/iqama_catalog.dart';
 import '../more/data/muezzin_catalog.dart';
 import '../more/services/adahn_audio_services.dart';
@@ -224,7 +225,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
   }
 
   String _reminderSoundUrl(String soundName) {
-    return 'https://raw.githubusercontent.com/hozifa460/islamic-audios/main/tazkeer_salat/$soundName.mp3';
+    return '$reminderAudioBaseUrl/$soundName.mp3';
   }
 
   Future<void> _previewReminderSound(String soundName) async {
