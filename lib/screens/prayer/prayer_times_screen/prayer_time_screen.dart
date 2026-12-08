@@ -411,21 +411,10 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     await _ensureSelectedMuezzinsDownloaded();
     if (!mounted) return;
     if (hasNotification && hasExactAlarm) {
-      setState(() => _adhanEnabled = true);
-      await prefs.setBool('adhan_enabled', true);
-      await _rescheduleConfiguredPrayers();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              context.tr.adhanEnabledSuccessfully,
-              style: GoogleFonts.cairo(fontSize: 13),
-            ),
-            backgroundColor: Colors.green.shade700,
-            duration: const Duration(seconds: 4),
-          ),
-        );
-      }
+      await _activateAdhanAndSchedule(
+        prefs,
+        successMessage: context.tr.adhanEnabledSuccessfully,
+      );
     } else {
       setState(() => _adhanEnabled = false);
       await prefs.setBool('adhan_enabled', false);
@@ -2183,10 +2172,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
       final ignoresBattery =
           await Permission.ignoreBatteryOptimizations.isGranted;
       if (hasNotification && hasExactAlarm) {
-        if (mounted) setState(() => _adhanEnabled = true);
-        await prefs.setBool('adhan_enabled', true);
-        await _rescheduleConfiguredPrayers();
-        _showSuccessMessage();
+        await _activateAdhanAndSchedule(prefs);
         return;
       }
       if (mounted) {
@@ -2295,10 +2281,14 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                       final exactGranted =
                           await Permission.scheduleExactAlarm.isGranted;
                       if (notifGranted && exactGranted) {
-                        if (mounted) setState(() => _adhanEnabled = true);
-                        await prefs.setBool('adhan_enabled', true);
-                        await _rescheduleConfiguredPrayers();
-                        _showSuccessMessage();
+                        await _activateAdhanAndSchedule(prefs);
+                      } else {
+                        if (mounted) setState(() => _adhanEnabled = false);
+                        await prefs.setBool('adhan_enabled', false);
+                        if (!mounted) return;
+                        _showErrorSnackBar(
+                          context.tr.conditionsNotMetForAdhan,
+                        );
                       }
                     },
                     child: Text(
@@ -2322,9 +2312,42 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     }
   }
 
-  Future<void> _rescheduleConfiguredPrayers() async {
-    if (!_adhanEnabled) return;
-    await PrayerScheduleService.rebuildAndSaveSchedule(force: true);
+  Future<void> _activateAdhanAndSchedule(
+    SharedPreferences prefs, {
+    String? successMessage,
+  }) async {
+    if (mounted) setState(() => _adhanEnabled = true);
+    await prefs.setBool('adhan_enabled', true);
+    final scheduled = await _rescheduleConfiguredPrayers();
+    if (!mounted) return;
+    if (scheduled) {
+      if (successMessage != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              successMessage,
+              style: GoogleFonts.cairo(fontSize: 13),
+            ),
+            backgroundColor: Colors.green.shade700,
+            duration: const Duration(seconds: 4),
+          ),
+        );
+      } else {
+        _showSuccessMessage();
+      }
+    } else {
+      _showErrorSnackBar(
+        !_hasResolvedLocation
+            ? context.tr.noValidLocationNotice
+            : context.tr.conditionsNotMetForAdhan,
+        isOrange: !_hasResolvedLocation,
+      );
+    }
+  }
+
+  Future<bool> _rescheduleConfiguredPrayers() async {
+    if (!_adhanEnabled) return false;
+    return PrayerScheduleService.rebuildAndSaveSchedule(force: true);
   }
 
   void _showSuccessMessage() {

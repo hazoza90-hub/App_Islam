@@ -90,7 +90,7 @@ class PrayerMethodCatalog {
     final inPalestine =
         lat >= 31.2 && lat <= 33.25 && lng >= 34.2 && lng <= 35.6;
     final jordanSouthEastBound =
-        lat < 31.0 ? 35.0 + (lat - 29.5) * 1.15 : 36.9;
+        lat < 31.0 ? 35.6 + (lat - 29.5) * 0.85 : 36.9;
     final inJordanWestCentral =
         lat >= 29.5 &&
         lat <= 32.58 &&
@@ -102,15 +102,26 @@ class PrayerMethodCatalog {
       return 'jordan';
     }
 
-    // Specific Gulf countries
+    // Specific Gulf countries (must appear before broad umm_al_qura box)
     if (lat >= 28.4 && lat <= 30.2 && lng >= 46.4 && lng <= 48.6) {
       return 'kuwait';
+    }
+    final inBahrain =
+        lat >= 25.5 && lat <= 26.4 && lng >= 50.3 && lng <= 50.8;
+    if (inBahrain) {
+      return 'gulf';
     }
     if (lat >= 24.3 && lat <= 26.3 && lng >= 50.75 && lng <= 51.8) {
       return 'qatar';
     }
     if (lat >= 22.4 && lat <= 26.5 && lng >= 51.4 && lng <= 56.5) {
       return 'dubai';
+    }
+    final omanWestBound = lat < 20.0 ? 53.1 : 55.5;
+    final inOman =
+        lat >= 16.6 && lat <= 26.5 && lng >= omanWestBound && lng <= 60.0;
+    if (inOman) {
+      return 'gulf';
     }
 
     // Egypt with Red-Sea-aware eastern boundary so NW Saudi coast isn't swallowed
@@ -119,16 +130,9 @@ class PrayerMethodCatalog {
       return 'egyptian';
     }
 
-    // Saudi Arabia & Yemen (excluding Bahrain/Oman Gulf boxes below)
+    // Saudi Arabia & Yemen
     if (lat >= 16.0 && lat <= 32.3 && lng >= 34.5 && lng <= 55.8) {
       return 'umm_al_qura';
-    }
-    // Bahrain & Oman
-    final inBahrain =
-        lat >= 25.5 && lat <= 26.4 && lng >= 50.3 && lng <= 50.8;
-    final inOman = lat >= 16.5 && lat <= 26.5 && lng >= 52.0 && lng <= 60.0;
-    if (inBahrain || inOman) {
-      return 'gulf';
     }
 
     // Morocco (eastern boundary tracks border with western Algeria: Tlemcen/Bechar/Tindouf)
