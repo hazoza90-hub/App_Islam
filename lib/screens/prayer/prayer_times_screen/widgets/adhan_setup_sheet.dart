@@ -1,0 +1,536 @@
+import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
+
+import '../../../../languages/app_localizations.dart';
+
+class AdhanSetupStatus {
+  final bool adhanEnabled;
+  final bool hasNotification;
+  final bool hasExactAlarm;
+  final bool ignoresBattery;
+  final bool needsOemAutostart;
+  final bool oemAutostartConfirmed;
+
+  const AdhanSetupStatus({
+    required this.adhanEnabled,
+    required this.hasNotification,
+    required this.hasExactAlarm,
+    required this.ignoresBattery,
+    required this.needsOemAutostart,
+    required this.oemAutostartConfirmed,
+  });
+
+  static bool manufacturerNeedsAutostart(String manufacturer) {
+    final lower = manufacturer.toLowerCase();
+    const oems = [
+      'xiaomi',
+      'redmi',
+      'poco',
+      'oppo',
+      'realme',
+      'oneplus',
+      'vivo',
+      'iqoo',
+      'huawei',
+      'honor',
+      'samsung',
+    ];
+    return oems.any(lower.contains);
+  }
+
+  int get totalStepsCount => needsOemAutostart ? 4 : 3;
+
+  int get missingStepsCount {
+    var count = 0;
+    if (!hasNotification) count++;
+    if (!hasExactAlarm) count++;
+    if (!ignoresBattery) count++;
+    if (needsOemAutostart && !oemAutostartConfirmed) count++;
+    return count;
+  }
+
+  int get completedStepsCount => totalStepsCount - missingStepsCount;
+
+  bool get isFullyReady => adhanEnabled && missingStepsCount == 0;
+
+  bool get hasMissingRequirements => missingStepsCount > 0;
+}
+
+class AdhanSetupBanner extends StatelessWidget {
+  final AdhanSetupStatus status;
+  final bool isDark;
+  final Color gold;
+  final VoidCallback onTapSetup;
+
+  const AdhanSetupBanner({
+    super.key,
+    required this.status,
+    required this.isDark,
+    required this.gold,
+    required this.onTapSetup,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (status.isFullyReady) {
+      return const SizedBox.shrink();
+    }
+
+    final isDisabled = !status.adhanEnabled;
+    if (!isDisabled && !status.hasMissingRequirements) {
+      return const SizedBox.shrink();
+    }
+
+    final accentColor = isDisabled ? gold : Colors.amber.shade600;
+    final bgColor =
+        isDisabled
+            ? (isDark ? const Color(0xFF1A2232) : const Color(0xFFFDF8EC))
+            : (isDark ? const Color(0xFF282012) : const Color(0xFFFFF5DF));
+    final titleColor = isDark ? Colors.white : const Color(0xFF1E1B16);
+    final subtitleColor =
+        isDark ? Colors.white70 : const Color(0xFF5A4E3C);
+
+    final title =
+        isDisabled
+            ? context.tr.adhanBannerDisabledTitle
+            : context.tr.adhanBannerIncompleteTitle;
+    final subtitle =
+        isDisabled
+            ? context.tr.adhanBannerDisabledSubtitle
+            : context.tr.adhanBannerRemainingSteps(status.missingStepsCount);
+    final buttonLabel =
+        isDisabled
+            ? context.tr.adhanBannerEnableButton
+            : context.tr.adhanBannerCompleteButton;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: accentColor.withValues(alpha: isDark ? 0.45 : 0.65),
+          width: 1.2,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.22 : 0.06),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: accentColor.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Icon(
+                  isDisabled
+                      ? Icons.notifications_active_outlined
+                      : Icons.warning_amber_rounded,
+                  color: accentColor,
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: GoogleFonts.cairo(
+                        color: titleColor,
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      subtitle,
+                      style: GoogleFonts.cairo(
+                        color: subtitleColor,
+                        fontSize: 12.5,
+                        height: 1.4,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: accentColor,
+                foregroundColor: Colors.black,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 9,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              onPressed: onTapSetup,
+              icon: Icon(
+                isDisabled ? Icons.play_arrow_rounded : Icons.tune_rounded,
+                size: 18,
+              ),
+              label: Text(
+                buttonLabel,
+                style: GoogleFonts.cairo(
+                  fontSize: 13,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class AdhanSetupSheet extends StatelessWidget {
+  final AdhanSetupStatus status;
+  final Color gold;
+  final VoidCallback onFixNotification;
+  final VoidCallback onFixExactAlarm;
+  final VoidCallback onFixBattery;
+  final VoidCallback onOpenAutostart;
+  final VoidCallback onActivateNow;
+  final VoidCallback onLater;
+
+  const AdhanSetupSheet({
+    super.key,
+    required this.status,
+    required this.gold,
+    required this.onFixNotification,
+    required this.onFixExactAlarm,
+    required this.onFixBattery,
+    required this.onOpenAutostart,
+    required this.onActivateNow,
+    required this.onLater,
+  });
+
+  VoidCallback _nextMissingAction() {
+    if (!status.hasNotification) return onFixNotification;
+    if (!status.hasExactAlarm) return onFixExactAlarm;
+    if (!status.ignoresBattery) return onFixBattery;
+    return onOpenAutostart;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = isDark ? const Color(0xFF151B26) : Colors.white;
+    final cardBg =
+        isDark ? Colors.white.withValues(alpha: 0.05) : const Color(0xFFF6F2E9);
+    final titleColor = isDark ? Colors.white : const Color(0xFF1A1A1A);
+    final subColor = isDark ? Colors.white70 : Colors.black54;
+    final progressValue =
+        status.totalStepsCount == 0
+            ? 1.0
+            : status.completedStepsCount / status.totalStepsCount;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        border: Border(
+          top: BorderSide(color: gold.withValues(alpha: 0.45), width: 1.2),
+        ),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 44,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.grey.withValues(alpha: 0.4),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Container(
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(
+                      color: gold.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(Icons.mosque_rounded, color: gold, size: 22),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          context.tr.adhanSetupTitle,
+                          style: GoogleFonts.cairo(
+                            color: titleColor,
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        Text(
+                          context.tr.adhanSetupSubtitle,
+                          style: GoogleFonts.cairo(
+                            color: subColor,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    context.tr.adhanSetupProgress(
+                      status.completedStepsCount,
+                      status.totalStepsCount,
+                    ),
+                    style: GoogleFonts.cairo(
+                      color: gold,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  Text(
+                    '${(progressValue * 100).round()}%',
+                    style: GoogleFonts.cairo(
+                      color: subColor,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: LinearProgressIndicator(
+                  value: progressValue,
+                  minHeight: 7,
+                  backgroundColor: Colors.grey.withValues(alpha: 0.22),
+                  valueColor: AlwaysStoppedAnimation<Color>(
+                    status.hasMissingRequirements ? gold : Colors.green,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              _buildStepTile(
+                context: context,
+                cardBg: cardBg,
+                titleColor: titleColor,
+                subColor: subColor,
+                title: context.tr.adhanSetupStepNotification,
+                description: context.tr.adhanSetupStepNotificationDesc,
+                completed: status.hasNotification,
+                onFix: onFixNotification,
+              ),
+              const SizedBox(height: 10),
+              _buildStepTile(
+                context: context,
+                cardBg: cardBg,
+                titleColor: titleColor,
+                subColor: subColor,
+                title: context.tr.adhanSetupStepExactAlarm,
+                description: context.tr.adhanSetupStepExactAlarmDesc,
+                completed: status.hasExactAlarm,
+                onFix: onFixExactAlarm,
+              ),
+              const SizedBox(height: 10),
+              _buildStepTile(
+                context: context,
+                cardBg: cardBg,
+                titleColor: titleColor,
+                subColor: subColor,
+                title: context.tr.adhanSetupStepBattery,
+                description: context.tr.adhanSetupStepBatteryDesc,
+                completed: status.ignoresBattery,
+                onFix: onFixBattery,
+              ),
+              if (status.needsOemAutostart) ...[
+                const SizedBox(height: 10),
+                _buildStepTile(
+                  context: context,
+                  cardBg: cardBg,
+                  titleColor: titleColor,
+                  subColor: subColor,
+                  title: context.tr.adhanSetupStepAutostart,
+                  description: context.tr.adhanSetupStepAutostartDesc,
+                  completed: status.oemAutostartConfirmed,
+                  onFix: onOpenAutostart,
+                ),
+              ],
+              const SizedBox(height: 18),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: gold,
+                  foregroundColor: Colors.black,
+                  padding: const EdgeInsets.symmetric(vertical: 13),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                onPressed:
+                    status.hasMissingRequirements
+                        ? _nextMissingAction()
+                        : onActivateNow,
+                child: Text(
+                  status.hasMissingRequirements
+                      ? context.tr.adhanSetupNextStep
+                      : context.tr.adhanSetupActivateNow,
+                  style: GoogleFonts.cairo(
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: onLater,
+                child: Text(
+                  context.tr.adhanSetupLater,
+                  style: GoogleFonts.cairo(
+                    color: subColor,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStepTile({
+    required BuildContext context,
+    required Color cardBg,
+    required Color titleColor,
+    required Color subColor,
+    required String title,
+    required String description,
+    required bool completed,
+    required VoidCallback onFix,
+  }) {
+    final statusColor = completed ? Colors.green : Colors.orange.shade600;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color:
+              completed
+                  ? Colors.green.withValues(alpha: 0.4)
+                  : gold.withValues(alpha: 0.25),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Icon(
+            completed
+                ? Icons.check_circle_rounded
+                : Icons.radio_button_unchecked_rounded,
+            color: statusColor,
+            size: 24,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: GoogleFonts.cairo(
+                    color: titleColor,
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  description,
+                  style: GoogleFonts.cairo(
+                    color: subColor,
+                    fontSize: 11.5,
+                    height: 1.35,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          if (completed)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.green.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                context.tr.adhanSetupDone,
+                style: GoogleFonts.cairo(
+                  color: Colors.green,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            )
+          else
+            TextButton(
+              style: TextButton.styleFrom(
+                foregroundColor: gold,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+              ),
+              onPressed: onFix,
+              child: Text(
+                context.tr.adhanSetupFixNow,
+                style: GoogleFonts.cairo(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

@@ -238,21 +238,8 @@ class AdhanPlaybackService : Service() {
             localPath: String?,
             isReminder: Boolean = false
         ) {
-            var tempWakeLock: PowerManager.WakeLock? = null
+            acquireHandoffWakeLock(context)
             try {
-                try {
-                    val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-                    tempWakeLock = pm.newWakeLock(
-                        PowerManager.PARTIAL_WAKE_LOCK,
-                        "appislam:adhanReceiverWakeLock"
-                    ).apply {
-                        setReferenceCounted(false)
-                        acquire(15_000L)
-                    }
-                } catch (e: Exception) {
-                    Log.w(TAG, "Failed acquiring receiver WakeLock", e)
-                }
-
                 ensureNotificationChannels(context)
                 recordNativeEvent(context, "Receiver fired: $playbackType ($prayerName)")
 
@@ -265,20 +252,46 @@ class AdhanPlaybackService : Service() {
                     putExtra(EXTRA_IS_REMINDER, isReminder)
                 }
 
+                ContextCompat.startForegroundService(context, serviceIntent)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to start AdhanPlaybackService for $playbackType ($prayerName)", e)
+                recordNativeEvent(context, "FGS blocked (${e.javaClass.simpleName}): ${e.message}")
+                showFallbackSoundNotification(context, playbackType, prayerName)
+                releaseHandoffWakeLock()
+            }
+        }
+
+        private val handoffLock = Any()
+
+        @Volatile
+        private var handoffWakeLock: PowerManager.WakeLock? = null
+
+        private fun acquireHandoffWakeLock(context: Context) {
+            synchronized(handoffLock) {
                 try {
-                    ContextCompat.startForegroundService(context, serviceIntent)
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to start AdhanPlaybackService for $playbackType ($prayerName)", e)
-                    recordNativeEvent(context, "FGS blocked (${e.javaClass.simpleName}): ${e.message}")
-                    showFallbackSoundNotification(context, playbackType, prayerName)
-                }
-            } finally {
-                try {
-                    tempWakeLock?.let {
-                        if (it.isHeld) it.release()
+                    handoffWakeLock?.let { if (it.isHeld) it.release() }
+                    val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+                    handoffWakeLock = pm.newWakeLock(
+                        PowerManager.PARTIAL_WAKE_LOCK,
+                        "appislam:adhanReceiverWakeLock"
+                    ).apply {
+                        setReferenceCounted(false)
+                        acquire(15_000L)
                     }
                 } catch (e: Exception) {
-                    Log.w(TAG, "Failed releasing receiver WakeLock", e)
+                    Log.w(TAG, "Failed acquiring handoff WakeLock", e)
+                }
+            }
+        }
+
+        private fun releaseHandoffWakeLock() {
+            synchronized(handoffLock) {
+                try {
+                    handoffWakeLock?.let { if (it.isHeld) it.release() }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed releasing handoff WakeLock", e)
+                } finally {
+                    handoffWakeLock = null
                 }
             }
         }
@@ -332,6 +345,7 @@ class AdhanPlaybackService : Service() {
                 Log.w(TAG, "startForeground skipped on stop/null intent", e)
             }
             stopPlaybackAndSelf()
+            releaseHandoffWakeLock()
             return START_NOT_STICKY
         }
 
@@ -355,12 +369,14 @@ class AdhanPlaybackService : Service() {
             recordNativeEvent(this, "startForeground failed (${e.javaClass.simpleName}): ${e.message}")
             showFallbackSoundNotification(this, playbackType, prayerName)
             releasePlaybackResources()
+            releaseHandoffWakeLock()
             stopSelf()
             return START_NOT_STICKY
         }
 
         releasePlaybackResources()
         acquireWakeLock()
+        releaseHandoffWakeLock()
         requestAlarmAudioFocus()
 
         val started = startAudioPlayback(playbackType, soundName, localPath)
@@ -622,6 +638,7 @@ class AdhanPlaybackService : Service() {
 
     override fun onDestroy() {
         releasePlaybackResources()
+        releaseHandoffWakeLock()
         super.onDestroy()
     }
 }

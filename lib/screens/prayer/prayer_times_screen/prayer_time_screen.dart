@@ -32,6 +32,16 @@ import 'widgets/prayer_settings_card.dart';
 import 'widgets/prayer_diagnostic_dialog.dart';
 import 'widgets/muezzin_picker_sheet.dart';
 import 'widgets/prayer_customize_sheet.dart';
+import 'widgets/adhan_setup_sheet.dart';
+
+enum _AdhanSetupAction {
+  fixNotification,
+  fixExactAlarm,
+  fixBattery,
+  openAutostart,
+  activateNow,
+  later,
+}
 
 class PrayerTimesScreen extends StatefulWidget {
   final Color primaryColor;
@@ -59,7 +69,6 @@ class PrayerTimesScreen extends StatefulWidget {
 class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     with TickerProviderStateMixin, WidgetsBindingObserver {
   final Color _gold = const Color(0xFFE6B325);
-  final Color _bgCard = const Color(0xFF151B26);
   Map<String, String> _livePrayerTimes = {};
   Future<Map<String, String>?> Function(String methodKey)?
   onApplyCalculationMethod;
@@ -69,8 +78,12 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
   bool _autoIqamaEnabled = false;
   bool _loading = true;
   bool _adhanEnabled = false;
-  bool _isWaitingForSettingsReturn = false;
-  bool _batteryOptRequestedOnReturn = false;
+  bool _pendingEnableAdhanAfterSettings = false;
+  bool _pendingDiagnosticRefreshAfterSettings = false;
+  bool _reopenSetupSheetOnReturn = false;
+  bool _isSetupSheetOpen = false;
+  bool _autoPromptedRevokedThisSession = false;
+  AdhanSetupStatus? _setupStatus;
   final AudioPlayer _previewPlayer = AudioPlayer();
 
   MuezzinInfo? _defaultMuezzin;
@@ -133,12 +146,33 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
     if (state == AppLifecycleState.resumed) {
-      if (_isWaitingForSettingsReturn) {
-        _isWaitingForSettingsReturn = false;
-        _verifyPermissionsAfterReturn();
-      }
+      _handleAppResumed();
       _refreshPrayerData();
     }
+  }
+
+  Future<void> _handleAppResumed() async {
+    final status = await _refreshAdhanSetupStatus();
+    if (!mounted) return;
+
+    if (_pendingEnableAdhanAfterSettings) {
+      _pendingEnableAdhanAfterSettings = false;
+      final shouldReopen = _reopenSetupSheetOnReturn;
+      _reopenSetupSheetOnReturn = false;
+      await _continueSetupFlow(status, reopenIfIncomplete: shouldReopen);
+      return;
+    }
+
+    if (_pendingDiagnosticRefreshAfterSettings) {
+      _pendingDiagnosticRefreshAfterSettings = false;
+      if (_adhanEnabled && status.hasNotification && status.hasExactAlarm) {
+        await _rescheduleConfiguredPrayers();
+        await _refreshAdhanSetupStatus();
+      }
+      return;
+    }
+
+    await _maybeAutoOpenSetupSheet(status);
   }
 
   void _onControllerChanged() {
@@ -286,6 +320,8 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     _syncFromController();
     await _loadAdhanEnabled();
     if (!mounted) return;
+    final setupStatus = await _refreshAdhanSetupStatus();
+    if (!mounted) return;
 
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
@@ -316,6 +352,12 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     });
 
     setState(() => _loading = false);
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _maybeAutoOpenSetupSheet(setupStatus);
+      }
+    });
 
     if (_adhanEnabled) {
       final prefs = await SharedPreferences.getInstance();
@@ -408,30 +450,206 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     return allReady;
   }
 
-  Future<void> _verifyPermissionsAfterReturn() async {
+  Future<AdhanSetupStatus> _refreshAdhanSetupStatus() async {
     final prefs = await SharedPreferences.getInstance();
     final hasNotification = await Permission.notification.isGranted;
-    final hasExactAlarm = await Permission.scheduleExactAlarm.isGranted;
-    await _ensureSelectedMuezzinsDownloaded();
+    final hasExactAlarmPerm = await Permission.scheduleExactAlarm.isGranted;
+    final ignoresBattery =
+        await Permission.ignoreBatteryOptimizations.isGranted;
+    final diagInfo = await NativeAdhanBridge.getAdhanDiagnosticInfo();
+    final canScheduleExact =
+        (diagInfo['canScheduleExactAlarms'] as bool?) ?? hasExactAlarmPerm;
+    final manufacturer = (diagInfo['manufacturer'] as String?) ?? '';
+    final oemConfirmed = prefs.getBool('oem_autostart_confirmed') ?? false;
+    final status = AdhanSetupStatus(
+      adhanEnabled: _adhanEnabled,
+      hasNotification: hasNotification,
+      hasExactAlarm: hasExactAlarmPerm && canScheduleExact,
+      ignoresBattery: ignoresBattery,
+      needsOemAutostart: AdhanSetupStatus.manufacturerNeedsAutostart(
+        manufacturer,
+      ),
+      oemAutostartConfirmed: oemConfirmed,
+    );
+    if (mounted) {
+      setState(() => _setupStatus = status);
+    }
+    return status;
+  }
+
+  Future<void> _maybeAutoOpenSetupSheet(AdhanSetupStatus status) async {
+    if (_isSetupSheetOpen || !mounted) return;
+    if (status.hasNotification &&
+        status.hasExactAlarm &&
+        status.ignoresBattery) {
+      _autoPromptedRevokedThisSession = false;
+    }
+
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted || _isSetupSheetOpen) return;
+
+    final alreadyShownFirstTime =
+        prefs.getBool('adhan_setup_auto_shown_v1') ?? false;
+    if (!alreadyShownFirstTime && !status.isFullyReady) {
+      await prefs.setBool('adhan_setup_auto_shown_v1', true);
+      if (!mounted) return;
+      await _openAdhanSetupSheet(initialStatus: status);
+      return;
+    }
+
+    if (status.adhanEnabled &&
+        (!status.hasNotification ||
+            !status.hasExactAlarm ||
+            !status.ignoresBattery) &&
+        !_autoPromptedRevokedThisSession) {
+      _autoPromptedRevokedThisSession = true;
+      await _openAdhanSetupSheet(initialStatus: status);
+    }
+  }
+
+  Future<void> _continueSetupFlow(
+    AdhanSetupStatus status, {
+    required bool reopenIfIncomplete,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
     if (!mounted) return;
-    if (hasNotification && hasExactAlarm) {
-      if (!_batteryOptRequestedOnReturn &&
-          !await Permission.ignoreBatteryOptimizations.isGranted) {
-        _batteryOptRequestedOnReturn = true;
-        try {
-          await Permission.ignoreBatteryOptimizations.request();
-        } catch (_) {}
+    if (status.hasNotification && status.hasExactAlarm) {
+      if (status.missingStepsCount == 0) {
+        _reopenSetupSheetOnReturn = false;
+        _autoPromptedRevokedThisSession = false;
+        final successMsg = context.tr.adhanEnabledSuccessfully;
+        await _ensureSelectedMuezzinsDownloaded();
+        if (!mounted) return;
+        await _activateAdhanAndSchedule(prefs, successMessage: successMsg);
+        await _refreshAdhanSetupStatus();
+        return;
       }
+      await _ensureSelectedMuezzinsDownloaded();
       if (!mounted) return;
-      await _activateAdhanAndSchedule(
-        prefs,
-        successMessage: context.tr.adhanEnabledSuccessfully,
+      await _activateAdhanAndSchedule(prefs, showFeedback: false);
+      final updated = await _refreshAdhanSetupStatus();
+      if (!mounted) return;
+      if (reopenIfIncomplete) {
+        _reopenSetupSheetOnReturn = false;
+        await _openAdhanSetupSheet(initialStatus: updated);
+      }
+      return;
+    }
+    if (reopenIfIncomplete && mounted) {
+      _reopenSetupSheetOnReturn = false;
+      await _openAdhanSetupSheet(initialStatus: status);
+    }
+  }
+
+  Future<void> _openAdhanSetupSheet({AdhanSetupStatus? initialStatus}) async {
+    if (_isSetupSheetOpen || !mounted) return;
+    _isSetupSheetOpen = true;
+    final status = initialStatus ?? await _refreshAdhanSetupStatus();
+    if (!mounted) {
+      _isSetupSheetOpen = false;
+      return;
+    }
+
+    _AdhanSetupAction? action;
+    try {
+      action = await showModalBottomSheet<_AdhanSetupAction>(
+        context: context,
+        backgroundColor: Colors.transparent,
+        isScrollControlled: true,
+        builder:
+            (sheetContext) => AdhanSetupSheet(
+              status: status,
+              gold: _gold,
+              onFixNotification:
+                  () => Navigator.pop(
+                    sheetContext,
+                    _AdhanSetupAction.fixNotification,
+                  ),
+              onFixExactAlarm:
+                  () => Navigator.pop(
+                    sheetContext,
+                    _AdhanSetupAction.fixExactAlarm,
+                  ),
+              onFixBattery:
+                  () => Navigator.pop(
+                    sheetContext,
+                    _AdhanSetupAction.fixBattery,
+                  ),
+              onOpenAutostart:
+                  () => Navigator.pop(
+                    sheetContext,
+                    _AdhanSetupAction.openAutostart,
+                  ),
+              onActivateNow:
+                  () => Navigator.pop(
+                    sheetContext,
+                    _AdhanSetupAction.activateNow,
+                  ),
+              onLater:
+                  () => Navigator.pop(sheetContext, _AdhanSetupAction.later),
+            ),
       );
-    } else {
-      setState(() => _adhanEnabled = false);
-      await prefs.setBool('adhan_enabled', false);
-      if (!mounted) return;
-      _showErrorSnackBar(context.tr.conditionsNotMetForAdhan);
+    } finally {
+      _isSetupSheetOpen = false;
+    }
+
+    if (!mounted) return;
+    switch (action) {
+      case null:
+      case _AdhanSetupAction.later:
+        _reopenSetupSheetOnReturn = false;
+        _pendingEnableAdhanAfterSettings = false;
+        _autoPromptedRevokedThisSession = true;
+        return;
+
+      case _AdhanSetupAction.activateNow:
+        final prefs = await SharedPreferences.getInstance();
+        if (!mounted) return;
+        final successMsg = context.tr.adhanEnabledSuccessfully;
+        await _ensureSelectedMuezzinsDownloaded();
+        if (!mounted) return;
+        await _activateAdhanAndSchedule(prefs, successMessage: successMsg);
+        await _refreshAdhanSetupStatus();
+        return;
+
+      case _AdhanSetupAction.fixNotification:
+        if (await Permission.notification.isPermanentlyDenied) {
+          _pendingEnableAdhanAfterSettings = true;
+          _reopenSetupSheetOnReturn = true;
+          await openAppSettings();
+          return;
+        }
+        await Permission.notification.request();
+        if (await Permission.notification.isPermanentlyDenied) {
+          _pendingEnableAdhanAfterSettings = true;
+          _reopenSetupSheetOnReturn = true;
+          await openAppSettings();
+          return;
+        }
+        final updated = await _refreshAdhanSetupStatus();
+        if (!mounted) return;
+        await _continueSetupFlow(updated, reopenIfIncomplete: true);
+        return;
+
+      case _AdhanSetupAction.fixExactAlarm:
+        _pendingEnableAdhanAfterSettings = true;
+        _reopenSetupSheetOnReturn = true;
+        await Permission.scheduleExactAlarm.request();
+        return;
+
+      case _AdhanSetupAction.fixBattery:
+        _pendingEnableAdhanAfterSettings = true;
+        _reopenSetupSheetOnReturn = true;
+        await Permission.ignoreBatteryOptimizations.request();
+        return;
+
+      case _AdhanSetupAction.openAutostart:
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool('oem_autostart_confirmed', true);
+        _pendingEnableAdhanAfterSettings = true;
+        _reopenSetupSheetOnReturn = true;
+        await NativeAdhanBridge.openOemAutostartSettings();
+        return;
     }
   }
 
@@ -721,24 +939,27 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
             lastNativeEvent: lastNativeEvent,
             gold: _gold,
             onFixNotification: () {
-              _isWaitingForSettingsReturn = true;
+              _pendingDiagnosticRefreshAfterSettings = true;
               Navigator.pop(ctx);
               openAppSettings();
             },
             onFixExactAlarm: () {
-              _isWaitingForSettingsReturn = true;
+              _pendingDiagnosticRefreshAfterSettings = true;
               Navigator.pop(ctx);
               Permission.scheduleExactAlarm.request();
             },
             onFixBattery: () {
-              _isWaitingForSettingsReturn = true;
+              _pendingDiagnosticRefreshAfterSettings = true;
               Navigator.pop(ctx);
               Permission.ignoreBatteryOptimizations.request();
             },
-            onOpenAutostart: () {
-              _isWaitingForSettingsReturn = true;
-              Navigator.pop(ctx);
-              NativeAdhanBridge.openOemAutostartSettings();
+            onOpenAutostart: () async {
+              final prefs = await SharedPreferences.getInstance();
+              await prefs.setBool('oem_autostart_confirmed', true);
+              _pendingDiagnosticRefreshAfterSettings = true;
+              if (ctx.mounted) Navigator.pop(ctx);
+              await NativeAdhanBridge.openOemAutostartSettings();
+              await _refreshAdhanSetupStatus();
             },
             onTestAdhan: () async {
               final testPrayerName = ctx.tr.testAdhanPrayerName;
@@ -2243,147 +2464,23 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
   Future<void> _toggleAdhan(bool value) async {
     final prefs = await SharedPreferences.getInstance();
     if (value) {
-      await _ensureSelectedMuezzinsDownloaded();
-      final hasNotification = await Permission.notification.isGranted;
-      final hasExactAlarm = await Permission.scheduleExactAlarm.isGranted;
-      final ignoresBattery =
-          await Permission.ignoreBatteryOptimizations.isGranted;
-      if (hasNotification && hasExactAlarm) {
+      final status = await _refreshAdhanSetupStatus();
+      if (!mounted) return;
+      if (status.hasNotification &&
+          status.hasExactAlarm &&
+          status.missingStepsCount == 0) {
+        await _ensureSelectedMuezzinsDownloaded();
+        if (!mounted) return;
         await _activateAdhanAndSchedule(prefs);
+        await _refreshAdhanSetupStatus();
         return;
       }
-      if (mounted) {
-        showDialog(
-          context: context,
-          barrierDismissible: false,
-          builder:
-              (ctx) => AlertDialog(
-                backgroundColor: _bgCard,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(20),
-                  side: BorderSide(
-                    color: _gold.withValues(alpha: 0.3),
-                    width: 1,
-                  ),
-                ),
-                title: Row(
-                  children: [
-                    Icon(Icons.warning_amber_rounded, color: _gold),
-                    const SizedBox(width: 10),
-                    Text(
-                      context.tr.missingPermissions,
-                      style: GoogleFonts.cairo(
-                        color: Colors.white,
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                ),
-                content: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        context.tr.enableFollowingSettings,
-                        style: GoogleFonts.cairo(
-                          color: Colors.white70,
-                          fontSize: 13,
-                          height: 1.5,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      if (!ignoresBattery)
-                        _buildInstructionRow(
-                          '1',
-                          context.tr.batteryOptimizationExclusion,
-                        ),
-                      if (!hasExactAlarm)
-                        _buildInstructionRow(
-                          '2',
-                          context.tr.alarmsAndReminders,
-                        ),
-                      if (!hasNotification)
-                        _buildInstructionRow(
-                          '3',
-                          context.tr.allowNotifications,
-                        ),
-                      const SizedBox(height: 10),
-                      Text(
-                        context.tr.xiaomiOppoNote,
-                        style: GoogleFonts.cairo(
-                          color: Colors.orange,
-                          fontSize: 11,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: () async {
-                      Navigator.pop(ctx);
-                      if (mounted) setState(() => _adhanEnabled = false);
-                      await prefs.setBool('adhan_enabled', false);
-                    },
-                    child: Text(
-                      context.tr.dialogCancel,
-                      style: GoogleFonts.cairo(color: Colors.grey),
-                    ),
-                  ),
-                  ElevatedButton(
-                    style: ElevatedButton.styleFrom(backgroundColor: _gold),
-                    onPressed: () async {
-                      Navigator.pop(ctx);
-                      if (!hasNotification) {
-                        await Permission.notification.request();
-                      }
-                      final notifStatus = await Permission.notification.status;
-                      if (notifStatus.isPermanentlyDenied) {
-                        _isWaitingForSettingsReturn = true;
-                        await openAppSettings();
-                        return;
-                      }
-                      if (!await Permission.scheduleExactAlarm.isGranted) {
-                        _isWaitingForSettingsReturn = true;
-                        await Permission.scheduleExactAlarm.request();
-                        return;
-                      }
-                      if (!ignoresBattery) {
-                        await Permission.ignoreBatteryOptimizations.request();
-                      }
-                      final notifGranted =
-                          await Permission.notification.isGranted;
-                      final exactGranted =
-                          await Permission.scheduleExactAlarm.isGranted;
-                      if (notifGranted && exactGranted) {
-                        await _activateAdhanAndSchedule(prefs);
-                      } else {
-                        if (mounted) setState(() => _adhanEnabled = false);
-                        await prefs.setBool('adhan_enabled', false);
-                        if (!mounted) return;
-                        _showErrorSnackBar(
-                          context.tr.conditionsNotMetForAdhan,
-                        );
-                      }
-                    },
-                    child: Text(
-                      context.tr.goToSettings,
-                      style: GoogleFonts.cairo(
-                        color: Colors.black,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-        );
-      }
+      await _openAdhanSetupSheet(initialStatus: status);
     } else {
       if (mounted) setState(() => _adhanEnabled = false);
       await prefs.setBool('adhan_enabled', false);
       await NativeAdhanBridge.cancelAllAlarms();
+      await _refreshAdhanSetupStatus();
       if (!mounted) return;
       _showErrorSnackBar(context.tr.autoAdhanDisabled, isOrange: true);
     }
@@ -2392,11 +2489,12 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
   Future<void> _activateAdhanAndSchedule(
     SharedPreferences prefs, {
     String? successMessage,
+    bool showFeedback = true,
   }) async {
     if (mounted) setState(() => _adhanEnabled = true);
     await prefs.setBool('adhan_enabled', true);
     final scheduled = await _rescheduleConfiguredPrayers();
-    if (!mounted) return;
+    if (!mounted || !showFeedback) return;
     if (scheduled) {
       if (successMessage != null) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -2491,38 +2589,6 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     );
   }
 
-  Widget _buildInstructionRow(String number, String text) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8.0),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(4),
-            decoration: BoxDecoration(
-              color: _gold.withValues(alpha: 0.2),
-              shape: BoxShape.circle,
-            ),
-            child: Text(
-              number,
-              style: TextStyle(
-                color: _gold,
-                fontSize: 12,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              text,
-              style: GoogleFonts.cairo(color: Colors.white, fontSize: 14),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 
   // BUILD - Now uses extracted widgets
 
@@ -2618,6 +2684,17 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                   gold: gold,
                   onListenAdhan: _playNextAdhanPreview,
                 ),
+
+                if (_setupStatus != null && !_setupStatus!.isFullyReady) ...[
+                  const SizedBox(height: 14),
+                  AdhanSetupBanner(
+                    status: _setupStatus!,
+                    isDark: isDark,
+                    gold: gold,
+                    onTapSetup:
+                        () => _openAdhanSetupSheet(initialStatus: _setupStatus),
+                  ),
+                ],
 
                 const SizedBox(height: 18),
 

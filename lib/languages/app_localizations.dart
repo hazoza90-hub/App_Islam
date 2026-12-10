@@ -565,6 +565,32 @@ Future<void> load() async {
   String get testAdhanPrayerName => t('testAdhanPrayerName');
   String get testAdhanScheduledSuccess => t('testAdhanScheduledSuccess');
   String get testAdhanExactAlarmRequired => t('testAdhanExactAlarmRequired');
+  String get adhanBannerDisabledTitle => t('adhanBannerDisabledTitle');
+  String get adhanBannerDisabledSubtitle => t('adhanBannerDisabledSubtitle');
+  String get adhanBannerEnableButton => t('adhanBannerEnableButton');
+  String get adhanBannerIncompleteTitle => t('adhanBannerIncompleteTitle');
+  String adhanBannerRemainingSteps(int count) =>
+      t('adhanBannerRemainingSteps').replaceAll('{count}', '$count');
+  String get adhanBannerCompleteButton => t('adhanBannerCompleteButton');
+  String get adhanSetupTitle => t('adhanSetupTitle');
+  String get adhanSetupSubtitle => t('adhanSetupSubtitle');
+  String adhanSetupProgress(int done, int total) => t('adhanSetupProgress')
+      .replaceAll('{done}', '$done')
+      .replaceAll('{total}', '$total');
+  String get adhanSetupStepNotification => t('adhanSetupStepNotification');
+  String get adhanSetupStepNotificationDesc =>
+      t('adhanSetupStepNotificationDesc');
+  String get adhanSetupStepExactAlarm => t('adhanSetupStepExactAlarm');
+  String get adhanSetupStepExactAlarmDesc => t('adhanSetupStepExactAlarmDesc');
+  String get adhanSetupStepBattery => t('adhanSetupStepBattery');
+  String get adhanSetupStepBatteryDesc => t('adhanSetupStepBatteryDesc');
+  String get adhanSetupStepAutostart => t('adhanSetupStepAutostart');
+  String get adhanSetupStepAutostartDesc => t('adhanSetupStepAutostartDesc');
+  String get adhanSetupDone => t('adhanSetupDone');
+  String get adhanSetupFixNow => t('adhanSetupFixNow');
+  String get adhanSetupNextStep => t('adhanSetupNextStep');
+  String get adhanSetupActivateNow => t('adhanSetupActivateNow');
+  String get adhanSetupLater => t('adhanSetupLater');
 
   // ═══ Customize Sheet ═══
   String customizePrayerTitle(String prayerName) => t('customizePrayerTitle').replaceAll('{prayerName}', prayerName);
