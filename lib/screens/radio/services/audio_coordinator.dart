@@ -2,6 +2,7 @@
 
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import '../../prayer/more/services/radio_services.dart';
 import '../data/quran_data.dart';
 import '../models/player_snapshot.dart';
 import '../models/radio_station.dart';
@@ -173,6 +174,7 @@ class AudioCoordinator extends ChangeNotifier {
       await Future.wait([
         _quickStop(() => _offlineRadio.stop()),
         _quickStop(() => _onlineSurah.stop()),
+        _quickStop(() => RadioService.stopRadio()),
       ]);
 
       if (!_isLatest(requestId)) return;
@@ -198,6 +200,7 @@ class AudioCoordinator extends ChangeNotifier {
       await Future.wait([
         _quickStop(() => _onlineRadio.stop()),
         _quickStop(() => _onlineSurah.stop()),
+        _quickStop(() => RadioService.stopRadio()),
       ]);
 
       if (!_isLatest(requestId)) return;
@@ -227,6 +230,7 @@ class AudioCoordinator extends ChangeNotifier {
       await Future.wait([
         _quickStop(() => _onlineRadio.stop()),
         _quickStop(() => _onlineSurah.stop()),
+        _quickStop(() => RadioService.stopRadio()),
       ]);
 
       if (!_isLatest(requestId)) return;
@@ -259,6 +263,7 @@ class AudioCoordinator extends ChangeNotifier {
       await Future.wait([
         _quickStop(() => _onlineRadio.stop()),
         _quickStop(() => _offlineRadio.stop()),
+        _quickStop(() => RadioService.stopRadio()),
       ]);
 
       if (!_isLatest(requestId)) return;
@@ -300,6 +305,7 @@ class AudioCoordinator extends ChangeNotifier {
       await Future.wait([
         _quickStop(() => _offlineRadio.stop()),
         _quickStop(() => _onlineSurah.stop()),
+        _quickStop(() => RadioService.stopRadio()),
       ]);
 
       if (!_isLatest(requestId)) return;
@@ -344,6 +350,7 @@ class AudioCoordinator extends ChangeNotifier {
       await Future.wait([
         _quickStop(() => _offlineRadio.stop()),
         _quickStop(() => _onlineSurah.stop()),
+        _quickStop(() => RadioService.stopRadio()),
       ]);
 
       if (!_isLatest(requestId)) return;
@@ -390,6 +397,7 @@ class AudioCoordinator extends ChangeNotifier {
       await Future.wait([
         _quickStop(() => _offlineRadio.stop()),
         _quickStop(() => _onlineSurah.stop()),
+        _quickStop(() => RadioService.stopRadio()),
       ]);
 
       if (!_isLatest(requestId)) return;
@@ -407,7 +415,7 @@ class AudioCoordinator extends ChangeNotifier {
   }
 
 // ══ إيقاف الكل ══
-  Future<void> stopAll() async {
+  Future<void> stopAll({bool includeMiniRadio = true}) async {
     _requestId++;
     _isSwitching = true;
 
@@ -416,6 +424,7 @@ class AudioCoordinator extends ChangeNotifier {
         _quickStop(() => _onlineRadio.stop()),
         _quickStop(() => _offlineRadio.stop()),
         _quickStop(() => _onlineSurah.stop()),
+        if (includeMiniRadio) _quickStop(() => RadioService.stopRadio()),
       ]);
     } catch (_) {}
 

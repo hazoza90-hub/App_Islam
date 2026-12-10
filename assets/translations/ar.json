@@ -608,6 +608,9 @@
   "quranRadioTitle": "إذاعة القرآن الكريم",
   "radioLiveBroadcasting": "جاري البث المباشر...",
   "radioTapToListen": "اضغط للاستماع",
+  "radioConnecting": "جارٍ الاتصال بإذاعة القرآن...",
+  "radioRetry": "إعادة المحاولة",
+  "radioConnectionError": "تعذر الاتصال بمصدر الإذاعة. اضغط للمحاولة مرة أخرى.",
 
 
   "_comment_salawat_reminder": "شاشة التذكير بالصلاة على النبي",

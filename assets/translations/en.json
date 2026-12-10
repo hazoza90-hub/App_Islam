@@ -571,6 +571,9 @@
   "quranRadioTitle": "Holy Quran Radio",
   "radioLiveBroadcasting": "Live Broadcasting...",
   "radioTapToListen": "Tap to listen",
+  "radioConnecting": "Connecting to Quran Radio...",
+  "radioRetry": "Retry",
+  "radioConnectionError": "Unable to connect to the radio stream. Tap to retry.",
 
   "_comment_salawat_reminder": "شاشة التذكير بالصلاة على النبي",
   "previewSalawatFailed": "Failed to play audio preview",

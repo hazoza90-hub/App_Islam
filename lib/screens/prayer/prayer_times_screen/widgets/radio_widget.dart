@@ -1,10 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-import '../../more/services/radio_services.dart';
-
-// طھط£ظƒط¯ ظ…ظ† ط§ظ„ظ…ط³ط§ط± ط§ظ„طµط­ظٹط­ ظ„ظ…ظ„ظپ ط§ظ„طھط±ط¬ظ…ط©
 import '../../../../../languages/app_localizations.dart';
+import '../../more/services/radio_services.dart';
 
 class RadioMiniPlayer extends StatelessWidget {
   final Color gold;
@@ -12,25 +10,22 @@ class RadioMiniPlayer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // âœ… ظƒط´ظپ ط§ظ„ظˆط¶ط¹ ط§ظ„ط­ط§ظ„ظٹ
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    // âœ… ط£ظ„ظˆط§ظ† ط¯ظٹظ†ط§ظ…ظٹظƒظٹط©
     final bgColor = isDark ? const Color(0xFF1C293A) : const Color(0xFFE9DEC9);
     final textColor = isDark ? Colors.white : const Color(0xFF211C16);
     final subTextColor = isDark ? Colors.white70 : const Color(0xFF534A3D);
-    final borderColor = gold.withValues(
-      alpha: isDark ? 0.3 : 0.6,
-    ); // ط­ط¯ظˆط¯ ط£ظˆط¶ط­ ظپظٹ ط§ظ„ظˆط¶ط¹ ط§ظ„ظپط§طھط­
+    final borderColor = gold.withValues(alpha: isDark ? 0.3 : 0.6);
 
     return ValueListenableBuilder<bool>(
       valueListenable: RadioService.isLoading,
       builder: (context, loading, _) {
-        return ValueListenableBuilder<String?>(
-          valueListenable: RadioService.lastError,
-          builder: (context, error, _) {
+        return ValueListenableBuilder<bool>(
+          valueListenable: RadioService.hasError,
+          builder: (context, hasError, _) {
             return StreamBuilder<bool>(
               stream: RadioService.player.playingStream,
+              initialData: RadioService.player.playing,
               builder: (context, snapshot) {
                 final isPlaying = snapshot.data ?? false;
                 return Container(
@@ -68,7 +63,7 @@ class RadioMiniPlayer extends StatelessWidget {
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         color:
-                            isPlaying
+                            isPlaying || loading
                                 ? Colors.red.shade700
                                 : const Color(0xFF806638),
                         boxShadow: [
@@ -79,7 +74,7 @@ class RadioMiniPlayer extends StatelessWidget {
                         ],
                       ),
                       child: Icon(
-                        isPlaying
+                        isPlaying || loading
                             ? Icons.stop_rounded
                             : Icons.play_arrow_rounded,
                         color: Colors.white,
@@ -87,9 +82,7 @@ class RadioMiniPlayer extends StatelessWidget {
                       ),
                     ),
                     title: Text(
-                      context
-                          .tr
-                          .quranRadioTitle, // ًں‘ˆ طھظ…طھ ط§ظ„طھط±ط¬ظ…ط© ظ‡ظ†ط§
+                      context.tr.quranRadioTitle,
                       style: GoogleFonts.cairo(
                         color: textColor,
                         fontSize: 19,
@@ -98,11 +91,12 @@ class RadioMiniPlayer extends StatelessWidget {
                     ),
                     subtitle: Text(
                       loading
-                          ? 'جارٍ الاتصال بإذاعة القرآن...'
-                          : error ??
-                              (isPlaying
-                                  ? context.tr.radioLiveBroadcasting
-                                  : context.tr.radioTapToListen),
+                          ? context.tr.radioConnecting
+                          : hasError
+                          ? context.tr.radioConnectionError
+                          : (isPlaying
+                              ? context.tr.radioLiveBroadcasting
+                              : context.tr.radioTapToListen),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: GoogleFonts.cairo(
@@ -111,9 +105,9 @@ class RadioMiniPlayer extends StatelessWidget {
                       ),
                     ),
                     trailing:
-                        error != null && !loading
+                        hasError && !loading
                             ? IconButton(
-                              tooltip: 'إعادة المحاولة',
+                              tooltip: context.tr.radioRetry,
                               icon: Icon(Icons.refresh_rounded, color: gold),
                               onPressed: RadioService.toggleRadio,
                             )

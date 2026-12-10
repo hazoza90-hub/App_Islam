@@ -644,6 +644,9 @@ Future<void> load() async {
   String get quranRadioTitle => t('quranRadioTitle');
   String get radioLiveBroadcasting => t('radioLiveBroadcasting');
   String get radioTapToListen => t('radioTapToListen');
+  String get radioConnecting => t('radioConnecting');
+  String get radioRetry => t('radioRetry');
+  String get radioConnectionError => t('radioConnectionError');
 
   // ═══ Salawat Reminder ═══
   String get previewSalawatFailed => t('previewSalawatFailed');

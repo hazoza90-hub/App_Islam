@@ -20,6 +20,7 @@ class RadioIntillegence extends ChangeNotifier {
   bool _isPlaying = false;
   bool _isLoading = false;
   bool _isBuffering = false;
+  int _playRequestId = 0;
   String? _error;
   List<int> _favorites = [];
   List<int> _recentlyPlayed = [];
@@ -111,6 +112,7 @@ class RadioIntillegence extends ChangeNotifier {
   // في دالة playStation أضف try-catch أقوى
 
   Future<void> playStation(IslamicRadioStation station) async {
+    final reqId = ++_playRequestId;
     try {
       _error = null;
       _isLoading = true;
@@ -122,9 +124,57 @@ class RadioIntillegence extends ChangeNotifier {
       try {
         await _player.stop();
       } catch (_) {}
+      if (reqId != _playRequestId) return;
 
-      await _player.setUrl(station.url);
-      await _player.play();
+      bool loaded = false;
+      Object? lastError;
+      for (int attempt = 0; attempt < 2; attempt++) {
+        if (reqId != _playRequestId) return;
+        try {
+          await _player
+              .setUrl(station.url)
+              .timeout(const Duration(seconds: 10));
+          loaded = true;
+          break;
+        } catch (e) {
+          lastError = e;
+          if (attempt == 0) {
+            try {
+              await _player.stop();
+            } catch (_) {}
+            await Future.delayed(const Duration(milliseconds: 350));
+          }
+        }
+      }
+
+      if (reqId != _playRequestId) {
+        if (loaded) {
+          try {
+            await _player.stop();
+          } catch (_) {}
+        }
+        return;
+      }
+
+      if (!loaded) {
+        throw lastError ?? Exception('Failed to load station');
+      }
+
+      _error = null;
+      // Do not await _player.play() on infinite live streams; it resolves only when stopped.
+      unawaited(
+        _player.play().catchError((Object e) {
+          debugPrint('❌ RadioIntillegence.playStation play error: $e');
+          if (reqId == _playRequestId) {
+            _error = 'تعذّر الاتصال بالمحطة';
+            _isLoading = false;
+            _isBuffering = false;
+            _isPlaying = false;
+            _stopListenTimer();
+            notifyListeners();
+          }
+        }),
+      );
 
       _isLoading = false;
       _isBuffering = false;
@@ -136,6 +186,7 @@ class RadioIntillegence extends ChangeNotifier {
 
       debugPrint('✅ online station playing');
     } catch (e) {
+      if (reqId != _playRequestId) return;
       _error = 'تعذّر الاتصال بالمحطة';
       _isLoading = false;
       _isBuffering = false;
@@ -148,6 +199,7 @@ class RadioIntillegence extends ChangeNotifier {
 
 // في دالة stop
   Future<void> stop() async {
+    _playRequestId++;
     try {
       await _player.stop();
     } catch (_) {}
@@ -175,10 +227,29 @@ class RadioIntillegence extends ChangeNotifier {
   }
 
   Future<void> resume() async {
-    if (_currentStation == null) return;
+    final station = _currentStation;
+    if (station == null) return;
 
+    if (!_isCurrentSourceLocal &&
+        _player.processingState == ProcessingState.idle) {
+      await playStation(station);
+      return;
+    }
+
+    final reqId = ++_playRequestId;
     try {
-      await _player.play();
+      _error = null;
+      unawaited(
+        _player.play().catchError((Object e) {
+          debugPrint('⚠️ resume fallback: $e');
+          if (reqId != _playRequestId || _currentStation == null) return;
+          if (_isCurrentSourceLocal) {
+            unawaited(playLocalFile(_currentStation!));
+          } else {
+            unawaited(playStation(_currentStation!));
+          }
+        }),
+      );
       _isPlaying = true;
       _isLoading = false;
       _isBuffering = false;
@@ -189,9 +260,9 @@ class RadioIntillegence extends ChangeNotifier {
 
       // ✅ فرق مهم: إذا المصدر محلي أعد تشغيله محلياً
       if (_isCurrentSourceLocal) {
-        await playLocalFile(_currentStation!);
+        await playLocalFile(station);
       } else {
-        await playStation(_currentStation!);
+        await playStation(station);
       }
     }
   }
@@ -201,6 +272,7 @@ class RadioIntillegence extends ChangeNotifier {
   // في Radio_Intillegence.dart
 
   Future<void> playLocalFile(IslamicRadioStation station) async {
+    final reqId = ++_playRequestId;
     try {
       _error = null;
       _isLoading = true;
@@ -215,6 +287,7 @@ class RadioIntillegence extends ChangeNotifier {
       try {
         await _player.stop();
       } catch (_) {}
+      if (reqId != _playRequestId) return;
 
       final file = File(station.url);
       if (!await file.exists()) {
@@ -224,7 +297,26 @@ class RadioIntillegence extends ChangeNotifier {
       debugPrint('📄 الملف موجود: ${await file.length()} bytes');
 
       await _player.setFilePath(station.url);
-      await _player.play();
+      if (reqId != _playRequestId) {
+        try {
+          await _player.stop();
+        } catch (_) {}
+        return;
+      }
+
+      unawaited(
+        _player.play().catchError((Object e) {
+          debugPrint('❌ playLocalFile play error: $e');
+          if (reqId == _playRequestId) {
+            _error = 'فشل تشغيل الملف';
+            _isLoading = false;
+            _isBuffering = false;
+            _isPlaying = false;
+            _stopListenTimer();
+            notifyListeners();
+          }
+        }),
+      );
 
       _isLoading = false;
       _isBuffering = false;
@@ -234,6 +326,7 @@ class RadioIntillegence extends ChangeNotifier {
 
       debugPrint('✅ local file playing');
     } catch (e) {
+      if (reqId != _playRequestId) return;
       _error = 'فشل تشغيل الملف';
       _isLoading = false;
       _isBuffering = false;
