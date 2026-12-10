@@ -1,7 +1,65 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 class NativeAdhanBridge {
   static const MethodChannel _channel = MethodChannel('adhan_native_bridge');
+
+  static final ValueNotifier<Map<String, dynamic>> playbackState =
+      ValueNotifier<Map<String, dynamic>>(const <String, dynamic>{
+        'isPlaying': false,
+        'prayerName': '',
+        'playbackType': 'adhan',
+      });
+  static bool _handlerInitialized = false;
+
+  static void initPlaybackListener() {
+    if (!_handlerInitialized) {
+      _handlerInitialized = true;
+      _channel.setMethodCallHandler((call) async {
+        if (call.method == 'onAdhanPlaybackStateChanged') {
+          final args = call.arguments;
+          if (args is Map) {
+            playbackState.value = <String, dynamic>{
+              'isPlaying': args['isPlaying'] == true,
+              'prayerName': (args['prayerName'] as String?) ?? '',
+              'playbackType': (args['playbackType'] as String?) ?? 'adhan',
+            };
+          }
+        }
+      });
+    }
+    refreshPlaybackState();
+  }
+
+  static Future<void> refreshPlaybackState() async {
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'getAdhanPlaybackState',
+      );
+      if (raw != null) {
+        playbackState.value = <String, dynamic>{
+          'isPlaying': raw['isPlaying'] == true,
+          'prayerName': (raw['prayerName'] as String?) ?? '',
+          'playbackType': (raw['playbackType'] as String?) ?? 'adhan',
+        };
+      }
+    } catch (_) {}
+  }
+
+  static Future<bool> stopNativeAdhan() async {
+    try {
+      final stopped =
+          (await _channel.invokeMethod<bool>('stopNativeAdhan')) ?? true;
+      playbackState.value = const <String, dynamic>{
+        'isPlaying': false,
+        'prayerName': '',
+        'playbackType': 'adhan',
+      };
+      return stopped;
+    } catch (_) {
+      return false;
+    }
+  }
 
   // ========== الأذان ==========
   static Future<void> scheduleAdhan({

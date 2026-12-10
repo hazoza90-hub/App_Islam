@@ -5,8 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -16,6 +18,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -53,6 +56,37 @@ class AdhanPlaybackService : Service() {
         private const val LEGACY_CHANNEL_IQAMA = "iqama_channel"
 
         const val FOREGROUND_NOTIFICATION_ID = 41001
+
+        @Volatile
+        private var playingState: Boolean = false
+
+        @Volatile
+        private var activePrayerName: String = ""
+
+        @Volatile
+        private var activePlaybackType: String = TYPE_ADHAN
+
+        @Volatile
+        var onPlaybackStateChanged: ((Boolean, String, String) -> Unit)? = null
+
+        fun isCurrentlyPlaying(): Boolean = playingState
+
+        fun currentPlaybackInfo(): Map<String, Any> = mapOf(
+            "isPlaying" to playingState,
+            "prayerName" to activePrayerName,
+            "playbackType" to activePlaybackType
+        )
+
+        private fun updatePlaybackState(
+            playing: Boolean,
+            prayerName: String = "",
+            playbackType: String = TYPE_ADHAN
+        ) {
+            playingState = playing
+            activePrayerName = if (playing) prayerName else ""
+            activePlaybackType = if (playing) playbackType else TYPE_ADHAN
+            onPlaybackStateChanged?.invoke(playingState, activePrayerName, activePlaybackType)
+        }
 
         fun recordNativeEvent(context: Context, message: String) {
             try {
@@ -190,15 +224,52 @@ class AdhanPlaybackService : Service() {
             return Triple(isArabic, title, body)
         }
 
+        private fun createStopPendingIntent(
+            context: Context,
+            playbackType: String,
+            isArabic: Boolean
+        ): Pair<String, PendingIntent> {
+            val stopReceiverClass = when (playbackType) {
+                TYPE_IQAMA -> StopIqamaReceiver::class.java
+                TYPE_REMINDER -> StopReminderReceiver::class.java
+                else -> StopAdhanReceiver::class.java
+            }
+            val stopIntent = Intent(context, stopReceiverClass).apply {
+                addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+                putExtra("notificationId", FOREGROUND_NOTIFICATION_ID)
+            }
+            val stopLabel = if (isArabic) {
+                when (playbackType) {
+                    TYPE_IQAMA -> "إيقاف الإقامة"
+                    TYPE_REMINDER -> "إيقاف الصوت"
+                    else -> "إيقاف الأذان"
+                }
+            } else {
+                when (playbackType) {
+                    TYPE_IQAMA -> "Stop Iqama"
+                    TYPE_REMINDER -> "Stop Audio"
+                    else -> "Stop Adhan"
+                }
+            }
+            val stopPendingIntent = PendingIntent.getBroadcast(
+                context,
+                FOREGROUND_NOTIFICATION_ID + playbackType.hashCode(),
+                stopIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            return stopLabel to stopPendingIntent
+        }
+
         fun showFallbackSoundNotification(
             context: Context,
             playbackType: String,
             prayerName: String
         ) {
             ensureNotificationChannels(context)
-            val (_, title, body) = notificationTitleAndBody(context, playbackType, prayerName)
+            val (isArabic, title, body) = notificationTitleAndBody(context, playbackType, prayerName)
             val openAppIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra("from_adhan_notification", true)
             }
             val contentPendingIntent = PendingIntent.getActivity(
                 context,
@@ -206,17 +277,20 @@ class AdhanPlaybackService : Service() {
                 openAppIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
+            val (stopLabel, stopPendingIntent) = createStopPendingIntent(context, playbackType, isArabic)
             val fallbackSoundUri = Uri.parse("android.resource://${context.packageName}/raw/makkah")
             val notification = NotificationCompat.Builder(context, CHANNEL_ADHAN_FALLBACK_SOUND)
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setContentIntent(contentPendingIntent)
+                .setDeleteIntent(stopPendingIntent)
                 .setSound(fallbackSoundUri, AudioManager.STREAM_ALARM)
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setAutoCancel(true)
+                .addAction(android.R.drawable.ic_media_pause, stopLabel, stopPendingIntent)
                 .build()
 
             try {
@@ -297,6 +371,7 @@ class AdhanPlaybackService : Service() {
         }
 
         fun stop(context: Context) {
+            updatePlaybackState(false)
             try {
                 context.stopService(Intent(context, AdhanPlaybackService::class.java))
             } catch (e: Exception) {
@@ -314,6 +389,8 @@ class AdhanPlaybackService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var audioManager: AudioManager? = null
     private var focusRequest: AudioFocusRequest? = null
+    private var volumeButtonReceiver: BroadcastReceiver? = null
+    private var playbackStartedElapsedMs: Long = 0L
 
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         if (focusChange == AudioManager.AUDIOFOCUS_LOSS ||
@@ -381,6 +458,9 @@ class AdhanPlaybackService : Service() {
 
         val started = startAudioPlayback(playbackType, soundName, localPath)
         if (started) {
+            playbackStartedElapsedMs = SystemClock.elapsedRealtime()
+            registerVolumeKeyReceiver()
+            updatePlaybackState(true, prayerName, playbackType)
             recordNativeEvent(this, "Playing $playbackType ($prayerName) [sound=$soundName]")
         } else {
             Log.e(TAG, "Failed to start audio playback for $playbackType ($prayerName)")
@@ -408,6 +488,7 @@ class AdhanPlaybackService : Service() {
 
         val openAppIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra("from_adhan_notification", true)
         }
         val contentPendingIntent = PendingIntent.getActivity(
             this,
@@ -416,39 +497,14 @@ class AdhanPlaybackService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val stopReceiverClass = when (playbackType) {
-            TYPE_IQAMA -> StopIqamaReceiver::class.java
-            TYPE_REMINDER -> StopReminderReceiver::class.java
-            else -> StopAdhanReceiver::class.java
-        }
-        val stopIntent = Intent(this, stopReceiverClass).apply {
-            putExtra("notificationId", FOREGROUND_NOTIFICATION_ID)
-        }
-        val stopLabel = if (isArabic) {
-            when (playbackType) {
-                TYPE_IQAMA -> "إيقاف الإقامة"
-                TYPE_REMINDER -> "إيقاف الصوت"
-                else -> "إيقاف الأذان"
-            }
-        } else {
-            when (playbackType) {
-                TYPE_IQAMA -> "Stop Iqama"
-                TYPE_REMINDER -> "Stop Audio"
-                else -> "Stop Adhan"
-            }
-        }
-        val stopPendingIntent = PendingIntent.getBroadcast(
-            this,
-            FOREGROUND_NOTIFICATION_ID + playbackType.hashCode(),
-            stopIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val (stopLabel, stopPendingIntent) = createStopPendingIntent(this, playbackType, isArabic)
 
         val builder = NotificationCompat.Builder(this, channelId)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(body)
             .setContentIntent(contentPendingIntent)
+            .setDeleteIntent(stopPendingIntent)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(category)
@@ -596,7 +652,44 @@ class AdhanPlaybackService : Service() {
         }
     }
 
+    private fun registerVolumeKeyReceiver() {
+        if (volumeButtonReceiver != null) {
+            unregisterVolumeKeyReceiver()
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action != "android.media.VOLUME_CHANGED_ACTION") return
+                if (SystemClock.elapsedRealtime() - playbackStartedElapsedMs < 700L) return
+                recordNativeEvent(this@AdhanPlaybackService, "Stopped via hardware volume key")
+                stopPlaybackAndSelf()
+            }
+        }
+        try {
+            ContextCompat.registerReceiver(
+                this,
+                receiver,
+                IntentFilter("android.media.VOLUME_CHANGED_ACTION"),
+                ContextCompat.RECEIVER_EXPORTED
+            )
+            volumeButtonReceiver = receiver
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed registering volume key receiver", e)
+        }
+    }
+
+    private fun unregisterVolumeKeyReceiver() {
+        val receiver = volumeButtonReceiver ?: return
+        try {
+            unregisterReceiver(receiver)
+        } catch (_: Exception) {
+        } finally {
+            volumeButtonReceiver = null
+        }
+    }
+
     private fun releasePlaybackResources() {
+        unregisterVolumeKeyReceiver()
+        updatePlaybackState(false)
         try {
             mediaPlayer?.let {
                 try {
@@ -624,6 +717,7 @@ class AdhanPlaybackService : Service() {
     }
 
     private fun stopPlaybackAndSelf() {
+        updatePlaybackState(false)
         releasePlaybackResources()
         try {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -637,6 +731,7 @@ class AdhanPlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        unregisterVolumeKeyReceiver()
         releasePlaybackResources()
         releaseHandoffWakeLock()
         super.onDestroy()

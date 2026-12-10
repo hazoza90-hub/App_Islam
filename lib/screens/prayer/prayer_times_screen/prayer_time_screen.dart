@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -35,6 +36,7 @@ import 'widgets/prayer_customize_sheet.dart';
 import 'widgets/adhan_setup_sheet.dart';
 
 enum _AdhanSetupAction {
+  fixLocation,
   fixNotification,
   fixExactAlarm,
   fixBattery,
@@ -152,20 +154,41 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
   }
 
   Future<void> _handleAppResumed() async {
-    final status = await _refreshAdhanSetupStatus();
+    var status = await _refreshAdhanSetupStatus();
     if (!mounted) return;
 
     if (_pendingEnableAdhanAfterSettings) {
       _pendingEnableAdhanAfterSettings = false;
       final shouldReopen = _reopenSetupSheetOnReturn;
       _reopenSetupSheetOnReturn = false;
+
+      if (!status.hasLocation) {
+        final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+        final perm = await Geolocator.checkPermission();
+        if (serviceEnabled &&
+            (perm == LocationPermission.always ||
+                perm == LocationPermission.whileInUse)) {
+          if (!mounted) return;
+          await context
+              .read<PrayerTimesController>()
+              .refreshLocationAndPrayerTimes(forceLocation: true);
+          if (!mounted) return;
+          _syncFromController();
+          status = await _refreshAdhanSetupStatus();
+        }
+      }
+
+      if (!mounted) return;
       await _continueSetupFlow(status, reopenIfIncomplete: shouldReopen);
       return;
     }
 
     if (_pendingDiagnosticRefreshAfterSettings) {
       _pendingDiagnosticRefreshAfterSettings = false;
-      if (_adhanEnabled && status.hasNotification && status.hasExactAlarm) {
+      if (_adhanEnabled &&
+          status.hasLocation &&
+          status.hasNotification &&
+          status.hasExactAlarm) {
         await _rescheduleConfiguredPrayers();
         await _refreshAdhanSetupStatus();
       }
@@ -452,6 +475,9 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
 
   Future<AdhanSetupStatus> _refreshAdhanSetupStatus() async {
     final prefs = await SharedPreferences.getInstance();
+    final hasLocation =
+        prefs.getDouble('last_lat') != null &&
+        prefs.getDouble('last_long') != null;
     final hasNotification = await Permission.notification.isGranted;
     final hasExactAlarmPerm = await Permission.scheduleExactAlarm.isGranted;
     final ignoresBattery =
@@ -463,6 +489,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     final oemConfirmed = prefs.getBool('oem_autostart_confirmed') ?? false;
     final status = AdhanSetupStatus(
       adhanEnabled: _adhanEnabled,
+      hasLocation: hasLocation,
       hasNotification: hasNotification,
       hasExactAlarm: hasExactAlarmPerm && canScheduleExact,
       ignoresBattery: ignoresBattery,
@@ -470,6 +497,8 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
         manufacturer,
       ),
       oemAutostartConfirmed: oemConfirmed,
+      autoReminderEnabled: _autoReminderEnabled,
+      autoIqamaEnabled: _autoIqamaEnabled,
     );
     if (mounted) {
       setState(() => _setupStatus = status);
@@ -479,7 +508,8 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
 
   Future<void> _maybeAutoOpenSetupSheet(AdhanSetupStatus status) async {
     if (_isSetupSheetOpen || !mounted) return;
-    if (status.hasNotification &&
+    if (status.hasLocation &&
+        status.hasNotification &&
         status.hasExactAlarm &&
         status.ignoresBattery) {
       _autoPromptedRevokedThisSession = false;
@@ -498,7 +528,8 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     }
 
     if (status.adhanEnabled &&
-        (!status.hasNotification ||
+        (!status.hasLocation ||
+            !status.hasNotification ||
             !status.hasExactAlarm ||
             !status.ignoresBattery) &&
         !_autoPromptedRevokedThisSession) {
@@ -513,7 +544,9 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
   }) async {
     final prefs = await SharedPreferences.getInstance();
     if (!mounted) return;
-    if (status.hasNotification && status.hasExactAlarm) {
+    if (status.hasLocation &&
+        status.hasNotification &&
+        status.hasExactAlarm) {
       if (status.missingStepsCount == 0) {
         _reopenSetupSheetOnReturn = false;
         _autoPromptedRevokedThisSession = false;
@@ -560,6 +593,11 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
             (sheetContext) => AdhanSetupSheet(
               status: status,
               gold: _gold,
+              onFixLocation:
+                  () => Navigator.pop(
+                    sheetContext,
+                    _AdhanSetupAction.fixLocation,
+                  ),
               onFixNotification:
                   () => Navigator.pop(
                     sheetContext,
@@ -580,6 +618,14 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
                     sheetContext,
                     _AdhanSetupAction.openAutostart,
                   ),
+              onToggleReminder: (value) async {
+                await _toggleAutoReminder(value);
+                await _refreshAdhanSetupStatus();
+              },
+              onToggleIqama: (value) async {
+                await _toggleAutoIqama(value);
+                await _refreshAdhanSetupStatus();
+              },
               onActivateNow:
                   () => Navigator.pop(
                     sheetContext,
@@ -610,6 +656,38 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
         if (!mounted) return;
         await _activateAdhanAndSchedule(prefs, successMessage: successMsg);
         await _refreshAdhanSetupStatus();
+        return;
+
+      case _AdhanSetupAction.fixLocation:
+        final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+        if (!serviceEnabled) {
+          _pendingEnableAdhanAfterSettings = true;
+          _reopenSetupSheetOnReturn = true;
+          await Geolocator.openLocationSettings();
+          return;
+        }
+        var perm = await Geolocator.checkPermission();
+        if (perm == LocationPermission.denied) {
+          perm = await Geolocator.requestPermission();
+        }
+        if (perm == LocationPermission.deniedForever) {
+          _pendingEnableAdhanAfterSettings = true;
+          _reopenSetupSheetOnReturn = true;
+          await Geolocator.openAppSettings();
+          return;
+        }
+        if (perm == LocationPermission.always ||
+            perm == LocationPermission.whileInUse) {
+          if (!mounted) return;
+          await context
+              .read<PrayerTimesController>()
+              .refreshLocationAndPrayerTimes(forceLocation: true);
+          if (!mounted) return;
+          _syncFromController();
+        }
+        final updatedLoc = await _refreshAdhanSetupStatus();
+        if (!mounted) return;
+        await _continueSetupFlow(updatedLoc, reopenIfIncomplete: true);
         return;
 
       case _AdhanSetupAction.fixNotification:

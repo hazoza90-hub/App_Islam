@@ -43,6 +43,7 @@ import 'main_shell_screen.dart';
 import 'screens/prayer/more/controllers/prayer_times_controller.dart';
 import 'screens/prayer/more/services/adahn_notification.dart';
 import 'screens/splash_screen.dart';
+import 'widgets/active_adhan_stop_banner.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -439,7 +440,9 @@ class _AppBootstrapState extends State<AppBootstrap> {
 
         Widget wrappedChild = Directionality(
           textDirection: textDirection,
-          child: child!,
+          child: ActiveAdhanStopOverlay(
+            child: child ?? const SizedBox.shrink(),
+          ),
         );
 
         if (_startupData != null) {

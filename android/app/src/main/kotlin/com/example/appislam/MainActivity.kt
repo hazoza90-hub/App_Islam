@@ -9,6 +9,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.view.KeyEvent
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -17,6 +18,7 @@ import java.util.Locale
 class MainActivity : FlutterActivity() {
     private val CHANNEL = "adhan_native_bridge"
     private var speechPlugin: NativeSpeechPlugin? = null
+    private var adhanChannel: MethodChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -27,7 +29,22 @@ class MainActivity : FlutterActivity() {
         createAllNotificationChannels()
         DailyRescheduleManager.scheduleDailyReschedule(this)
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
+        adhanChannel = channel
+        AdhanPlaybackService.onPlaybackStateChanged = { playing, prayerName, playbackType ->
+            runOnUiThread {
+                adhanChannel?.invokeMethod(
+                    "onAdhanPlaybackStateChanged",
+                    mapOf(
+                        "isPlaying" to playing,
+                        "prayerName" to prayerName,
+                        "playbackType" to playbackType
+                    )
+                )
+            }
+        }
+
+        channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "scheduleNativeAdhan" -> {
                     val triggerAt = (call.argument<Number>("triggerAt") ?: 0).toLong()
@@ -183,6 +200,13 @@ class MainActivity : FlutterActivity() {
                 }
                 "openOemAutostartSettings" -> {
                     result.success(openOemAutostartSettings())
+                }
+                "stopNativeAdhan" -> {
+                    AdhanPlaybackService.stop(this)
+                    result.success(true)
+                }
+                "getAdhanPlaybackState" -> {
+                    result.success(AdhanPlaybackService.currentPlaybackInfo())
                 }
                 else -> result.notImplemented()
             }
@@ -364,7 +388,20 @@ class MainActivity : FlutterActivity() {
         super.onActivityResult(requestCode, resultCode, data)
     }
 
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if ((keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP) &&
+            AdhanPlaybackService.isCurrentlyPlaying()
+        ) {
+            AdhanPlaybackService.recordNativeEvent(this, "Stopped via MainActivity volume key")
+            AdhanPlaybackService.stop(this)
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
     override fun onDestroy() {
+        AdhanPlaybackService.onPlaybackStateChanged = null
+        adhanChannel = null
         speechPlugin?.dispose()
         super.onDestroy()
     }

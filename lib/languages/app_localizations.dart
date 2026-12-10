@@ -592,6 +592,18 @@ Future<void> load() async {
   String get adhanSetupNextStep => t('adhanSetupNextStep');
   String get adhanSetupActivateNow => t('adhanSetupActivateNow');
   String get adhanSetupLater => t('adhanSetupLater');
+  String get adhanSetupStepLocation => t('adhanSetupStepLocation');
+  String get adhanSetupStepLocationDesc => t('adhanSetupStepLocationDesc');
+  String get adhanSetupOptionalTitle => t('adhanSetupOptionalTitle');
+  String get adhanSetupOptionalReminder => t('adhanSetupOptionalReminder');
+  String get adhanSetupOptionalReminderDesc =>
+      t('adhanSetupOptionalReminderDesc');
+  String get adhanSetupOptionalIqama => t('adhanSetupOptionalIqama');
+  String get adhanSetupOptionalIqamaDesc => t('adhanSetupOptionalIqamaDesc');
+  String get activeAdhanPlayingTitle => t('activeAdhanPlayingTitle');
+  String get activeIqamaPlayingTitle => t('activeIqamaPlayingTitle');
+  String get activeReminderPlayingTitle => t('activeReminderPlayingTitle');
+  String get stopActiveAdhanButton => t('stopActiveAdhanButton');
 
   // ═══ Customize Sheet ═══
   String customizePrayerTitle(String prayerName) => t('customizePrayerTitle').replaceAll('{prayerName}', prayerName);

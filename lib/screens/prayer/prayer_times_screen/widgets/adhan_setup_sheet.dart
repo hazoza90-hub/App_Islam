@@ -5,19 +5,25 @@ import '../../../../languages/app_localizations.dart';
 
 class AdhanSetupStatus {
   final bool adhanEnabled;
+  final bool hasLocation;
   final bool hasNotification;
   final bool hasExactAlarm;
   final bool ignoresBattery;
   final bool needsOemAutostart;
   final bool oemAutostartConfirmed;
+  final bool autoReminderEnabled;
+  final bool autoIqamaEnabled;
 
   const AdhanSetupStatus({
     required this.adhanEnabled,
+    required this.hasLocation,
     required this.hasNotification,
     required this.hasExactAlarm,
     required this.ignoresBattery,
     required this.needsOemAutostart,
     required this.oemAutostartConfirmed,
+    required this.autoReminderEnabled,
+    required this.autoIqamaEnabled,
   });
 
   static bool manufacturerNeedsAutostart(String manufacturer) {
@@ -38,10 +44,11 @@ class AdhanSetupStatus {
     return oems.any(lower.contains);
   }
 
-  int get totalStepsCount => needsOemAutostart ? 4 : 3;
+  int get totalStepsCount => needsOemAutostart ? 5 : 4;
 
   int get missingStepsCount {
     var count = 0;
+    if (!hasLocation) count++;
     if (!hasNotification) count++;
     if (!hasExactAlarm) count++;
     if (!ignoresBattery) count++;
@@ -207,13 +214,16 @@ class AdhanSetupBanner extends StatelessWidget {
   }
 }
 
-class AdhanSetupSheet extends StatelessWidget {
+class AdhanSetupSheet extends StatefulWidget {
   final AdhanSetupStatus status;
   final Color gold;
+  final VoidCallback onFixLocation;
   final VoidCallback onFixNotification;
   final VoidCallback onFixExactAlarm;
   final VoidCallback onFixBattery;
   final VoidCallback onOpenAutostart;
+  final Future<void> Function(bool value) onToggleReminder;
+  final Future<void> Function(bool value) onToggleIqama;
   final VoidCallback onActivateNow;
   final VoidCallback onLater;
 
@@ -221,23 +231,88 @@ class AdhanSetupSheet extends StatelessWidget {
     super.key,
     required this.status,
     required this.gold,
+    required this.onFixLocation,
     required this.onFixNotification,
     required this.onFixExactAlarm,
     required this.onFixBattery,
     required this.onOpenAutostart,
+    required this.onToggleReminder,
+    required this.onToggleIqama,
     required this.onActivateNow,
     required this.onLater,
   });
 
+  @override
+  State<AdhanSetupSheet> createState() => _AdhanSetupSheetState();
+}
+
+class _AdhanSetupSheetState extends State<AdhanSetupSheet> {
+  late bool _reminderEnabled;
+  late bool _iqamaEnabled;
+  bool _togglingReminder = false;
+  bool _togglingIqama = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _reminderEnabled = widget.status.autoReminderEnabled;
+    _iqamaEnabled = widget.status.autoIqamaEnabled;
+  }
+
+  @override
+  void didUpdateWidget(covariant AdhanSetupSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.status.autoReminderEnabled !=
+        widget.status.autoReminderEnabled) {
+      _reminderEnabled = widget.status.autoReminderEnabled;
+    }
+    if (oldWidget.status.autoIqamaEnabled != widget.status.autoIqamaEnabled) {
+      _iqamaEnabled = widget.status.autoIqamaEnabled;
+    }
+  }
+
   VoidCallback _nextMissingAction() {
-    if (!status.hasNotification) return onFixNotification;
-    if (!status.hasExactAlarm) return onFixExactAlarm;
-    if (!status.ignoresBattery) return onFixBattery;
-    return onOpenAutostart;
+    if (!widget.status.hasLocation) return widget.onFixLocation;
+    if (!widget.status.hasNotification) return widget.onFixNotification;
+    if (!widget.status.hasExactAlarm) return widget.onFixExactAlarm;
+    if (!widget.status.ignoresBattery) return widget.onFixBattery;
+    return widget.onOpenAutostart;
+  }
+
+  Future<void> _handleReminderToggle(bool value) async {
+    if (_togglingReminder) return;
+    setState(() {
+      _togglingReminder = true;
+      _reminderEnabled = value;
+    });
+    try {
+      await widget.onToggleReminder(value);
+    } finally {
+      if (mounted) {
+        setState(() => _togglingReminder = false);
+      }
+    }
+  }
+
+  Future<void> _handleIqamaToggle(bool value) async {
+    if (_togglingIqama) return;
+    setState(() {
+      _togglingIqama = true;
+      _iqamaEnabled = value;
+    });
+    try {
+      await widget.onToggleIqama(value);
+    } finally {
+      if (mounted) {
+        setState(() => _togglingIqama = false);
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final status = widget.status;
+    final gold = widget.gold;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bg = isDark ? const Color(0xFF151B26) : Colors.white;
     final cardBg =
@@ -352,49 +427,98 @@ class AdhanSetupSheet extends StatelessWidget {
               const SizedBox(height: 16),
               _buildStepTile(
                 context: context,
+                gold: gold,
+                cardBg: cardBg,
+                titleColor: titleColor,
+                subColor: subColor,
+                title: context.tr.adhanSetupStepLocation,
+                description: context.tr.adhanSetupStepLocationDesc,
+                completed: status.hasLocation,
+                onFix: widget.onFixLocation,
+              ),
+              const SizedBox(height: 10),
+              _buildStepTile(
+                context: context,
+                gold: gold,
                 cardBg: cardBg,
                 titleColor: titleColor,
                 subColor: subColor,
                 title: context.tr.adhanSetupStepNotification,
                 description: context.tr.adhanSetupStepNotificationDesc,
                 completed: status.hasNotification,
-                onFix: onFixNotification,
+                onFix: widget.onFixNotification,
               ),
               const SizedBox(height: 10),
               _buildStepTile(
                 context: context,
+                gold: gold,
                 cardBg: cardBg,
                 titleColor: titleColor,
                 subColor: subColor,
                 title: context.tr.adhanSetupStepExactAlarm,
                 description: context.tr.adhanSetupStepExactAlarmDesc,
                 completed: status.hasExactAlarm,
-                onFix: onFixExactAlarm,
+                onFix: widget.onFixExactAlarm,
               ),
               const SizedBox(height: 10),
               _buildStepTile(
                 context: context,
+                gold: gold,
                 cardBg: cardBg,
                 titleColor: titleColor,
                 subColor: subColor,
                 title: context.tr.adhanSetupStepBattery,
                 description: context.tr.adhanSetupStepBatteryDesc,
                 completed: status.ignoresBattery,
-                onFix: onFixBattery,
+                onFix: widget.onFixBattery,
               ),
               if (status.needsOemAutostart) ...[
                 const SizedBox(height: 10),
                 _buildStepTile(
                   context: context,
+                  gold: gold,
                   cardBg: cardBg,
                   titleColor: titleColor,
                   subColor: subColor,
                   title: context.tr.adhanSetupStepAutostart,
                   description: context.tr.adhanSetupStepAutostartDesc,
                   completed: status.oemAutostartConfirmed,
-                  onFix: onOpenAutostart,
+                  onFix: widget.onOpenAutostart,
                 ),
               ],
+              const SizedBox(height: 16),
+              Text(
+                context.tr.adhanSetupOptionalTitle,
+                style: GoogleFonts.cairo(
+                  color: gold,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 8),
+              _buildOptionalSwitchTile(
+                gold: gold,
+                cardBg: cardBg,
+                titleColor: titleColor,
+                subColor: subColor,
+                icon: Icons.notifications_paused_rounded,
+                title: context.tr.adhanSetupOptionalReminder,
+                description: context.tr.adhanSetupOptionalReminderDesc,
+                value: _reminderEnabled,
+                onChanged: _handleReminderToggle,
+              ),
+              const SizedBox(height: 8),
+              _buildOptionalSwitchTile(
+                gold: gold,
+                cardBg: cardBg,
+                titleColor: titleColor,
+                subColor: subColor,
+                icon: Icons.record_voice_over_rounded,
+                title: context.tr.adhanSetupOptionalIqama,
+                description: context.tr.adhanSetupOptionalIqamaDesc,
+                value: _iqamaEnabled,
+                onChanged: _handleIqamaToggle,
+              ),
               const SizedBox(height: 18),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(
@@ -408,7 +532,7 @@ class AdhanSetupSheet extends StatelessWidget {
                 onPressed:
                     status.hasMissingRequirements
                         ? _nextMissingAction()
-                        : onActivateNow,
+                        : widget.onActivateNow,
                 child: Text(
                   status.hasMissingRequirements
                       ? context.tr.adhanSetupNextStep
@@ -421,7 +545,7 @@ class AdhanSetupSheet extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               TextButton(
-                onPressed: onLater,
+                onPressed: widget.onLater,
                 child: Text(
                   context.tr.adhanSetupLater,
                   style: GoogleFonts.cairo(
@@ -440,6 +564,7 @@ class AdhanSetupSheet extends StatelessWidget {
 
   Widget _buildStepTile({
     required BuildContext context,
+    required Color gold,
     required Color cardBg,
     required Color titleColor,
     required Color subColor,
@@ -531,6 +656,67 @@ class AdhanSetupSheet extends StatelessWidget {
                 ),
               ),
             ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOptionalSwitchTile({
+    required Color gold,
+    required Color cardBg,
+    required Color titleColor,
+    required Color subColor,
+    required IconData icon,
+    required String title,
+    required String description,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color:
+              value
+                  ? gold.withValues(alpha: 0.45)
+                  : Colors.grey.withValues(alpha: 0.22),
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: gold, size: 22),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: GoogleFonts.cairo(
+                    color: titleColor,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  description,
+                  style: GoogleFonts.cairo(
+                    color: subColor,
+                    fontSize: 11,
+                    height: 1.3,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Switch.adaptive(
+            value: value,
+            activeTrackColor: gold.withValues(alpha: 0.55),
+            activeThumbColor: gold,
+            onChanged: onChanged,
+          ),
         ],
       ),
     );
