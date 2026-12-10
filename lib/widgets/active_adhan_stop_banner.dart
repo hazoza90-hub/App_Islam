@@ -37,6 +37,24 @@ class _ActiveAdhanStopOverlayState extends State<ActiveAdhanStopOverlay>
     }
   }
 
+  String _localizePrayerName(BuildContext context, String rawName) {
+    final trimmed = rawName.trim();
+    if (trimmed.isEmpty) return '';
+    final lang = Localizations.maybeLocaleOf(context)?.languageCode ?? 'ar';
+    if (lang == 'ar') return trimmed;
+    const map = <String, String>{
+      'الفجر': 'Fajr',
+      'الظهر': 'Dhuhr',
+      'العصر': 'Asr',
+      'المغرب': 'Maghrib',
+      'العشاء': 'Isha',
+      'الشروق': 'Sunrise',
+      'الصلاة': 'Prayer',
+      'اختبار الأذان': 'Adhan Test',
+    };
+    return map[trimmed] ?? trimmed;
+  }
+
   String _titleForPlayback(
     BuildContext context,
     String playbackType,
@@ -48,35 +66,38 @@ class _ActiveAdhanStopOverlayState extends State<ActiveAdhanStopOverlay>
       'reminder' => tr?.activeReminderPlayingTitle ?? 'Prayer Reminder is Playing',
       _ => tr?.activeAdhanPlayingTitle ?? 'Adhan is Playing',
     };
-    final trimmedPrayer = prayerName.trim();
-    if (trimmedPrayer.isEmpty) return base;
-    return '$base — $trimmedPrayer';
+    final localizedPrayer = _localizePrayerName(context, prayerName);
+    if (localizedPrayer.isEmpty) return base;
+    return '$base — $localizedPrayer';
   }
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<Map<String, dynamic>>(
-      valueListenable: NativeAdhanBridge.playbackState,
-      builder: (context, state, _) {
-        final isPlaying = state['isPlaying'] == true;
-        if (!isPlaying) {
-          return widget.child;
-        }
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        widget.child,
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: ValueListenableBuilder<Map<String, dynamic>>(
+            valueListenable: NativeAdhanBridge.playbackState,
+            builder: (context, state, _) {
+              final isPlaying = state['isPlaying'] == true;
+              if (!isPlaying) {
+                return const SizedBox.shrink();
+              }
 
-        final prayerName = (state['prayerName'] as String?) ?? '';
-        final playbackType = (state['playbackType'] as String?) ?? 'adhan';
-        final tr = Localizations.of<AppLocalizations>(context, AppLocalizations);
-        final stopLabel = tr?.stopActiveAdhanButton ?? 'Stop';
+              final prayerName = (state['prayerName'] as String?) ?? '';
+              final playbackType = (state['playbackType'] as String?) ?? 'adhan';
+              final tr = Localizations.of<AppLocalizations>(
+                context,
+                AppLocalizations,
+              );
+              final stopLabel = tr?.stopActiveAdhanButton ?? 'Stop';
 
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            widget.child,
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              child: SafeArea(
+              return SafeArea(
                 bottom: false,
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
@@ -90,10 +111,10 @@ class _ActiveAdhanStopOverlayState extends State<ActiveAdhanStopOverlay>
                         vertical: 10,
                       ),
                       decoration: BoxDecoration(
-                        gradient: LinearGradient(
+                        gradient: const LinearGradient(
                           colors: [
-                            const Color(0xFF8B1A1A),
-                            const Color(0xFF5A1010),
+                            Color(0xFF8B1A1A),
+                            Color(0xFF5A1010),
                           ],
                         ),
                         borderRadius: BorderRadius.circular(16),
@@ -172,11 +193,11 @@ class _ActiveAdhanStopOverlayState extends State<ActiveAdhanStopOverlay>
                     ),
                   ),
                 ),
-              ),
-            ),
-          ],
-        );
-      },
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 }
