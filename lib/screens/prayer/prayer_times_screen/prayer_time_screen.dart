@@ -635,20 +635,42 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
         _pendingEnableAdhanAfterSettings = true;
         _reopenSetupSheetOnReturn = true;
         await Permission.scheduleExactAlarm.request();
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+        if (!mounted || !_pendingEnableAdhanAfterSettings) return;
+        if (await Permission.scheduleExactAlarm.isGranted) {
+          _pendingEnableAdhanAfterSettings = false;
+          _reopenSetupSheetOnReturn = false;
+          final updated = await _refreshAdhanSetupStatus();
+          if (!mounted) return;
+          await _continueSetupFlow(updated, reopenIfIncomplete: true);
+        }
         return;
 
       case _AdhanSetupAction.fixBattery:
         _pendingEnableAdhanAfterSettings = true;
         _reopenSetupSheetOnReturn = true;
         await Permission.ignoreBatteryOptimizations.request();
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+        if (mounted && _pendingEnableAdhanAfterSettings) {
+          _pendingEnableAdhanAfterSettings = false;
+          _reopenSetupSheetOnReturn = false;
+          final updated = await _refreshAdhanSetupStatus();
+          if (!mounted) return;
+          await _continueSetupFlow(updated, reopenIfIncomplete: true);
+        }
         return;
 
       case _AdhanSetupAction.openAutostart:
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setBool('oem_autostart_confirmed', true);
         _pendingEnableAdhanAfterSettings = true;
         _reopenSetupSheetOnReturn = true;
-        await NativeAdhanBridge.openOemAutostartSettings();
+        final opened = await NativeAdhanBridge.openOemAutostartSettings();
+        if (opened) {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setBool('oem_autostart_confirmed', true);
+        } else {
+          _pendingEnableAdhanAfterSettings = false;
+          _reopenSetupSheetOnReturn = false;
+        }
         return;
     }
   }
@@ -954,12 +976,16 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
               Permission.ignoreBatteryOptimizations.request();
             },
             onOpenAutostart: () async {
-              final prefs = await SharedPreferences.getInstance();
-              await prefs.setBool('oem_autostart_confirmed', true);
               _pendingDiagnosticRefreshAfterSettings = true;
               if (ctx.mounted) Navigator.pop(ctx);
-              await NativeAdhanBridge.openOemAutostartSettings();
-              await _refreshAdhanSetupStatus();
+              final opened = await NativeAdhanBridge.openOemAutostartSettings();
+              if (opened) {
+                final prefs = await SharedPreferences.getInstance();
+                await prefs.setBool('oem_autostart_confirmed', true);
+                await _refreshAdhanSetupStatus();
+              } else {
+                _pendingDiagnosticRefreshAfterSettings = false;
+              }
             },
             onTestAdhan: () async {
               final testPrayerName = ctx.tr.testAdhanPrayerName;

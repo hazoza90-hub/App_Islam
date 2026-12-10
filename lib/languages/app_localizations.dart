@@ -569,6 +569,7 @@ Future<void> load() async {
   String get adhanBannerDisabledSubtitle => t('adhanBannerDisabledSubtitle');
   String get adhanBannerEnableButton => t('adhanBannerEnableButton');
   String get adhanBannerIncompleteTitle => t('adhanBannerIncompleteTitle');
+  String get adhanBannerRemainingOneStep => t('adhanBannerRemainingOneStep');
   String adhanBannerRemainingSteps(int count) =>
       t('adhanBannerRemainingSteps').replaceAll('{count}', '$count');
   String get adhanBannerCompleteButton => t('adhanBannerCompleteButton');

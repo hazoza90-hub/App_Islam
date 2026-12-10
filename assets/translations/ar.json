@@ -525,6 +525,7 @@
   "adhanBannerDisabledSubtitle": "فعّل الإعداد السريع لتصلك تنبيهات الصلاة في وقتها بدقة.",
   "adhanBannerEnableButton": "تفعيل وإعداد الأذان",
   "adhanBannerIncompleteTitle": "إعداد الأذان غير مكتمل",
+  "adhanBannerRemainingOneStep": "متبقي خطوة واحدة لضمان عمل الأذان في الخلفية بدون توقف",
   "adhanBannerRemainingSteps": "متبقي {count} خطوات لضمان عمل الأذان في الخلفية بدون توقف",
   "adhanBannerCompleteButton": "استكمال الإعداد",
   "adhanSetupTitle": "إعداد الأذان التلقائي",

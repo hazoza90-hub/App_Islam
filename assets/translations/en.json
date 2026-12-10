@@ -496,6 +496,7 @@
   "adhanBannerDisabledSubtitle": "Complete quick setup to receive prayer alarms accurately on time.",
   "adhanBannerEnableButton": "Enable & Setup Adhan",
   "adhanBannerIncompleteTitle": "Adhan Setup Incomplete",
+  "adhanBannerRemainingOneStep": "1 step left to ensure reliable background Adhan",
   "adhanBannerRemainingSteps": "{count} step(s) left to ensure reliable background Adhan",
   "adhanBannerCompleteButton": "Complete Setup",
   "adhanSetupTitle": "Automatic Adhan Setup",

@@ -97,6 +97,8 @@ class AdhanSetupBanner extends StatelessWidget {
     final subtitle =
         isDisabled
             ? context.tr.adhanBannerDisabledSubtitle
+            : status.missingStepsCount == 1
+            ? context.tr.adhanBannerRemainingOneStep
             : context.tr.adhanBannerRemainingSteps(status.missingStepsCount);
     final buttonLabel =
         isDisabled
