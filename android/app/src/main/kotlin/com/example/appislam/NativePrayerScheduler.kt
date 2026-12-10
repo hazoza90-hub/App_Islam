@@ -65,7 +65,11 @@ object NativePrayerScheduler {
                 return false
             }
             Log.d(TAG, "All upcoming prayers are disabled individually; alarms cleared")
-            prefs.edit().putInt("flutter.scheduled_days_count", 0).apply()
+            prefs.edit()
+                .putInt("flutter.scheduled_days_count", 0)
+                .putInt("flutter.scheduled_alarms_count", 0)
+                .putLong("flutter.next_scheduled_adhan_millis", 0L)
+                .apply()
             return true
         }
 
@@ -78,18 +82,33 @@ object NativePrayerScheduler {
         Log.d(TAG, "Scheduling ${futureDays.size} days with full customization")
 
         var totalScheduled = 0
+        var earliestAdhanMillis = Long.MAX_VALUE
         futureDays.forEachIndexed { dayIndex, day ->
-            totalScheduled += scheduleDayPrayers(context, day, now, dayIndex)
+            val (dayCount, dayNextAdhan) = scheduleDayPrayers(context, day, now, dayIndex)
+            totalScheduled += dayCount
+            if (dayNextAdhan in 1L until earliestAdhanMillis) {
+                earliestAdhanMillis = dayNextAdhan
+            }
         }
+        val nextScheduledAdhanMillis = if (earliestAdhanMillis == Long.MAX_VALUE) 0L else earliestAdhanMillis
 
         if (totalScheduled == 0) {
             Log.e(TAG, "Future events exist but 0 alarms were scheduled (permission denied or failed)")
-            setNeedsUpdateFlag(context)
+            prefs.edit()
+                .putInt("flutter.scheduled_days_count", 0)
+                .putInt("flutter.scheduled_alarms_count", 0)
+                .putLong("flutter.next_scheduled_adhan_millis", 0L)
+                .putBoolean("flutter.prayer_schedule_needs_update", true)
+                .apply()
             return false
         }
 
-        prefs.edit().putInt("flutter.scheduled_days_count", futureDays.size).apply()
-        Log.d(TAG, "All prayers scheduled: $totalScheduled alarms set")
+        prefs.edit()
+            .putInt("flutter.scheduled_days_count", futureDays.size)
+            .putInt("flutter.scheduled_alarms_count", totalScheduled)
+            .putLong("flutter.next_scheduled_adhan_millis", nextScheduledAdhanMillis)
+            .apply()
+        Log.d(TAG, "All prayers scheduled: $totalScheduled alarms set (nextAdhan=$nextScheduledAdhanMillis)")
         return true
     }
 
@@ -98,8 +117,9 @@ object NativePrayerScheduler {
         day: DayPrayerTimesWithCustomization,
         now: Long,
         dayIndex: Int
-    ): Int {
+    ): Pair<Int, Long> {
         var count = 0
+        var nextAdhanMillis = Long.MAX_VALUE
         val prayers = listOf(
             Triple(0, "الفجر", day.fajr),
             Triple(1, "الظهر", day.dhuhr),
@@ -125,6 +145,9 @@ object NativePrayerScheduler {
                 )
                 if (adhanScheduled) {
                     count++
+                    if (customization.time < nextAdhanMillis) {
+                        nextAdhanMillis = customization.time
+                    }
                 }
             }
 
@@ -162,7 +185,7 @@ object NativePrayerScheduler {
                 }
             }
         }
-        return count
+        return count to (if (nextAdhanMillis == Long.MAX_VALUE) 0L else nextAdhanMillis)
     }
 
     fun cancelAll(context: Context) {
@@ -185,6 +208,12 @@ object NativePrayerScheduler {
             AlarmScheduler.cancelReminder(context, id + 1000)
             AlarmScheduler.cancelIqama(context, id + 2000)
         }
+
+        val prefs = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+        prefs.edit()
+            .putInt("flutter.scheduled_alarms_count", 0)
+            .putLong("flutter.next_scheduled_adhan_millis", 0L)
+            .apply()
         Log.d(TAG, "All alarms cancelled")
     }
 

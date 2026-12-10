@@ -120,6 +120,47 @@ class NativeAdhanBridge {
         false;
   }
 
+  static Future<Map<String, dynamic>> getAdhanDiagnosticInfo() async {
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'getAdhanDiagnosticInfo',
+      );
+      return raw ?? <String, dynamic>{};
+    } catch (_) {
+      return <String, dynamic>{};
+    }
+  }
+
+  static Future<bool> scheduleTestAdhan({
+    int delaySeconds = 10,
+    String prayerName = 'اختبار الأذان',
+    String soundName = 'makkah',
+    String? localPath,
+  }) async {
+    try {
+      return (await _channel.invokeMethod<bool>('scheduleTestAdhan', {
+            'delaySeconds': delaySeconds,
+            'prayerName': prayerName,
+            'soundName': soundName,
+            'localPath': localPath,
+          })) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> openOemAutostartSettings() async {
+    try {
+      return (await _channel.invokeMethod<bool>(
+            'openOemAutostartSettings',
+          )) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   // ✅ جديد: توليد requestCode موحد بين Flutter و Kotlin
   static int generateRequestCode(int dayIndex, int prayerIndex, int type) {
     return 10000 + (type * 1000) + (dayIndex * 5) + prayerIndex;

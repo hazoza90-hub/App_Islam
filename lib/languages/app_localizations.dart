@@ -553,6 +553,18 @@ Future<void> load() async {
   String get xiaomiDiagnosticNote => t('xiaomiDiagnosticNote');
   String get closeDialog => t('closeDialog');
   String get fixPermission => t('fixPermission');
+  String get actualScheduleStatusTitle => t('actualScheduleStatusTitle');
+  String scheduledAlarmsCountLabel(int count) =>
+      t('scheduledAlarmsCountLabel').replaceAll('{count}', '$count');
+  String nextScheduledAdhanLabel(String time) =>
+      t('nextScheduledAdhanLabel').replaceAll('{time}', time);
+  String get noScheduledAdhan => t('noScheduledAdhan');
+  String get lastSystemEventLabel => t('lastSystemEventLabel');
+  String get openAutostartSettings => t('openAutostartSettings');
+  String get testAdhanIn10s => t('testAdhanIn10s');
+  String get testAdhanPrayerName => t('testAdhanPrayerName');
+  String get testAdhanScheduledSuccess => t('testAdhanScheduledSuccess');
+  String get testAdhanExactAlarmRequired => t('testAdhanExactAlarmRequired');
 
   // ═══ Customize Sheet ═══
   String customizePrayerTitle(String prayerName) => t('customizePrayerTitle').replaceAll('{prayerName}', prayerName);

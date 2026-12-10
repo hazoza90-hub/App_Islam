@@ -25,6 +25,7 @@ object AlarmScheduler {
         }
         Log.d(TAG, "scheduleAdhan: $prayerName at $triggerAtMillis (code=$requestCode)")
         val intent = Intent(context, AdhanReceiver::class.java).apply {
+            addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
             putExtra("prayerName", prayerName)
             putExtra("soundName", soundName)
             putExtra("localPath", localPath)
@@ -58,6 +59,7 @@ object AlarmScheduler {
         }
         Log.d(TAG, "scheduleReminder: $prayerName at $triggerAtMillis (code=$requestCode)")
         val intent = Intent(context, ReminderReceiver::class.java).apply {
+            addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
             putExtra("prayerName", prayerName)
             putExtra("soundName", soundName)
             putExtra("localPath", localPath)
@@ -87,6 +89,7 @@ object AlarmScheduler {
         }
         Log.d(TAG, "scheduleIqama: $prayerName at $triggerAtMillis (code=$requestCode)")
         val intent = Intent(context, IqamaReceiver::class.java).apply {
+            addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
             putExtra("prayerName", prayerName)
             putExtra("soundName", soundName)
             putExtra("localPath", localPath)

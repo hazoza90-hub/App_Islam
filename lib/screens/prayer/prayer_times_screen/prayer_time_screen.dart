@@ -70,6 +70,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
   bool _loading = true;
   bool _adhanEnabled = false;
   bool _isWaitingForSettingsReturn = false;
+  bool _batteryOptRequestedOnReturn = false;
   final AudioPlayer _previewPlayer = AudioPlayer();
 
   MuezzinInfo? _defaultMuezzin;
@@ -414,6 +415,14 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     await _ensureSelectedMuezzinsDownloaded();
     if (!mounted) return;
     if (hasNotification && hasExactAlarm) {
+      if (!_batteryOptRequestedOnReturn &&
+          !await Permission.ignoreBatteryOptimizations.isGranted) {
+        _batteryOptRequestedOnReturn = true;
+        try {
+          await Permission.ignoreBatteryOptimizations.request();
+        } catch (_) {}
+      }
+      if (!mounted) return;
       await _activateAdhanAndSchedule(
         prefs,
         successMessage: context.tr.adhanEnabledSuccessfully,
@@ -691,18 +700,83 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen>
     final hasExactAlarm = await Permission.scheduleExactAlarm.isGranted;
     final ignoresBattery =
         await Permission.ignoreBatteryOptimizations.isGranted;
+    final diagInfo = await NativeAdhanBridge.getAdhanDiagnosticInfo();
+    final canScheduleExact =
+        (diagInfo['canScheduleExactAlarms'] as bool?) ?? hasExactAlarm;
+    final scheduledAlarmsCount =
+        (diagInfo['scheduledAlarmsCount'] as num?)?.toInt() ?? 0;
+    final nextScheduledAdhanMillis =
+        (diagInfo['nextScheduledAdhanMillis'] as num?)?.toInt() ?? 0;
+    final lastNativeEvent = (diagInfo['lastNativeEvent'] as String?) ?? '';
     if (!mounted) return;
     showDialog(
       context: context,
       builder:
           (ctx) => PrayerDiagnosticDialog(
             hasNotification: hasNotification,
-            hasExactAlarm: hasExactAlarm,
+            hasExactAlarm: hasExactAlarm && canScheduleExact,
             ignoresBattery: ignoresBattery,
+            scheduledAlarmsCount: scheduledAlarmsCount,
+            nextScheduledAdhanMillis: nextScheduledAdhanMillis,
+            lastNativeEvent: lastNativeEvent,
             gold: _gold,
-            onFixNotification: () => openAppSettings(),
-            onFixExactAlarm: () => Permission.scheduleExactAlarm.request(),
-            onFixBattery: () => Permission.ignoreBatteryOptimizations.request(),
+            onFixNotification: () {
+              _isWaitingForSettingsReturn = true;
+              Navigator.pop(ctx);
+              openAppSettings();
+            },
+            onFixExactAlarm: () {
+              _isWaitingForSettingsReturn = true;
+              Navigator.pop(ctx);
+              Permission.scheduleExactAlarm.request();
+            },
+            onFixBattery: () {
+              _isWaitingForSettingsReturn = true;
+              Navigator.pop(ctx);
+              Permission.ignoreBatteryOptimizations.request();
+            },
+            onOpenAutostart: () {
+              _isWaitingForSettingsReturn = true;
+              Navigator.pop(ctx);
+              NativeAdhanBridge.openOemAutostartSettings();
+            },
+            onTestAdhan: () async {
+              final testPrayerName = ctx.tr.testAdhanPrayerName;
+              Navigator.pop(ctx);
+              final muezzin =
+                  _defaultMuezzin ?? await MuezzinStore.getDefault();
+              final localPath =
+                  muezzin.isBuiltIn
+                      ? null
+                      : await AdhanAudioService.instance.getLocalPath(
+                        muezzin.id,
+                      );
+              final soundName =
+                  muezzin.localSoundName.isNotEmpty
+                      ? muezzin.localSoundName
+                      : 'makkah';
+              final scheduled = await NativeAdhanBridge.scheduleTestAdhan(
+                delaySeconds: 10,
+                prayerName: testPrayerName,
+                soundName: soundName,
+                localPath: localPath,
+              );
+              if (!mounted) return;
+              if (scheduled) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      context.tr.testAdhanScheduledSuccess,
+                      style: GoogleFonts.cairo(fontSize: 13),
+                    ),
+                    backgroundColor: Colors.green.shade700,
+                    duration: const Duration(seconds: 6),
+                  ),
+                );
+              } else {
+                _showErrorSnackBar(context.tr.testAdhanExactAlarmRequired);
+              }
+            },
           ),
     );
   }

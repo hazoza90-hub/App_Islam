@@ -1,12 +1,18 @@
 package com.example.appislam
 
+import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.util.Locale
 
 class MainActivity : FlutterActivity() {
     private val CHANNEL = "adhan_native_bridge"
@@ -144,8 +150,176 @@ class MainActivity : FlutterActivity() {
                     AlarmScheduler.cancelSalawat(this, requestCode)
                     result.success(true)
                 }
+                "getAdhanDiagnosticInfo" -> {
+                    result.success(buildAdhanDiagnosticInfo())
+                }
+                "scheduleTestAdhan" -> {
+                    val delaySeconds = (call.argument<Number>("delaySeconds") ?: 10).toLong().coerceAtLeast(1L)
+                    val prayerName = call.argument<String>("prayerName") ?: "اختبار الأذان"
+                    val soundName = call.argument<String>("soundName")?.takeIf { it.isNotBlank() } ?: "makkah"
+                    val localPath = call.argument<String>("localPath")
+                    val triggerAt = System.currentTimeMillis() + (delaySeconds * 1000L)
+                    val scheduled = AlarmScheduler.scheduleAdhan(
+                        context = this,
+                        triggerAtMillis = triggerAt,
+                        prayerName = prayerName,
+                        requestCode = 99999,
+                        soundName = soundName,
+                        localPath = localPath,
+                        isReminder = false
+                    )
+                    if (scheduled) {
+                        AdhanPlaybackService.recordNativeEvent(
+                            this,
+                            "Scheduled test adhan in ${delaySeconds}s ($prayerName)"
+                        )
+                    } else {
+                        AdhanPlaybackService.recordNativeEvent(
+                            this,
+                            "Failed scheduling test adhan (exact alarm permission missing)"
+                        )
+                    }
+                    result.success(scheduled)
+                }
+                "openOemAutostartSettings" -> {
+                    result.success(openOemAutostartSettings())
+                }
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    private fun buildAdhanDiagnosticInfo(): Map<String, Any> {
+        val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val canScheduleExactAlarms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            alarmManager.canScheduleExactAlarms()
+        } else {
+            true
+        }
+        val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+        val systemNextAlarmMillis = try {
+            alarmManager.nextAlarmClock?.triggerTime ?: 0L
+        } catch (_: Exception) {
+            0L
+        }
+        return mapOf(
+            "canScheduleExactAlarms" to canScheduleExactAlarms,
+            "scheduledAlarmsCount" to prefs.getInt("flutter.scheduled_alarms_count", 0),
+            "nextScheduledAdhanMillis" to prefs.getLong("flutter.next_scheduled_adhan_millis", 0L),
+            "systemNextAlarmMillis" to systemNextAlarmMillis,
+            "lastNativeEvent" to (prefs.getString("flutter.last_adhan_native_event", "") ?: ""),
+            "manufacturer" to (Build.MANUFACTURER ?: ""),
+            "sdkInt" to Build.VERSION.SDK_INT
+        )
+    }
+
+    private fun openOemAutostartSettings(): Boolean {
+        val manufacturer = (Build.MANUFACTURER ?: "").lowercase(Locale.ROOT)
+        val appLabel = try {
+            applicationInfo.loadLabel(packageManager).toString()
+        } catch (_: Exception) {
+            packageName
+        }
+
+        val candidates = mutableListOf<Intent>()
+        when {
+            manufacturer.contains("xiaomi") || manufacturer.contains("redmi") || manufacturer.contains("poco") -> {
+                candidates += Intent().apply {
+                    component = ComponentName(
+                        "com.miui.securitycenter",
+                        "com.miui.permcenter.autostart.AutoStartManagementActivity"
+                    )
+                }
+                candidates += Intent().apply {
+                    component = ComponentName(
+                        "com.miui.powerkeeper",
+                        "com.miui.powerkeeper.ui.HiddenAppsConfigActivity"
+                    )
+                    putExtra("package_name", packageName)
+                    putExtra("package_label", appLabel)
+                }
+            }
+            manufacturer.contains("oppo") || manufacturer.contains("realme") || manufacturer.contains("oneplus") -> {
+                candidates += Intent().apply {
+                    component = ComponentName(
+                        "com.coloros.safecenter",
+                        "com.coloros.safecenter.permission.startup.StartupAppListActivity"
+                    )
+                }
+                candidates += Intent().apply {
+                    component = ComponentName(
+                        "com.oplus.battery",
+                        "com.oplus.powermanager.fuelgaue.PowerUsageModelActivity"
+                    )
+                }
+                candidates += Intent().apply {
+                    component = ComponentName(
+                        "com.oneplus.security",
+                        "com.oneplus.security.chainlaunch.view.ChainLaunchAppListActivity"
+                    )
+                }
+            }
+            manufacturer.contains("vivo") || manufacturer.contains("iqoo") -> {
+                candidates += Intent().apply {
+                    component = ComponentName(
+                        "com.vivo.permissionmanager",
+                        "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"
+                    )
+                }
+                candidates += Intent().apply {
+                    component = ComponentName(
+                        "com.iqoo.secure",
+                        "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager"
+                    )
+                }
+            }
+            manufacturer.contains("huawei") || manufacturer.contains("honor") -> {
+                candidates += Intent().apply {
+                    component = ComponentName(
+                        "com.huawei.systemmanager",
+                        "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"
+                    )
+                }
+                candidates += Intent().apply {
+                    component = ComponentName(
+                        "com.huawei.systemmanager",
+                        "com.huawei.systemmanager.optimize.process.ProtectActivity"
+                    )
+                }
+            }
+            manufacturer.contains("samsung") -> {
+                candidates += Intent().apply {
+                    component = ComponentName(
+                        "com.samsung.android.lool",
+                        "com.samsung.android.sm.battery.ui.BatteryActivity"
+                    )
+                }
+                candidates += Intent().apply {
+                    component = ComponentName(
+                        "com.samsung.android.sm",
+                        "com.samsung.android.sm.ui.battery.BatteryActivity"
+                    )
+                }
+            }
+        }
+
+        for (intent in candidates) {
+            try {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(intent)
+                return true
+            } catch (_: Exception) {}
+        }
+
+        return try {
+            val detailsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:$packageName")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(detailsIntent)
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 

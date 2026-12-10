@@ -12,6 +12,7 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -19,7 +20,10 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 class AdhanPlaybackService : Service() {
@@ -42,12 +46,23 @@ class AdhanPlaybackService : Service() {
         const val CHANNEL_ADHAN = "adhan_native_channel_v2"
         const val CHANNEL_REMINDER = "reminder_channel_v2"
         const val CHANNEL_IQAMA = "iqama_channel_v2"
+        const val CHANNEL_ADHAN_FALLBACK_SOUND = "adhan_fallback_sound_v1"
 
         private const val LEGACY_CHANNEL_ADHAN = "adhan_native_channel"
         private const val LEGACY_CHANNEL_REMINDER = "reminder_channel"
         private const val LEGACY_CHANNEL_IQAMA = "iqama_channel"
 
         const val FOREGROUND_NOTIFICATION_ID = 41001
+
+        fun recordNativeEvent(context: Context, message: String) {
+            try {
+                val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+                val prefs = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+                prefs.edit().putString("flutter.last_adhan_native_event", "$timestamp | $message").apply()
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed recording native diagnostic event", e)
+            }
+        }
 
         fun ensureNotificationChannels(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -67,6 +82,12 @@ class AdhanPlaybackService : Service() {
                     Log.w(TAG, "Failed deleting legacy channel $legacyId", e)
                 }
             }
+
+            val fallbackSoundUri = Uri.parse("android.resource://${context.packageName}/raw/makkah")
+            val fallbackAudioAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
 
             val channels = listOf(
                 NotificationChannel(
@@ -96,9 +117,170 @@ class AdhanPlaybackService : Service() {
                     description = "تنبيه إقامة الصلاة"
                     setSound(null, null)
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                },
+                NotificationChannel(
+                    CHANNEL_ADHAN_FALLBACK_SOUND,
+                    "الأذان الاحتياطي",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "قناة طوارئ بصوت الأذان عند تعذر تشغيل الخدمة الأمامية"
+                    setSound(fallbackSoundUri, fallbackAudioAttrs)
+                    setBypassDnd(true)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 }
             )
             channels.forEach { manager.createNotificationChannel(it) }
+        }
+
+        private fun isArabicLocale(context: Context): Boolean {
+            val prefs = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+            val saved = prefs.getString("flutter.app_locale", null)?.trim()
+            val lang = if (!saved.isNullOrEmpty()) saved else Locale.getDefault().language
+            return lang.lowercase(Locale.ROOT).startsWith("ar")
+        }
+
+        private fun localizedPrayerName(rawName: String, isArabic: Boolean): String {
+            if (isArabic) return rawName
+            return when (rawName.trim()) {
+                "الفجر" -> "Fajr"
+                "الظهر" -> "Dhuhr"
+                "العصر" -> "Asr"
+                "المغرب" -> "Maghrib"
+                "العشاء" -> "Isha"
+                "الشروق" -> "Sunrise"
+                "الصلاة" -> "Prayer"
+                "اختبار الأذان" -> "Adhan Test"
+                else -> rawName
+            }
+        }
+
+        private fun notificationTitleAndBody(
+            context: Context,
+            playbackType: String,
+            prayerName: String
+        ): Triple<Boolean, String, String> {
+            val isArabic = isArabicLocale(context)
+            val displayPrayer = localizedPrayerName(prayerName, isArabic)
+            val title = if (isArabic) {
+                when (playbackType) {
+                    TYPE_IQAMA -> "إقامة صلاة $displayPrayer"
+                    TYPE_REMINDER -> "اقتربت صلاة $displayPrayer"
+                    else -> "حان وقت صلاة $displayPrayer"
+                }
+            } else {
+                when (playbackType) {
+                    TYPE_IQAMA -> "$displayPrayer Iqama"
+                    TYPE_REMINDER -> "$displayPrayer prayer is approaching"
+                    else -> "Time for $displayPrayer prayer"
+                }
+            }
+            val body = if (isArabic) {
+                when (playbackType) {
+                    TYPE_IQAMA -> "قد قامت الصلاة.. قد قامت الصلاة"
+                    TYPE_REMINDER -> "متبقي دقائق قليلة على أذان $displayPrayer، استعد للصلاة 🕌"
+                    else -> "حي على الصلاة"
+                }
+            } else {
+                when (playbackType) {
+                    TYPE_IQAMA -> "Prayer is about to begin"
+                    TYPE_REMINDER -> "Only a few minutes left until $displayPrayer Adhan. Prepare for prayer 🕌"
+                    else -> "Come to prayer"
+                }
+            }
+            return Triple(isArabic, title, body)
+        }
+
+        fun showFallbackSoundNotification(
+            context: Context,
+            playbackType: String,
+            prayerName: String
+        ) {
+            ensureNotificationChannels(context)
+            val (_, title, body) = notificationTitleAndBody(context, playbackType, prayerName)
+            val openAppIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val contentPendingIntent = PendingIntent.getActivity(
+                context,
+                FOREGROUND_NOTIFICATION_ID,
+                openAppIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val fallbackSoundUri = Uri.parse("android.resource://${context.packageName}/raw/makkah")
+            val notification = NotificationCompat.Builder(context, CHANNEL_ADHAN_FALLBACK_SOUND)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setContentIntent(contentPendingIntent)
+                .setSound(fallbackSoundUri, AudioManager.STREAM_ALARM)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setAutoCancel(true)
+                .build()
+
+            try {
+                NotificationManagerCompat.from(context).notify(FOREGROUND_NOTIFICATION_ID, notification)
+            } catch (se: SecurityException) {
+                recordNativeEvent(context, "Fallback notification denied: ${se.message}")
+                Log.e(TAG, "Fallback notification permission denied", se)
+            } catch (e: Exception) {
+                recordNativeEvent(context, "Fallback notification error (${e.javaClass.simpleName}): ${e.message}")
+                Log.e(TAG, "Failed posting fallback notification", e)
+            }
+        }
+
+        fun startFromReceiver(
+            context: Context,
+            playbackType: String,
+            prayerName: String,
+            soundName: String,
+            localPath: String?,
+            isReminder: Boolean = false
+        ) {
+            var tempWakeLock: PowerManager.WakeLock? = null
+            try {
+                try {
+                    val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+                    tempWakeLock = pm.newWakeLock(
+                        PowerManager.PARTIAL_WAKE_LOCK,
+                        "appislam:adhanReceiverWakeLock"
+                    ).apply {
+                        setReferenceCounted(false)
+                        acquire(15_000L)
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed acquiring receiver WakeLock", e)
+                }
+
+                ensureNotificationChannels(context)
+                recordNativeEvent(context, "Receiver fired: $playbackType ($prayerName)")
+
+                val serviceIntent = Intent(context, AdhanPlaybackService::class.java).apply {
+                    action = ACTION_PLAY
+                    putExtra(EXTRA_TYPE, playbackType)
+                    putExtra(EXTRA_PRAYER_NAME, prayerName)
+                    putExtra(EXTRA_SOUND_NAME, soundName)
+                    putExtra(EXTRA_LOCAL_PATH, localPath)
+                    putExtra(EXTRA_IS_REMINDER, isReminder)
+                }
+
+                try {
+                    ContextCompat.startForegroundService(context, serviceIntent)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to start AdhanPlaybackService for $playbackType ($prayerName)", e)
+                    recordNativeEvent(context, "FGS blocked (${e.javaClass.simpleName}): ${e.message}")
+                    showFallbackSoundNotification(context, playbackType, prayerName)
+                }
+            } finally {
+                try {
+                    tempWakeLock?.let {
+                        if (it.isHeld) it.release()
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed releasing receiver WakeLock", e)
+                }
+            }
         }
 
         fun stop(context: Context) {
@@ -170,11 +352,8 @@ class AdhanPlaybackService : Service() {
             ServiceCompat.startForeground(this, FOREGROUND_NOTIFICATION_ID, notification, fgsType)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start foreground service for $playbackType ($prayerName)", e)
-            try {
-                NotificationManagerCompat.from(this).notify(FOREGROUND_NOTIFICATION_ID, notification)
-            } catch (se: SecurityException) {
-                Log.e(TAG, "Fallback notification permission denied", se)
-            }
+            recordNativeEvent(this, "startForeground failed (${e.javaClass.simpleName}): ${e.message}")
+            showFallbackSoundNotification(this, playbackType, prayerName)
             releasePlaybackResources()
             stopSelf()
             return START_NOT_STICKY
@@ -185,68 +364,24 @@ class AdhanPlaybackService : Service() {
         requestAlarmAudioFocus()
 
         val started = startAudioPlayback(playbackType, soundName, localPath)
-        if (!started) {
+        if (started) {
+            recordNativeEvent(this, "Playing $playbackType ($prayerName) [sound=$soundName]")
+        } else {
             Log.e(TAG, "Failed to start audio playback for $playbackType ($prayerName)")
+            recordNativeEvent(this, "Audio playback failed: $playbackType ($prayerName) [sound=$soundName]")
             stopPlaybackAndSelf()
+            showFallbackSoundNotification(this, playbackType, prayerName)
         }
 
         return START_NOT_STICKY
     }
 
-    private fun isArabicLocale(): Boolean {
-        val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
-        val saved = prefs.getString("flutter.app_locale", null)?.trim()
-        val lang = if (!saved.isNullOrEmpty()) saved else Locale.getDefault().language
-        return lang.lowercase(Locale.ROOT).startsWith("ar")
-    }
-
-    private fun localizedPrayerName(rawName: String, isArabic: Boolean): String {
-        if (isArabic) return rawName
-        return when (rawName.trim()) {
-            "الفجر" -> "Fajr"
-            "الظهر" -> "Dhuhr"
-            "العصر" -> "Asr"
-            "المغرب" -> "Maghrib"
-            "العشاء" -> "Isha"
-            "الشروق" -> "Sunrise"
-            "الصلاة" -> "Prayer"
-            else -> rawName
-        }
-    }
-
     private fun buildNotification(playbackType: String, prayerName: String): Notification {
-        val isArabic = isArabicLocale()
-        val displayPrayer = localizedPrayerName(prayerName, isArabic)
+        val (isArabic, title, body) = notificationTitleAndBody(this, playbackType, prayerName)
         val channelId = when (playbackType) {
             TYPE_IQAMA -> CHANNEL_IQAMA
             TYPE_REMINDER -> CHANNEL_REMINDER
             else -> CHANNEL_ADHAN
-        }
-        val title = if (isArabic) {
-            when (playbackType) {
-                TYPE_IQAMA -> "إقامة صلاة $displayPrayer"
-                TYPE_REMINDER -> "اقتربت صلاة $displayPrayer"
-                else -> "حان وقت صلاة $displayPrayer"
-            }
-        } else {
-            when (playbackType) {
-                TYPE_IQAMA -> "$displayPrayer Iqama"
-                TYPE_REMINDER -> "$displayPrayer prayer is approaching"
-                else -> "Time for $displayPrayer prayer"
-            }
-        }
-        val body = if (isArabic) {
-            when (playbackType) {
-                TYPE_IQAMA -> "قد قامت الصلاة.. قد قامت الصلاة"
-                TYPE_REMINDER -> "متبقي دقائق قليلة على أذان $displayPrayer، استعد للصلاة 🕌"
-                else -> "حي على الصلاة"
-            }
-        } else {
-            when (playbackType) {
-                TYPE_IQAMA -> "Prayer is about to begin"
-                TYPE_REMINDER -> "Only a few minutes left until $displayPrayer Adhan. Prepare for prayer 🕌"
-                else -> "Come to prayer"
-            }
         }
         val category = if (playbackType == TYPE_REMINDER) {
             NotificationCompat.CATEGORY_REMINDER
@@ -336,6 +471,7 @@ class AdhanPlaybackService : Service() {
                         setOnCompletionListener { stopPlaybackAndSelf() }
                         setOnErrorListener { _, what, extra ->
                             Log.e(TAG, "MediaPlayer local error ($what, $extra)")
+                            recordNativeEvent(this@AdhanPlaybackService, "MediaPlayer local error ($what, $extra)")
                             stopPlaybackAndSelf()
                             true
                         }
@@ -372,6 +508,7 @@ class AdhanPlaybackService : Service() {
                     setOnCompletionListener { stopPlaybackAndSelf() }
                     setOnErrorListener { _, what, extra ->
                         Log.e(TAG, "MediaPlayer raw error ($what, $extra)")
+                        recordNativeEvent(this@AdhanPlaybackService, "MediaPlayer raw error ($what, $extra)")
                         stopPlaybackAndSelf()
                         true
                     }
