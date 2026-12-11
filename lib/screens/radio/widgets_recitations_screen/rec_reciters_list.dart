@@ -282,34 +282,33 @@ class _UnifiedItem extends StatelessWidget {
       child: SizedBox(
         width: size,
         height: size,
-        child: _buildImageContent(),
+        child: _buildImageContent(size),
       ),
     );
   }
 
-
-  Widget _buildImageContent() {
+  Widget _buildImageContent(double size) {
     if (item.imageUrl != null &&
         item.imageUrl!.isNotEmpty &&
         Uri.tryParse(item.imageUrl!)?.hasScheme == true) {
-      return SizedBox.expand(
-        child: CachedImageWidget(
-          imageUrl: item.imageUrl,
-          fit: BoxFit.cover,
-          alignment: const Alignment(0, -0.55),
-          errorWidget: _buildFallback(),
-        ),
+      return CachedImageWidget(
+        imageUrl: item.imageUrl,
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        alignment: const Alignment(0, -0.55),
+        errorWidget: _buildFallback(),
       );
     }
 
     if (item.imageAsset != null && item.imageAsset!.isNotEmpty) {
-      return SizedBox.expand(
-        child: CachedImageWidget(
-          imageAsset: item.imageAsset,
-          fit: BoxFit.cover,
-          alignment: const Alignment(0, -0.55),
-          errorWidget: _buildFallback(),
-        ),
+      return CachedImageWidget(
+        imageAsset: item.imageAsset,
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        alignment: const Alignment(0, -0.55),
+        errorWidget: _buildFallback(),
       );
     }
 

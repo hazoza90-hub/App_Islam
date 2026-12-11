@@ -8,14 +8,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../data/radio_data.dart';
 import '../models/radio_station.dart';
 import '../widgets_recitations_screen/services/duration_cache_service.dart';
+import 'audio_player_factory.dart';
 
 class RadioIntillegence extends ChangeNotifier {
   static final RadioIntillegence _instance = RadioIntillegence._internal();
   factory RadioIntillegence() => _instance;
   RadioIntillegence._internal();
 
-  final AudioPlayer _player = AudioPlayer();
+  final AudioPlayer _player = AudioPlayerFactory.createPlayer();
   bool _initialized = false;
+  String? _restoredPositionUrl;
 
   static const Map<String, String> _httpHeaders = {
     'User-Agent':
@@ -49,6 +51,8 @@ class RadioIntillegence extends ChangeNotifier {
   Duration get position => _position;
   Duration get duration => _duration;
   AudioPlayer get player => _player;
+  bool hasRestoredInitialPositionFor(String url) =>
+      _restoredPositionUrl != null && _restoredPositionUrl == url;
 
   // ══ تفويض البيانات لملف البيانات ══
   static List<IslamicRadioStation> get allStations => RadioStationsData.all;
@@ -163,12 +167,22 @@ class RadioIntillegence extends ChangeNotifier {
   // ══ تشغيل محطة ══
   // في دالة playStation أضف try-catch أقوى
 
-  Future<void> playStation(IslamicRadioStation station) async {
+  Future<void> playStation(
+    IslamicRadioStation station, {
+    Duration? initialPosition,
+  }) async {
     final reqId = ++_playRequestId;
     try {
+      final isLive = RadioStationsData.byId(station.id) != null;
+      final effectiveInitialPos =
+          (!isLive && initialPosition != null && initialPosition.inSeconds > 3)
+              ? initialPosition
+              : null;
+
       _error = null;
       _duration = Duration.zero;
-      _position = Duration.zero;
+      _position = effectiveInitialPos ?? Duration.zero;
+      _restoredPositionUrl = effectiveInitialPos != null ? station.url : null;
       _isLoading = true;
       _isBuffering = true;
       _currentStation = station;
@@ -180,7 +194,6 @@ class RadioIntillegence extends ChangeNotifier {
       } catch (_) {}
       if (reqId != _playRequestId) return;
 
-      final isLive = RadioStationsData.byId(station.id) != null;
       final loadTimeout =
           isLive ? const Duration(seconds: 15) : const Duration(seconds: 25);
 
@@ -194,7 +207,11 @@ class RadioIntillegence extends ChangeNotifier {
             headers: _httpHeaders,
           );
           await _player
-              .setAudioSource(source, preload: true)
+              .setAudioSource(
+                source,
+                initialPosition: effectiveInitialPos,
+                preload: true,
+              )
               .timeout(loadTimeout);
           loaded = true;
           break;
@@ -264,6 +281,7 @@ class RadioIntillegence extends ChangeNotifier {
 // في دالة stop
   Future<void> stop() async {
     _playRequestId++;
+    _restoredPositionUrl = null;
     try {
       await _player.stop();
     } catch (_) {}
@@ -339,12 +357,21 @@ class RadioIntillegence extends ChangeNotifier {
 
   // في Radio_Intillegence.dart
 
-  Future<void> playLocalFile(IslamicRadioStation station) async {
+  Future<void> playLocalFile(
+    IslamicRadioStation station, {
+    Duration? initialPosition,
+  }) async {
     final reqId = ++_playRequestId;
     try {
+      final effectiveInitialPos =
+          (initialPosition != null && initialPosition.inSeconds > 3)
+              ? initialPosition
+              : null;
+
       _error = null;
       _duration = Duration.zero;
-      _position = Duration.zero;
+      _position = effectiveInitialPos ?? Duration.zero;
+      _restoredPositionUrl = effectiveInitialPos != null ? station.url : null;
       _isLoading = true;
       _isBuffering = false;
       _currentStation = station;
@@ -366,7 +393,11 @@ class RadioIntillegence extends ChangeNotifier {
 
       debugPrint('📄 الملف موجود: ${await file.length()} bytes');
 
-      await _player.setFilePath(station.url);
+      await _player.setAudioSource(
+        AudioSource.file(station.url),
+        initialPosition: effectiveInitialPos,
+        preload: true,
+      );
       if (reqId != _playRequestId) {
         try {
           await _player.stop();

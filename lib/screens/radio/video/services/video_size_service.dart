@@ -1,5 +1,6 @@
-// lib/screens/radio/video/video_size_service.dart
+// lib/screens/radio/video/services/video_size_service.dart
 
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -9,61 +10,113 @@ class VideoSizeService {
   factory VideoSizeService() => _instance;
   VideoSizeService._internal();
 
-  final Map<String, int> _cache = {};
-  final Set<String> _loading = {};
+  static const int _maxConcurrent = 2;
+  static const Duration _failureCooldown = Duration(minutes: 5);
 
-  /// جلب الحجم بالبايتات
+  final http.Client _client = http.Client();
+  final Map<String, int> _cache = {};
+  final Map<String, DateTime> _failedAt = {};
+  final Map<String, Future<int?>> _inFlight = {};
+  final List<Completer<void>> _waitQueue = [];
+  int _activeRequests = 0;
+
+  /// قراءة فورية للحجم من الكاش في الذاكرة بدون أي طلب شبكة.
+  int? getCachedSizeSync(String url) => url.isEmpty ? null : _cache[url];
+
+  /// قراءة فورية للحجم من الكاش (اسم متوافق).
+  int? getCachedSize(String url) => getCachedSizeSync(url);
+
+  Future<void> _acquireSlot() async {
+    if (_activeRequests < _maxConcurrent) {
+      _activeRequests++;
+      return;
+    }
+    final completer = Completer<void>();
+    _waitQueue.add(completer);
+    await completer.future;
+  }
+
+  void _releaseSlot() {
+    if (_waitQueue.isNotEmpty) {
+      final next = _waitQueue.removeAt(0);
+      next.complete();
+    } else if (_activeRequests > 0) {
+      _activeRequests--;
+    }
+  }
+
+  bool _isInFailureCooldown(String url) {
+    final failedTime = _failedAt[url];
+    if (failedTime == null) return false;
+    if (DateTime.now().difference(failedTime) < _failureCooldown) {
+      return true;
+    }
+    _failedAt.remove(url);
+    return false;
+  }
+
+  /// جلب الحجم بالبايتات (مع كاش، حد أقصى للتزامن 2، وتجاهل الفشل المؤقت 5 دقائق).
   Future<int?> getSize(String url) async {
     if (url.isEmpty) return null;
 
-    final key = url;
+    if (_cache.containsKey(url)) return _cache[url];
 
-    // ✅ من الكاش
-    if (_cache.containsKey(key)) return _cache[key];
-
-    // ✅ من التخزين المحلي
     try {
       final prefs = await SharedPreferences.getInstance();
-      final saved = prefs.getInt('vsize_$key');
+      final saved = prefs.getInt('vsize_$url');
       if (saved != null && saved > 0) {
-        _cache[key] = saved;
+        _cache[url] = saved;
         return saved;
       }
     } catch (_) {}
 
-    // ✅ جاري التحميل
-    if (_loading.contains(key)) return null;
-    _loading.add(key);
+    if (_isInFailureCooldown(url)) return null;
 
+    final existing = _inFlight[url];
+    if (existing != null) return existing;
+
+    final future = _fetchSize(url);
+    _inFlight[url] = future;
     try {
-      final response = await http.head(
-        Uri.parse(url),
-        headers: {
-          'User-Agent': 'Mozilla/5.0',
-          'Accept': '*/*',
-        },
-      ).timeout(const Duration(seconds: 8));
+      return await future;
+    } finally {
+      _inFlight.remove(url);
+    }
+  }
+
+  Future<int?> _fetchSize(String url) async {
+    await _acquireSlot();
+    try {
+      final response = await _client
+          .head(
+            Uri.parse(url),
+            headers: const {
+              'User-Agent': 'Mozilla/5.0',
+              'Accept': '*/*',
+            },
+          )
+          .timeout(const Duration(seconds: 8));
 
       final contentLength = response.headers['content-length'];
       if (contentLength != null) {
         final bytes = int.tryParse(contentLength);
         if (bytes != null && bytes > 0) {
-          _cache[key] = bytes;
-
+          _cache[url] = bytes;
+          _failedAt.remove(url);
           try {
             final prefs = await SharedPreferences.getInstance();
-            await prefs.setInt('vsize_$key', bytes);
+            await prefs.setInt('vsize_$url', bytes);
           } catch (_) {}
-
           return bytes;
         }
       }
+      _failedAt[url] = DateTime.now();
     } catch (e) {
+      _failedAt[url] = DateTime.now();
       debugPrint('⚠️ VideoSizeService: $e');
     } finally {
-      _loading.remove(key);
+      _releaseSlot();
     }
-
     return null;
   }
 

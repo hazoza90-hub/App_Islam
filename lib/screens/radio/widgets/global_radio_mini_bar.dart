@@ -323,6 +323,8 @@ class GlobalRadioMiniBarOverlay extends StatelessWidget {
       return CachedImageWidget(
         imageUrl: snapshot.imageUrl,
         imageAsset: snapshot.imageAsset,
+        width: 40,
+        height: 40,
         fit: BoxFit.cover,
         alignment: const Alignment(0, -0.55),
         placeholder: fallback,

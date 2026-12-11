@@ -226,6 +226,26 @@ class RecItemDownloadButton extends StatelessWidget {
                 height: 1.8,
               ),
             ),
+            if (item.audioUrl != null && item.audioUrl!.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              FutureBuilder<int?>(
+                future: VideoSizeService().getSize(item.audioUrl!),
+                builder: (_, snap) {
+                  final formatted =
+                      snap.data != null
+                          ? VideoSizeService.formatBytes(snap.data)
+                          : '...';
+                  return Text(
+                    context.tr.radioSizeColon(formatted),
+                    style: GoogleFonts.cairo(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: primary,
+                    ),
+                  );
+                },
+              ),
+            ],
           ],
         ),
         actions: [
@@ -372,16 +392,25 @@ class _DownloadWithSizeState extends State<_DownloadWithSize> {
   @override
   void initState() {
     super.initState();
-    _loadSize();
+    _readCachedSizeSync();
   }
 
-  Future<void> _loadSize() async {
-    if (widget.item.audioUrl == null || widget.item.audioUrl!.isEmpty) return;
-
-    final size = await VideoSizeService().getSize(widget.item.audioUrl!);
-    if (mounted && size != null) {
-      setState(() => _size = size);
+  @override
+  void didUpdateWidget(covariant _DownloadWithSize oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.item.audioUrl != widget.item.audioUrl) {
+      _readCachedSizeSync();
     }
+  }
+
+  void _readCachedSizeSync() {
+    final url = widget.item.audioUrl;
+    if (url == null || url.isEmpty) {
+      _size = null;
+      return;
+    }
+    // قراءة فورية من الكاش فقط بدون أي طلب شبكة أثناء التمرير
+    _size = VideoSizeService().getCachedSizeSync(url);
   }
 
   @override

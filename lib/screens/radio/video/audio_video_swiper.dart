@@ -6,6 +6,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/video/services/playback_position_service.dart';
 import 'package:islamic_app/screens/radio/video/services/video_cache_manager.dart';
+import 'package:islamic_app/screens/radio/video/services/youtube_player_session.dart';
 import 'package:islamic_app/screens/radio/video/widgets/video_page_widget.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import '../data/recitation_categories_data.dart';
@@ -186,6 +187,9 @@ class _AudioVideoSwiperState extends State<AudioVideoSwiper>
     // ✅ أوقف الصوت أولاً وانتظر اكتمال stopAll فعلاً قبل تشغيل الفيديو
     await widget.onPauseAudio();
     await AudioCoordinator().stopAll();
+    if (!YouTubePlayerSession().isHidden) {
+      unawaited(YouTubePlayerSession().close());
+    }
     if (!mounted || _currentPage != 1) return;
     unawaited(WakelockPlus.enable());
     await Future.delayed(const Duration(milliseconds: 100));

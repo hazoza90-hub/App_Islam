@@ -6,6 +6,7 @@ import 'package:just_audio/just_audio.dart';
 import '../models/radio_station.dart';
 import '../models/surah_model.dart';
 import '../data/quran_data.dart';
+import 'audio_player_factory.dart';
 
 class OnlineSurahService extends ChangeNotifier {
   static final OnlineSurahService _instance = OnlineSurahService._internal();
@@ -72,7 +73,7 @@ class OnlineSurahService extends ChangeNotifier {
     }
 
     // أنشئ مشغل جديد
-    _player = AudioPlayer();
+    _player = AudioPlayerFactory.createPlayer();
 
     _player!.playerStateStream.listen((state) {
       if (_isDisposed) return;

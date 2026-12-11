@@ -7,12 +7,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:islamic_app/languages/app_localizations.dart';
+import 'package:provider/provider.dart';
 import 'package:video_player/video_player.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import '../data/recitation_categories_data.dart';
 import '../services/audio_coordinator.dart';
 import '../widgets/global_radio_mini_bar.dart';
+import 'services/video_cache_manager.dart';
 import 'services/video_download_service.dart';
+import 'services/youtube_player_session.dart';
 
 class VideoPlayerScreen extends StatefulWidget {
   final RecitationSubItem item;
@@ -57,6 +60,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   ChewieController? _chewieController;
   bool _initialized = false;
   bool _hasError = false;
+  bool _isRetrying = false;
 
   @override
   void initState() {
@@ -64,6 +68,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     RadioOverlayController.enterRadioScreen();
     WidgetsBinding.instance.addObserver(this);
     unawaited(AudioCoordinator().stopAll());
+    if (!YouTubePlayerSession().isHidden) {
+      unawaited(YouTubePlayerSession().close());
+    }
     unawaited(WakelockPlus.enable());
     _initVideo();
   }
@@ -89,80 +96,112 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       return;
     }
 
-    VideoPlayerController? controller;
-    try {
-      final isHttp = url.startsWith('http://') || url.startsWith('https://');
-      if (!isHttp) {
-        final directLocalPath = VideoPlayerScreen.resolveLocalVideoPath(url);
-        if (directLocalPath == null) {
-          throw FileSystemException('Local video file not found', url);
-        }
-        controller = VideoPlayerController.file(File(directLocalPath));
-      } else {
-        final videoId = VideoDownloadService.videoIdFromUrl(url);
-        final downloadedPath = VideoDownloadService().getLocalPath(videoId);
-        final resolvedLocalPath = VideoPlayerScreen.resolveLocalVideoPath(
-          url,
-          downloadedLocalPath: downloadedPath,
-        );
+    final isHttp = url.startsWith('http://') || url.startsWith('https://');
+    String? resolvedLocalPath;
+    if (!isHttp) {
+      resolvedLocalPath = VideoPlayerScreen.resolveLocalVideoPath(url);
+      if (resolvedLocalPath == null) {
+        if (mounted) setState(() => _hasError = true);
+        return;
+      }
+    } else {
+      final videoId = VideoDownloadService.videoIdFromUrl(url);
+      final downloadedPath = VideoDownloadService().getLocalPath(videoId);
+      resolvedLocalPath = VideoPlayerScreen.resolveLocalVideoPath(
+        url,
+        downloadedLocalPath: downloadedPath,
+      );
+    }
 
+    final useNetwork = resolvedLocalPath == null;
+    if (useNetwork) {
+      // ضمان عدم وجود أي مشغل شبكي آخر يقتسم الباندويث
+      VideoCacheManager().disposeNetworkControllers();
+    }
+
+    final timeout =
+        useNetwork ? const Duration(seconds: 35) : const Duration(seconds: 20);
+    final maxAttempts = useNetwork ? 2 : 1;
+
+    for (int attempt = 0; attempt < maxAttempts; attempt++) {
+      if (!mounted) return;
+      if (attempt > 0 && mounted) {
+        setState(() => _isRetrying = true);
+      }
+
+      VideoPlayerController? controller;
+      try {
         if (resolvedLocalPath != null) {
           controller = VideoPlayerController.file(File(resolvedLocalPath));
         } else {
           controller = VideoPlayerController.networkUrl(
             Uri.parse(url),
-            httpHeaders: {
+            httpHeaders: const {
               'User-Agent':
-                  'Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/91.0.4472.120 Mobile Safari/537.36',
+                  'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
               'Accept': '*/*',
               'Accept-Encoding': 'identity',
               'Connection': 'keep-alive',
             },
           );
         }
-      }
 
-      _videoController = controller;
-      await controller.initialize().timeout(const Duration(seconds: 20));
+        _videoController = controller;
+        await controller.initialize().timeout(timeout);
 
-      if (!mounted) {
-        await controller.dispose();
-        if (identical(_videoController, controller)) {
-          _videoController = null;
-        }
-        return;
-      }
-
-      _chewieController = ChewieController(
-        videoPlayerController: controller,
-        autoPlay: true,
-        looping: false,
-        autoInitialize: false,
-        allowFullScreen: true,
-        allowMuting: true,
-        showControls: true,
-        materialProgressColors: ChewieProgressColors(
-          playedColor: widget.primary,
-          handleColor: widget.primary,
-          backgroundColor: Colors.white24,
-          bufferedColor: widget.primary.withValues(alpha: 0.3),
-        ),
-        placeholder: Container(color: Colors.black),
-        errorBuilder: (_, errorMessage) => _buildError(),
-      );
-
-      setState(() => _initialized = true);
-    } catch (e) {
-      debugPrint('❌ Video error: $e');
-      if (controller != null) {
-        try {
+        if (!mounted) {
           await controller.dispose();
-        } catch (_) {}
-        if (identical(_videoController, controller)) {
-          _videoController = null;
+          if (identical(_videoController, controller)) {
+            _videoController = null;
+          }
+          return;
+        }
+
+        _chewieController = ChewieController(
+          videoPlayerController: controller,
+          autoPlay: true,
+          looping: false,
+          autoInitialize: false,
+          allowFullScreen: true,
+          allowMuting: true,
+          showControls: true,
+          materialProgressColors: ChewieProgressColors(
+            playedColor: widget.primary,
+            handleColor: widget.primary,
+            backgroundColor: Colors.white24,
+            bufferedColor: widget.primary.withValues(alpha: 0.3),
+          ),
+          placeholder: Container(color: Colors.black),
+          errorBuilder: (_, errorMessage) => _buildError(),
+        );
+
+        setState(() {
+          _initialized = true;
+          _isRetrying = false;
+          _hasError = false;
+        });
+        return;
+      } catch (e) {
+        debugPrint('❌ Video error (attempt ${attempt + 1}): $e');
+        if (controller != null) {
+          try {
+            await controller.dispose();
+          } catch (_) {}
+          if (identical(_videoController, controller)) {
+            _videoController = null;
+          }
+        }
+        if (attempt + 1 < maxAttempts) {
+          await Future.delayed(const Duration(milliseconds: 500));
+          continue;
+        }
+        if (mounted) {
+          setState(() {
+            _hasError = true;
+            _isRetrying = false;
+          });
         }
       }
-      if (mounted) setState(() => _hasError = true);
     }
   }
 
@@ -267,64 +306,209 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   }
 
   Widget _buildLoading() {
+    final url = widget.item.videoUrl ?? '';
+    final isNetwork = url.startsWith('http://') || url.startsWith('https://');
+    final vidId = VideoDownloadService.videoIdFromUrl(url);
+
     return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          CircularProgressIndicator(color: widget.primary),
-          const SizedBox(height: 16),
-          Text(
-            context.tr.radioVideoLoading,
-            style: GoogleFonts.cairo(color: Colors.white70, fontSize: 14),
-          ),
-        ],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(color: widget.primary),
+            const SizedBox(height: 16),
+            Text(
+              _isRetrying
+                  ? 'جاري إعادة الاتصال بخادم الفيديو...'
+                  : 'جاري الاتصال بخادم الفيديو...',
+              textAlign: TextAlign.center,
+              style: GoogleFonts.cairo(color: Colors.white70, fontSize: 14),
+            ),
+            if (isNetwork) ...[
+              const SizedBox(height: 16),
+              Consumer<VideoDownloadService>(
+                builder: (_, dl, __) {
+                  final st = dl.getStatus(vidId);
+                  final pr = dl.getProgress(vidId);
+                  if (st == VideoDownloadStatus.downloading) {
+                    return Text(
+                      'جاري التحميل: ${(pr * 100).toInt()}%',
+                      style: GoogleFonts.cairo(
+                        color: Colors.orange,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    );
+                  }
+                  if (st == VideoDownloadStatus.downloaded) {
+                    return const SizedBox.shrink();
+                  }
+                  return OutlinedButton.icon(
+                    onPressed: () {
+                      dl.downloadVideo(
+                        videoUrl: url,
+                        title: widget.item.title,
+                      );
+                    },
+                    icon: const Icon(Icons.download_rounded, size: 17),
+                    label: Text(
+                      'تحميل للمشاهدة بدون تقطيع',
+                      style: GoogleFonts.cairo(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white70,
+                      side: const BorderSide(color: Colors.white24),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
 
   Widget _buildError() {
+    final url = widget.item.videoUrl ?? '';
+    final isNetwork = url.startsWith('http://') || url.startsWith('https://');
+    final vidId = VideoDownloadService.videoIdFromUrl(url);
+
     return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.error_outline, color: Colors.red, size: 48),
-          const SizedBox(height: 12),
-          Text(
-            context.tr.radioVideoLoadFailed,
-            style: GoogleFonts.cairo(color: Colors.white70, fontSize: 16),
-          ),
-          const SizedBox(height: 12),
-          GestureDetector(
-            onTap: () async {
-              setState(() {
-                _hasError = false;
-                _initialized = false;
-              });
-              _chewieController?.dispose();
-              _chewieController = null;
-              await _videoController?.dispose();
-              _videoController = null;
-              _initVideo();
-            },
-            child: Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 20,
-                vertical: 10,
-              ),
-              decoration: BoxDecoration(
-                color: widget.primary,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Text(
-                context.tr.radioRetry,
-                style: GoogleFonts.cairo(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.error_outline, color: Colors.red, size: 48),
+            const SizedBox(height: 12),
+            Text(
+              context.tr.radioVideoLoadFailed,
+              textAlign: TextAlign.center,
+              style: GoogleFonts.cairo(color: Colors.white70, fontSize: 16),
             ),
-          ),
-        ],
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              alignment: WrapAlignment.center,
+              children: [
+                ElevatedButton.icon(
+                  onPressed: () async {
+                    setState(() {
+                      _hasError = false;
+                      _initialized = false;
+                      _isRetrying = false;
+                    });
+                    _chewieController?.dispose();
+                    _chewieController = null;
+                    await _videoController?.dispose();
+                    _videoController = null;
+                    _initVideo();
+                  },
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: Text(
+                    context.tr.radioRetry,
+                    style: GoogleFonts.cairo(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: widget.primary,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+                if (isNetwork)
+                  Consumer<VideoDownloadService>(
+                    builder: (_, dl, __) {
+                      final st = dl.getStatus(vidId);
+                      final pr = dl.getProgress(vidId);
+                      if (st == VideoDownloadStatus.downloading) {
+                        return OutlinedButton.icon(
+                          onPressed: () => dl.cancelDownload(vidId),
+                          icon: SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                              value: pr > 0 ? pr : null,
+                              strokeWidth: 2,
+                              color: Colors.orange,
+                            ),
+                          ),
+                          label: Text(
+                            '${(pr * 100).toInt()}%',
+                            style: GoogleFonts.cairo(
+                              color: Colors.orange,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            side: const BorderSide(color: Colors.orange),
+                          ),
+                        );
+                      }
+                      if (st == VideoDownloadStatus.downloaded) {
+                        return ElevatedButton.icon(
+                          onPressed: () {
+                            setState(() {
+                              _hasError = false;
+                              _initialized = false;
+                            });
+                            _initVideo();
+                          },
+                          icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                          label: Text(
+                            context.tr.radioDownloadedTag,
+                            style: GoogleFonts.cairo(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.green,
+                            foregroundColor: Colors.white,
+                          ),
+                        );
+                      }
+                      return OutlinedButton.icon(
+                        onPressed: () {
+                          dl.downloadVideo(
+                            videoUrl: url,
+                            title: widget.item.title,
+                          );
+                        },
+                        icon: const Icon(Icons.download_rounded, size: 18),
+                        label: Text(
+                          'تحميل للمشاهدة بدون تقطيع',
+                          style: GoogleFonts.cairo(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          side: const BorderSide(color: Colors.white30),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

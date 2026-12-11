@@ -21,10 +21,12 @@ import 'package:islamic_app/screens/prayer/more/services/radio_services.dart';
 import 'package:islamic_app/screens/radio/data/radio_data.dart';
 import 'package:islamic_app/screens/radio/data/recitation_categories_data.dart';
 import 'package:islamic_app/screens/radio/services/audio_coordinator.dart';
-import 'package:islamic_app/screens/radio/services/image_cache_service.dart';
 import 'package:islamic_app/screens/radio/services/listening_history_service.dart';
+import 'package:islamic_app/screens/radio/widgets/cached_image_widget.dart';
 import 'package:islamic_app/screens/radio/video/services/video_download_service.dart';
 import 'package:islamic_app/screens/radio/video/services/video_watch_history_service.dart';
+import 'package:islamic_app/screens/radio/video/services/youtube_player_session.dart';
+import 'package:islamic_app/screens/radio/video/widgets/global_youtube_player_overlay.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/item_download_service.dart';
 import 'package:islamic_app/screens/radio/services/radio_download_service.dart';
 import 'package:islamic_app/screens/radio/widgets/global_radio_mini_bar.dart';
@@ -396,38 +398,61 @@ class _AppBootstrapState extends State<AppBootstrap> {
 
   Future<void> _preloadRadioImages() async {
     try {
-      await ImageCacheService().init();
-
+      const int maxPreload = 40;
       final imageUrls = <String>{};
 
-      // ✅ صور القراء والمحطات
+      void addIfValid(String? rawUrl) {
+        if (imageUrls.length >= maxPreload) return;
+        if (CachedImageWidget.isValidImageUrl(rawUrl)) {
+          imageUrls.add(rawUrl!.trim());
+        }
+      }
+
+      // صور المحطات الرئيسية الظاهرة فقط
       for (final station in RadioStationsData.all) {
-        if (station.imageUrl != null && station.imageUrl!.isNotEmpty) {
-          imageUrls.add(station.imageUrl!);
-        }
+        if (imageUrls.length >= maxPreload) break;
+        addIfValid(station.imageUrl);
       }
 
-      // ✅ صور التلاوات
-      final categories = RecitationCategoriesData.build();
-      for (final cat in categories) {
-        for (final item in cat.items) {
-          if (item.imageUrl != null && item.imageUrl!.isNotEmpty) {
-            imageUrls.add(item.imageUrl!);
-          }
-          // صور العناصر الفرعية
-          for (final sub in item.allSubItems) {
-            if (sub.imageUrl != null && sub.imageUrl!.isNotEmpty) {
-              imageUrls.add(sub.imageUrl!);
-            }
+      // صور التصنيفات الرئيسية والعناصر العليا فقط (بدون allSubItems)
+      if (imageUrls.length < maxPreload) {
+        final categories = RecitationCategoriesData.build();
+        for (final cat in categories) {
+          if (imageUrls.length >= maxPreload) break;
+          addIfValid(cat.imageUrl);
+          for (final item in cat.items) {
+            if (imageUrls.length >= maxPreload) break;
+            addIfValid(item.imageUrl);
           }
         }
       }
 
-      debugPrint('📥 Preloading ${imageUrls.length} images...');
-
-      unawaited(ImageCacheService().preloadImages(imageUrls.toList()));
+      if (imageUrls.isEmpty) return;
+      debugPrint('📥 Lightweight preload for ${imageUrls.length} images');
+      unawaited(_warmRadioImageCache(imageUrls.toList(growable: false)));
     } catch (e) {
       debugPrint('⚠️ Image preload error: $e');
+    }
+  }
+
+  Future<void> _warmRadioImageCache(List<String> urls) async {
+    const int batchSize = 4;
+    final cache = CachedImageWidget.radioCacheManager;
+    for (var i = 0; i < urls.length; i += batchSize) {
+      final end = (i + batchSize < urls.length) ? i + batchSize : urls.length;
+      final batch = urls.sublist(i, end);
+      await Future.wait(
+        batch.map((url) async {
+          try {
+            final existing = await cache.getFileFromCache(url);
+            if (existing == null) {
+              await cache
+                  .downloadFile(url)
+                  .timeout(const Duration(seconds: 8));
+            }
+          } catch (_) {}
+        }),
+      );
     }
   }
 
@@ -506,6 +531,7 @@ class _AppBootstrapState extends State<AppBootstrap> {
               ChangeNotifierProvider.value(value: PlaylistService()),
               ChangeNotifierProvider.value(value: ListeningHistoryService()),
               ChangeNotifierProvider.value(value: VideoDownloadService()),
+              ChangeNotifierProvider.value(value: YouTubePlayerSession()),
               ChangeNotifierProvider.value(value: _startupData!.authService),
               ChangeNotifierProvider.value(value: _startupData!.statsService),
               ChangeNotifierProvider.value(
@@ -513,10 +539,13 @@ class _AppBootstrapState extends State<AppBootstrap> {
               ),
               ChangeNotifierProvider.value(value: _startupData!.localeProvider),
             ],
-            child: GlobalRadioMiniBarOverlay(
+            child: GlobalYouTubePlayerOverlay(
               navigatorKey: navigatorKey,
-              primaryColor: appColors[_selectedColorIndex],
-              child: wrappedChild,
+              child: GlobalRadioMiniBarOverlay(
+                navigatorKey: navigatorKey,
+                primaryColor: appColors[_selectedColorIndex],
+                child: wrappedChild,
+              ),
             ),
           );
         }

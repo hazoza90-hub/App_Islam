@@ -215,6 +215,8 @@ class _CategoryImage extends StatelessWidget {
         height: size,
         child: CachedImageWidget(
           imageUrl: imageUrl,
+          width: size,
+          height: size,
           fit: BoxFit.cover,
           placeholder: fallback,
           errorWidget: fallback,

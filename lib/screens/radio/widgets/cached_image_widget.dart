@@ -1,10 +1,10 @@
-// lib/widgets/cached_image_widget.dart
+// lib/screens/radio/widgets/cached_image_widget.dart
 
-import 'dart:io';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
-import 'package:islamic_app/screens/radio/services/image_cache_service.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
-class CachedImageWidget extends StatefulWidget {
+class CachedImageWidget extends StatelessWidget {
   final String? imageUrl;
   final String? imageAsset;
   final double? width;
@@ -14,6 +14,14 @@ class CachedImageWidget extends StatefulWidget {
   final BorderRadius? borderRadius;
   final Widget? placeholder;
   final Widget? errorWidget;
+
+  static final CacheManager radioCacheManager = CacheManager(
+    Config(
+      'radioCachedImages_v1',
+      stalePeriod: const Duration(days: 30),
+      maxNrOfCacheObjects: 500,
+    ),
+  );
 
   const CachedImageWidget({
     super.key,
@@ -28,98 +36,56 @@ class CachedImageWidget extends StatefulWidget {
     this.errorWidget,
   });
 
-  /// ✅ اختصار سريع - بدل Image.network في أي مكان
+  /// اختصار سريع - بدل Image.network في أي مكان
   const CachedImageWidget.network(
-      String url, {
-        super.key,
-        this.width,
-        this.height,
-        this.fit = BoxFit.cover,
-        this.alignment = Alignment.center,
-        this.borderRadius,
-        this.placeholder,
-        this.errorWidget,
-        this.imageAsset,
-      }) : imageUrl = url;
+    String url, {
+    super.key,
+    this.width,
+    this.height,
+    this.fit = BoxFit.cover,
+    this.alignment = Alignment.center,
+    this.borderRadius,
+    this.placeholder,
+    this.errorWidget,
+    this.imageAsset,
+  }) : imageUrl = url;
 
-  @override
-  State<CachedImageWidget> createState() => _CachedImageWidgetState();
-}
-
-class _CachedImageWidgetState extends State<CachedImageWidget> {
-  String? _localPath;
-  bool _loading = false;
-  bool _resolved = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _resolve();
-  }
-
-  @override
-  void didUpdateWidget(covariant CachedImageWidget oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.imageUrl != widget.imageUrl ||
-        oldWidget.imageAsset != widget.imageAsset) {
-      _resolved = false;
-      _localPath = null;
-      _loading = false;
-      _resolve();
+  /// التحقق الفوري من صلاحية رابط الصورة ورفض الروابط الميتة قبل أي طلب شبكة.
+  static bool isValidImageUrl(String? url) {
+    final trimmed = url?.trim();
+    if (trimmed == null || trimmed.isEmpty) return false;
+    final lower = trimmed.toLowerCase();
+    if (!lower.startsWith('http://') && !lower.startsWith('https://')) {
+      return false;
     }
+    if (lower.contains('hozifa460')) return false;
+    final uri = Uri.tryParse(trimmed);
+    return uri != null && uri.host.isNotEmpty;
   }
 
-  void _resolve() {
-    if (_resolved) return;
-    _resolved = true;
-
-    // ✅ Asset - فوري
-    if (widget.imageAsset != null && widget.imageAsset!.isNotEmpty) {
-      return;
+  /// حساب أبعاد فك التشفير في الذاكرة لتقليل استهلاك RAM وتسريع العرض.
+  static int? computeMemCacheDimension(
+    double? logicalSize,
+    double devicePixelRatio,
+  ) {
+    if (logicalSize == null || !logicalSize.isFinite || logicalSize <= 0) {
+      return null;
     }
-
-    // ✅ Network
-    if (_isValidUrl(widget.imageUrl)) {
-      final cache = ImageCacheService();
-      final cached = cache.getLocalPath(widget.imageUrl!);
-
-      if (cached != null) {
-        _localPath = cached;
-        return;
-      }
-
-      _loading = true;
-      _loadAsync();
-    }
-  }
-
-  Future<void> _loadAsync() async {
-    final url = widget.imageUrl;
-    if (url == null) return;
-
-    final path = await ImageCacheService().getLocalPathAsync(url);
-
-    if (!mounted) return;
-    if (widget.imageUrl != url) return;
-
-    setState(() {
-      _localPath = path;
-      _loading = false;
-    });
-  }
-
-  bool _isValidUrl(String? url) {
-    if (url == null || url.isEmpty) return false;
-    return url.startsWith('http://') || url.startsWith('https://');
+    final safeDpr =
+        devicePixelRatio.isFinite && devicePixelRatio > 0
+            ? devicePixelRatio
+            : 2.0;
+    final maxCap = logicalSize <= 72 ? 220 : 400;
+    return (logicalSize * safeDpr).round().clamp(48, maxCap);
   }
 
   @override
   Widget build(BuildContext context) {
-    Widget content = _buildContent();
+    Widget content = _buildContent(context);
 
-    if (widget.borderRadius != null) {
+    if (borderRadius != null) {
       content = ClipRRect(
-        borderRadius: widget.borderRadius!,
+        borderRadius: borderRadius!,
         child: content,
       );
     }
@@ -127,64 +93,60 @@ class _CachedImageWidgetState extends State<CachedImageWidget> {
     return content;
   }
 
-  Widget _buildContent() {
-    // ✅ 1. Asset
-    if (widget.imageAsset != null && widget.imageAsset!.isNotEmpty) {
+  Widget _buildContent(BuildContext context) {
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
+    int? memW = computeMemCacheDimension(width, dpr);
+    final int? memH = computeMemCacheDimension(height, dpr);
+    if (memW == null && memH == null) {
+      memW = 400;
+    }
+
+    // 1. Asset
+    if (imageAsset != null && imageAsset!.isNotEmpty) {
       return Image.asset(
-        widget.imageAsset!,
-        width: widget.width,
-        height: widget.height,
-        fit: widget.fit,
-        alignment: widget.alignment,
-        errorBuilder: (_, __, ___) => _buildError(),
+        imageAsset!,
+        width: width,
+        height: height,
+        fit: fit,
+        alignment: alignment,
+        cacheWidth: memW,
+        cacheHeight: memH,
+        errorBuilder: (_, _, _) => _buildError(),
       );
     }
 
-    // ✅ 2. Cached local file
-    if (_localPath != null) {
-      return Image.file(
-        File(_localPath!),
-        width: widget.width,
-        height: widget.height,
-        fit: widget.fit,
-        alignment: widget.alignment,
-        errorBuilder: (_, __, ___) {
-          ImageCacheService().removeImage(widget.imageUrl ?? '');
-          return _buildError();
-        },
-      );
+    // 2. Network with immediate invalid/dead-host filtering
+    if (!isValidImageUrl(imageUrl)) {
+      return _buildError();
     }
 
-    // ✅ 3. Loading
-    if (_loading) {
-      return _buildPlaceholder();
-    }
+    final resolvedAlignment = alignment.resolve(
+      Directionality.maybeOf(context) ?? TextDirection.rtl,
+    );
 
-    // ✅ 4. Network fallback (أول مرة قبل التخزين)
-    if (_isValidUrl(widget.imageUrl)) {
-      return Image.network(
-        widget.imageUrl!,
-        width: widget.width,
-        height: widget.height,
-        fit: widget.fit,
-        alignment: widget.alignment,
-        loadingBuilder: (_, child, progress) {
-          if (progress == null) return child;
-          return _buildPlaceholder();
-        },
-        errorBuilder: (_, __, ___) => _buildError(),
-      );
-    }
-
-    // ✅ 5. Error/Empty
-    return _buildError();
+    return CachedNetworkImage(
+      imageUrl: imageUrl!.trim(),
+      cacheManager: radioCacheManager,
+      width: width,
+      height: height,
+      fit: fit,
+      alignment: resolvedAlignment,
+      memCacheWidth: memW,
+      memCacheHeight: memH,
+      fadeInDuration: const Duration(milliseconds: 120),
+      fadeOutDuration: const Duration(milliseconds: 80),
+      filterQuality: FilterQuality.low,
+      httpHeaders: const {'User-Agent': 'Mozilla/5.0'},
+      placeholder: (_, _) => _buildPlaceholder(),
+      errorWidget: (_, _, _) => _buildError(),
+    );
   }
 
   Widget _buildPlaceholder() {
-    return widget.placeholder ??
+    return placeholder ??
         SizedBox(
-          width: widget.width,
-          height: widget.height,
+          width: width,
+          height: height,
           child: const Center(
             child: SizedBox(
               width: 20,
@@ -199,10 +161,10 @@ class _CachedImageWidgetState extends State<CachedImageWidget> {
   }
 
   Widget _buildError() {
-    return widget.errorWidget ??
+    return errorWidget ??
         SizedBox(
-          width: widget.width,
-          height: widget.height,
+          width: width,
+          height: height,
           child: const Center(
             child: Icon(
               Icons.image_not_supported_outlined,

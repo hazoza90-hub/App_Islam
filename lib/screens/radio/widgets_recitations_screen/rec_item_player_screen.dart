@@ -149,15 +149,32 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
 
   Future<void> _restoreSavedPosition() async {
     final key = widget.item.audioUrl ?? widget.station.url;
+    final radio = context.read<RadioIntillegence>();
 
-    // âœ… ط£ظˆظ„ط§ظ‹ ظ…ظ† ط§ظ„ظƒط§ط´ ط§ظ„ط³ط±ظٹط¹
+    // إذا تم تمرير الموضع عند تهيئة المصدر بالفعل، لا تقم بعمل seek ثانٍ يقطع الاتصال الأول
+    if (radio.hasRestoredInitialPositionFor(key) ||
+        radio.hasRestoredInitialPositionFor(widget.station.url) ||
+        (_activePlayer != null && _activePlayer!.position.inSeconds > 3)) {
+      final currentPos = _activePlayer?.position ?? radio.position;
+      if (currentPos.inSeconds > 0) {
+        _positionNotifier.value = currentPos;
+      }
+      return;
+    }
+
+    // أولاً من الكاش السريع
     final cacheManager = VideoCacheManager();
     final cachedPos = cacheManager.getSavedPosition(key);
     if (cachedPos != null && cachedPos.inSeconds > 3) {
-      // âœ… ط§ظ†طھط¸ط± ط§ظ„ظ…ط´ط؛ظ„
       for (int i = 0; i < 20; i++) {
         await Future.delayed(const Duration(milliseconds: 200));
         if (!mounted) return;
+        if (radio.hasRestoredInitialPositionFor(key) ||
+            radio.hasRestoredInitialPositionFor(widget.station.url) ||
+            (_activePlayer != null && _activePlayer!.position.inSeconds > 3)) {
+          _positionNotifier.value = _activePlayer?.position ?? radio.position;
+          return;
+        }
         final dur = _activePlayer?.duration;
         if (dur != null && dur.inSeconds > 0) break;
       }
@@ -167,12 +184,18 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
       return;
     }
 
-    // âœ… ط«ط§ظ†ظٹط§ظ‹ ظ…ظ† SharedPreferences
+    // ثانياً من SharedPreferences
     final savedPos = await PlaybackPositionService().getPositionAsync(key);
     if (savedPos.inSeconds > 3 && mounted && _activePlayer != null) {
       for (int i = 0; i < 20; i++) {
         await Future.delayed(const Duration(milliseconds: 200));
         if (!mounted) return;
+        if (radio.hasRestoredInitialPositionFor(key) ||
+            radio.hasRestoredInitialPositionFor(widget.station.url) ||
+            (_activePlayer != null && _activePlayer!.position.inSeconds > 3)) {
+          _positionNotifier.value = _activePlayer?.position ?? radio.position;
+          return;
+        }
         final dur = _activePlayer?.duration;
         if (dur != null && dur.inSeconds > 0) break;
       }

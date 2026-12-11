@@ -10,6 +10,7 @@ import 'package:islamic_app/screens/radio/video/services/playback_position_servi
 import 'package:islamic_app/screens/radio/video/services/video_cache_manager.dart';
 import 'package:islamic_app/screens/radio/video/services/video_download_service.dart';
 import 'package:islamic_app/screens/radio/video/services/video_watch_history_service.dart';
+import 'package:islamic_app/screens/radio/video/services/youtube_player_session.dart';
 import 'package:islamic_app/screens/radio/video/widgets/video_page_widget.dart';
 import 'package:provider/provider.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -105,6 +106,9 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
     }
 
     await AudioCoordinator().stopAll();
+    if (!YouTubePlayerSession().isHidden) {
+      unawaited(YouTubePlayerSession().close());
+    }
     if (!mounted) return;
 
     final seq = _pageChangeSeq;
@@ -150,22 +154,24 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       }
       if (mounted) setState(() {});
 
-      // تهيئة الفيديو التالي فقط وبهدوء بعد نجاح تهيئة الحالي (لا نفتح 3 متحكمات معاً)
+      // تهيئة الفيديو التالي فقط إذا كان محمّلاً محلياً (ممنوع تحميل فيديوهات شبكة في الخلفية)
       final nextIndex = index + 1;
       if (nextIndex < _directVideos.length &&
           mounted &&
           seq == _pageChangeSeq &&
           _currentIndex == index) {
-        final nextUrl = _getPlayUrl(_directVideos[nextIndex]);
-        if (nextUrl != null && !_cacheManager.isInitialized(nextUrl)) {
-          try {
-            if (_directVideos[nextIndex].videoUrl != nextUrl) {
-              await _cacheManager.ensureLocalController(nextUrl);
-            } else {
-              await _cacheManager.ensureController(nextUrl);
+        final nextVideoUrl = _directVideos[nextIndex].videoUrl ?? '';
+        if (nextVideoUrl.isNotEmpty) {
+          final nextId = VideoDownloadService.videoIdFromUrl(nextVideoUrl);
+          final nextLocalPath = _videoDownloadService.getLocalPath(nextId);
+          final nextIsLocal =
+              nextLocalPath != null && File(nextLocalPath).existsSync();
+          if (nextIsLocal && !_cacheManager.isInitialized(nextLocalPath)) {
+            try {
+              await _cacheManager.ensureLocalController(nextLocalPath);
+            } catch (e) {
+              debugPrint('⚠️ Next local video preload error: $e');
             }
-          } catch (e) {
-            debugPrint('⚠️ Next video preload error: $e');
           }
         }
       }
@@ -280,6 +286,10 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
                   final url = _getPlayUrl(videoItem);
 
                   if (_failedIndexes.contains(index)) {
+                    final rawVideoUrl = videoItem.videoUrl ?? '';
+                    final vidId = VideoDownloadService.videoIdFromUrl(
+                      rawVideoUrl,
+                    );
                     return Container(
                       color: Colors.black,
                       padding: const EdgeInsets.all(24),
@@ -301,20 +311,111 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
                                 fontSize: 14,
                               ),
                             ),
-                            const SizedBox(height: 14),
-                            ElevatedButton.icon(
-                              onPressed: () => _initPageSequentially(index),
-                              icon: const Icon(Icons.refresh_rounded, size: 18),
-                              label: Text(
-                                context.tr.radioRetry,
-                                style: GoogleFonts.cairo(
-                                  fontWeight: FontWeight.w700,
+                            const SizedBox(height: 16),
+                            Wrap(
+                              spacing: 10,
+                              runSpacing: 10,
+                              alignment: WrapAlignment.center,
+                              children: [
+                                ElevatedButton.icon(
+                                  onPressed: () => _initPageSequentially(index),
+                                  icon: const Icon(
+                                    Icons.refresh_rounded,
+                                    size: 18,
+                                  ),
+                                  label: Text(
+                                    context.tr.radioRetry,
+                                    style: GoogleFonts.cairo(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: widget.primary,
+                                    foregroundColor: Colors.white,
+                                  ),
                                 ),
-                              ),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: widget.primary,
-                                foregroundColor: Colors.white,
-                              ),
+                                if (rawVideoUrl.startsWith('http'))
+                                  Consumer<VideoDownloadService>(
+                                    builder: (_, dl, __) {
+                                      final st = dl.getStatus(vidId);
+                                      final pr = dl.getProgress(vidId);
+                                      if (st ==
+                                          VideoDownloadStatus.downloading) {
+                                        return OutlinedButton.icon(
+                                          onPressed:
+                                              () => dl.cancelDownload(vidId),
+                                          icon: SizedBox(
+                                            width: 14,
+                                            height: 14,
+                                            child: CircularProgressIndicator(
+                                              value: pr > 0 ? pr : null,
+                                              strokeWidth: 2,
+                                              color: Colors.orange,
+                                            ),
+                                          ),
+                                          label: Text(
+                                            '${(pr * 100).toInt()}%',
+                                            style: GoogleFonts.cairo(
+                                              color: Colors.orange,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          style: OutlinedButton.styleFrom(
+                                            side: const BorderSide(
+                                              color: Colors.orange,
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                      if (st ==
+                                          VideoDownloadStatus.downloaded) {
+                                        return ElevatedButton.icon(
+                                          onPressed:
+                                              () =>
+                                                  _initPageSequentially(index),
+                                          icon: const Icon(
+                                            Icons.play_arrow_rounded,
+                                            size: 18,
+                                          ),
+                                          label: Text(
+                                            context.tr.radioDownloadedTag,
+                                            style: GoogleFonts.cairo(
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor: Colors.green,
+                                            foregroundColor: Colors.white,
+                                          ),
+                                        );
+                                      }
+                                      return OutlinedButton.icon(
+                                        onPressed:
+                                            () => dl.downloadVideo(
+                                              videoUrl: rawVideoUrl,
+                                              title: videoItem.title,
+                                            ),
+                                        icon: const Icon(
+                                          Icons.download_rounded,
+                                          size: 18,
+                                        ),
+                                        label: Text(
+                                          'تحميل للمشاهدة بدون تقطيع',
+                                          style: GoogleFonts.cairo(
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 12,
+                                          ),
+                                        ),
+                                        style: OutlinedButton.styleFrom(
+                                          foregroundColor: Colors.white,
+                                          side: const BorderSide(
+                                            color: Colors.white30,
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                              ],
                             ),
                           ],
                         ),

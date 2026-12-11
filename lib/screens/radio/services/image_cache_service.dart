@@ -16,8 +16,10 @@ class ImageCacheService {
 
   final Map<String, String> _pathCache = {};
   final Set<String> _downloading = {};
+  final http.Client _client = http.Client();
 
   bool _initialized = false;
+  Future<void>? _initFuture;
   bool _isEvicting = false;
   String? _cacheDir;
 
@@ -28,9 +30,15 @@ class ImageCacheService {
     return true;
   }
 
-  Future<void> init() async {
-    if (_initialized) return;
+  Future<void> init() {
+    if (_initialized) return Future.value();
+    return _initFuture ??= _doInit().catchError((Object e, StackTrace st) {
+      _initFuture = null;
+      Error.throwWithStackTrace(e, st);
+    });
+  }
 
+  Future<void> _doInit() async {
     final dir = await getTemporaryDirectory();
     _cacheDir = '${dir.path}/radio_image_cache';
 
@@ -76,28 +84,23 @@ class ImageCacheService {
     }
     if (toFetch.isEmpty) return;
 
-    final client = http.Client();
-    try {
-      for (var i = 0; i < toFetch.length; i += _maxConcurrentPreloads) {
-        final end =
-            (i + _maxConcurrentPreloads < toFetch.length)
-                ? i + _maxConcurrentPreloads
-                : toFetch.length;
-        final batch = toFetch.sublist(i, end);
+    for (var i = 0; i < toFetch.length; i += _maxConcurrentPreloads) {
+      final end =
+          (i + _maxConcurrentPreloads < toFetch.length)
+              ? i + _maxConcurrentPreloads
+              : toFetch.length;
+      final batch = toFetch.sublist(i, end);
 
-        await Future.wait(
-          batch.map((entry) async {
-            _downloading.add(entry.key);
-            try {
-              await _downloadAndCache(entry.url, entry.key, client: client);
-            } finally {
-              _downloading.remove(entry.key);
-            }
-          }),
-        );
-      }
-    } finally {
-      client.close();
+      await Future.wait(
+        batch.map((entry) async {
+          _downloading.add(entry.key);
+          try {
+            await _downloadAndCache(entry.url, entry.key, client: _client);
+          } finally {
+            _downloading.remove(entry.key);
+          }
+        }),
+      );
     }
   }
 
@@ -141,8 +144,7 @@ class ImageCacheService {
   }) async {
     if (!_isValidImageUrl(url)) return null;
 
-    final ownedClient = client == null ? http.Client() : null;
-    final activeClient = client ?? ownedClient!;
+    final activeClient = client ?? _client;
 
     try {
       if (_cacheDir == null) await init();
@@ -167,7 +169,7 @@ class ImageCacheService {
         return null;
       }
 
-      await file.writeAsBytes(response.bodyBytes, flush: true);
+      await file.writeAsBytes(response.bodyBytes);
       _pathCache[key] = filePath;
 
       if (_pathCache.length > _maxCachedImages) {
@@ -177,8 +179,6 @@ class ImageCacheService {
     } catch (e) {
       debugPrint('❌ ImageCacheService download error: $e');
       return null;
-    } finally {
-      ownedClient?.close();
     }
   }
 

@@ -10,6 +10,9 @@ import '../data/quran_data.dart';
 import '../data/radio_data.dart';
 import '../models/player_snapshot.dart';
 import '../models/radio_station.dart';
+import '../video/services/playback_position_service.dart';
+import '../video/services/video_cache_manager.dart';
+import '../video/services/youtube_player_session.dart';
 import '../widgets_recitations_screen/services/playlist_service.dart';
 import 'Radio_Intillegence.dart';
 import 'listening_history_service.dart';
@@ -264,6 +267,10 @@ class AudioCoordinator extends ChangeNotifier {
     _isSwitching = true;
     _pausedByInterruption = false;
 
+    if (!YouTubePlayerSession().isHidden) {
+      unawaited(YouTubePlayerSession().close());
+    }
+
     try {
       if (!_isLatest(requestId)) return;
 
@@ -287,7 +294,10 @@ class AudioCoordinator extends ChangeNotifier {
   }
 
   // ══ تشغيل راديو أونلاين ══
-  Future<void> playOnlineRadio(dynamic station) {
+  Future<void> playOnlineRadio(
+    dynamic station, {
+    Duration? initialPosition,
+  }) {
     return _runSwitch((requestId) async {
       _usesPlaylist = false;
       if (!_isLatest(requestId)) return;
@@ -300,16 +310,37 @@ class AudioCoordinator extends ChangeNotifier {
 
       if (!_isLatest(requestId)) return;
 
+      Duration? resolvedInitialPos = initialPosition;
+      if (resolvedInitialPos == null &&
+          station is IslamicRadioStation &&
+          RadioStationsData.byId(station.id) == null) {
+        resolvedInitialPos = await _resolveSavedPosition(station.url);
+      }
+
+      if (!_isLatest(requestId)) return;
+
       _activePlayer = ActivePlayer.online;
       _onServiceChanged();
 
-      await _onlineRadio.playStation(station);
+      await _onlineRadio.playStation(
+        station,
+        initialPosition: resolvedInitialPos,
+      );
 
       if (!_isLatest(requestId)) return;
 
       _saveToHistory(station, 'radio');
       _onServiceChanged();
     });
+  }
+
+  Future<Duration?> _resolveSavedPosition(String key) async {
+    if (key.isEmpty) return null;
+    final cached = VideoCacheManager().getSavedPosition(key);
+    if (cached != null && cached.inSeconds > 3) return cached;
+    final saved = await PlaybackPositionService().getPositionAsync(key);
+    if (saved.inSeconds > 3) return saved;
+    return null;
   }
 
   // ══ تشغيل راديو أوفلاين ══
@@ -462,7 +493,7 @@ class AudioCoordinator extends ChangeNotifier {
   }
 
   // ══ تشغيل عنصر من القائمة ══
-  Future<void> playPlaylistItem(dynamic item) {
+  Future<void> playPlaylistItem(dynamic item, {Duration? initialPosition}) {
     return _runSwitch((requestId) async {
       _usesPlaylist = true;
       if (!_isLatest(requestId)) return;
@@ -472,6 +503,15 @@ class AudioCoordinator extends ChangeNotifier {
         _quickStop(() => _onlineSurah.stop()),
         _quickStop(() => RadioService.stopRadio()),
       ]);
+
+      if (!_isLatest(requestId)) return;
+
+      final String positionKey =
+          (item.audioUrl != null && (item.audioUrl as String).isNotEmpty)
+              ? item.audioUrl as String
+              : (item.localPath ?? '') as String;
+      final resolvedInitialPos =
+          initialPosition ?? await _resolveSavedPosition(positionKey);
 
       if (!_isLatest(requestId)) return;
 
@@ -492,9 +532,15 @@ class AudioCoordinator extends ChangeNotifier {
       );
 
       if (item.isLocal && item.localPath != null) {
-        await _onlineRadio.playLocalFile(station);
+        await _onlineRadio.playLocalFile(
+          station,
+          initialPosition: resolvedInitialPos,
+        );
       } else {
-        await _onlineRadio.playStation(station);
+        await _onlineRadio.playStation(
+          station,
+          initialPosition: resolvedInitialPos,
+        );
       }
 
       if (!_isLatest(requestId)) return;
@@ -505,7 +551,10 @@ class AudioCoordinator extends ChangeNotifier {
   }
 
   // ══ تشغيل ملف محلي ══
-  Future<void> playLocalItem({required dynamic station}) {
+  Future<void> playLocalItem({
+    required dynamic station,
+    Duration? initialPosition,
+  }) {
     return _runSwitch((requestId) async {
       _usesPlaylist = false;
       if (!_isLatest(requestId)) return;
@@ -518,10 +567,20 @@ class AudioCoordinator extends ChangeNotifier {
 
       if (!_isLatest(requestId)) return;
 
+      Duration? resolvedInitialPos = initialPosition;
+      if (resolvedInitialPos == null && station is IslamicRadioStation) {
+        resolvedInitialPos = await _resolveSavedPosition(station.url);
+      }
+
+      if (!_isLatest(requestId)) return;
+
       _activePlayer = ActivePlayer.online;
       _onServiceChanged();
 
-      await _onlineRadio.playLocalFile(station);
+      await _onlineRadio.playLocalFile(
+        station,
+        initialPosition: resolvedInitialPos,
+      );
 
       if (!_isLatest(requestId)) return;
 

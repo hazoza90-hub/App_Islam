@@ -198,6 +198,7 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
     final videoId = VideoDownloadService.videoIdFromUrl(url);
     HapticFeedback.mediumImpact();
 
+    final ready = widget.isInitialized && widget.controller != null;
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
@@ -208,6 +209,7 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
             primary: widget.primary,
             videoId: videoId,
             videoUrl: url,
+            isVideoInitialized: ready,
           ),
     );
   }
@@ -237,7 +239,7 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
-    final ready = widget.isInitialized && c != null;
+    final ready = widget.isInitialized && widget.controller != null;
     final playing = c?.value.isPlaying ?? false;
     final hasError = c?.value.hasError ?? false;
     final pos = c?.value.position ?? Duration.zero;
@@ -266,9 +268,22 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
               )
             else
               Center(
-                child: CircularProgressIndicator(
-                  color: widget.primary,
-                  strokeWidth: 2.5,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CircularProgressIndicator(
+                      color: widget.primary,
+                      strokeWidth: 2.5,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'جاري الاتصال بخادم الفيديو...',
+                      style: GoogleFonts.cairo(
+                        color: Colors.white70,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
                 ),
               ),
 
@@ -624,11 +639,13 @@ class _DownloadSheet extends StatefulWidget {
   final Color primary;
   final String videoId;
   final String videoUrl;
+  final bool isVideoInitialized;
   const _DownloadSheet({
     required this.item,
     required this.primary,
     required this.videoId,
     required this.videoUrl,
+    required this.isVideoInitialized,
   });
   @override
   State<_DownloadSheet> createState() => _DownloadSheetState();
@@ -645,6 +662,25 @@ class _DownloadSheetState extends State<_DownloadSheet> {
   }
 
   Future<void> _load() async {
+    final cached = VideoSizeService().getCachedSizeSync(widget.videoUrl);
+    if (cached != null) {
+      if (mounted) {
+        setState(() {
+          _size = cached;
+          _loading = false;
+        });
+      }
+      return;
+    }
+
+    // لا ترسل طلب HEAD قبل أن ينجح الفيديو في التهيئة والبدء حتى لا ينافس تدفق الفيديو
+    if (!widget.isVideoInitialized) {
+      if (mounted) {
+        setState(() => _loading = false);
+      }
+      return;
+    }
+
     final s = await VideoSizeService().getSize(widget.videoUrl);
     if (mounted)
       setState(() {

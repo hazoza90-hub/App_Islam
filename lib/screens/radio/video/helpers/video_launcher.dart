@@ -1,8 +1,9 @@
-// lib/screens/radio/video/video_launcher.dart
+// lib/screens/radio/video/helpers/video_launcher.dart
 
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../data/recitation_categories_data.dart';
-import '../youtube_video_screen.dart';
+import '../services/youtube_player_session.dart';
 import '../video_feed_screen.dart';
 import '../video_player_screen.dart';
 
@@ -18,19 +19,15 @@ class VideoLauncher {
     int initialIndex = 0,
   }) {
     if (item.isYouTube) {
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder:
-              (_) => YoutubeVideoScreen(
-                url: item.videoUrl!,
-                title: item.title,
-                subtitle: item.subtitle,
-                primary: primary,
-                publishedAt: item.publishedAt,
-                playlist: playlist,
-                initialIndex: initialIndex,
-              ),
+      unawaited(
+        YouTubePlayerSession().open(
+          url: item.videoUrl!,
+          title: item.title,
+          subtitle: item.subtitle,
+          primary: primary,
+          publishedAt: item.publishedAt,
+          playlist: playlist,
+          initialIndex: initialIndex,
         ),
       );
       return;
@@ -52,7 +49,7 @@ class VideoLauncher {
     required String categoryTitle,
     int initialIndex = 0,
   }) {
-    // ✅ فلتر صارم للعناصر المرئية المباشرة فقط (لا يمر أي رابط يوتيوب إلى VideoFeedScreen)
+    // فلتر صارم للعناصر المرئية المباشرة فقط (لا يمر أي رابط يوتيوب إلى VideoFeedScreen)
     final directVideos =
         videos
             .where((v) => v.hasVideo && v.isDirectVideo && !v.isYouTube)

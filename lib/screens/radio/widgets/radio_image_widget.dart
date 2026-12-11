@@ -33,8 +33,11 @@ class RadioImageWidget extends StatelessWidget {
     return CachedImageWidget(
       imageUrl: imageUrl,
       imageAsset: imageAsset,
+      width: size,
+      height: size,
       fit: fit,
       alignment: alignment,
+      borderRadius: borderRadius,
       placeholder: _fallback(),
       errorWidget: _fallback(),
     );
