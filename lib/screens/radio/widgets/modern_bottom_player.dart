@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/services/audio_coordinator.dart';
 import 'package:islamic_app/screens/radio/models/player_snapshot.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/playlist_service.dart';
@@ -126,12 +127,12 @@ class ModernBottomPlayer extends StatelessWidget {
                         onTap: coordinator.playNext,
                       ),
                     IconButton(
-                      tooltip: 'يعمل الآن',
+                      tooltip: context.tr.radioPlayingNow,
                       onPressed: () => _showNowPlaying(context),
                       icon: const Icon(Icons.open_in_full_rounded),
                     ),
                     IconButton(
-                      tooltip: 'أدوات المشغل',
+                      tooltip: context.tr.radioPlayerTools,
                       onPressed: () => _showTools(context, coordinator),
                       icon: const Icon(Icons.more_vert_rounded),
                     ),
@@ -152,7 +153,7 @@ class ModernBottomPlayer extends StatelessWidget {
                     child: TextButton.icon(
                       onPressed: coordinator.retryCurrent,
                       icon: const Icon(Icons.refresh_rounded, size: 16),
-                      label: const Text('إعادة المحاولة'),
+                      label: Text(context.tr.radioRetry),
                     ),
                   ),
               ],
@@ -174,9 +175,12 @@ class ModernBottomPlayer extends StatelessWidget {
           child: ListView(
             shrinkWrap: true,
             children: [
-              Text('أدوات المشغل', style: Theme.of(context).textTheme.titleLarge),
+              Text(
+                context.tr.radioPlayerTools,
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
               const SizedBox(height: 12),
-              const Text('سرعة التشغيل'),
+              Text(context.tr.radioPlaybackSpeed),
               Wrap(
                 spacing: 8,
                 children: [0.75, 1.0, 1.25, 1.5, 2.0]
@@ -188,12 +192,12 @@ class ModernBottomPlayer extends StatelessWidget {
                     .toList(),
               ),
               const SizedBox(height: 14),
-              const Text('مؤقت النوم'),
+              Text(context.tr.radioSleepTimer),
               Wrap(
                 spacing: 8,
                 children: [15, 30, 45, 60]
                     .map((minutes) => ActionChip(
-                          label: Text('$minutes دقيقة'),
+                          label: Text(context.tr.radioMinutesCount(minutes)),
                           onPressed: () {
                             coordinator.setSleepTimer(Duration(minutes: minutes));
                             Navigator.pop(sheetContext);
@@ -201,7 +205,7 @@ class ModernBottomPlayer extends StatelessWidget {
                         ))
                     .toList()
                   ..add(ActionChip(
-                    label: const Text('إلغاء المؤقت'),
+                    label: Text(context.tr.radioCancelTimer),
                     onPressed: () {
                       coordinator.setSleepTimer(null);
                       Navigator.pop(sheetContext);
@@ -210,7 +214,7 @@ class ModernBottomPlayer extends StatelessWidget {
               ),
               if (playlist.hasPlaylist) ...[
                 const SizedBox(height: 14),
-                Text('قائمة التشغيل: ${playlist.playlistName}'),
+                Text(context.tr.radioPlaylistLabel(playlist.playlistName)),
                 ...playlist.playlist.asMap().entries.map(
                   (entry) => ListTile(
                     dense: true,
@@ -432,7 +436,9 @@ class _LiveIndicator extends StatelessWidget {
         builder: (_, __) {
           final opacity = isOnline ? .5 + .5 * sin(controller.value * 2 * pi) : 1.0;
           return Text(
-            isOnline ? '● LIVE' : '◉ أوفلاين',
+            isOnline
+                ? context.tr.radioLiveBadge
+                : context.tr.radioOfflineBadge,
             style: GoogleFonts.poppins(
               fontSize: 9,
               fontWeight: FontWeight.w800,

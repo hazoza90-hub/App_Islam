@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/data/quran_data.dart';
 import 'package:islamic_app/screens/radio/models/radio_station.dart';
 import 'package:islamic_app/screens/radio/models/surah_model.dart';
@@ -51,7 +52,7 @@ class SpOfflinePlaylist extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _buildHeader(downloadedNums.length),
+              _buildHeader(context, downloadedNums.length),
               Expanded(
                 child: _buildList(downloadedNums),
               ),
@@ -62,13 +63,13 @@ class SpOfflinePlaylist extends StatelessWidget {
     );
   }
 
-  Widget _buildHeader(int count) {
+  Widget _buildHeader(BuildContext context, int count) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
       child: Row(
         children: [
           Text(
-            'السور المحملة',
+            context.tr.radioDownloadedSurahsTitle,
             style: GoogleFonts.cairo(
               fontSize: SpSizes.playlistTitleSize(isTablet),
               fontWeight: FontWeight.w700,
@@ -77,7 +78,7 @@ class SpOfflinePlaylist extends StatelessWidget {
           ),
           const Spacer(),
           Text(
-            '$count سورة',
+            context.tr.radioSurahsCount(count),
             style: GoogleFonts.cairo(
               fontSize: SpSizes.playlistCountSize(isTablet),
               color: primary.withValues(alpha: 0.7),
@@ -95,7 +96,7 @@ class SpOfflinePlaylist extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
       itemCount: downloadedNums.length,
       addAutomaticKeepAlives: false,
-      itemBuilder: (_, i) {
+      itemBuilder: (context, i) {
         final num = downloadedNums[i];
 
         SurahModel surah;
@@ -111,7 +112,7 @@ class SpOfflinePlaylist extends StatelessWidget {
           onTap: () => onPlaySurah(num),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 200),
-            margin: const EdgeInsets.only(left: 7),
+            margin: const EdgeInsetsDirectional.only(end: 7),
             padding: const EdgeInsets.symmetric(
               horizontal: 12,
               vertical: 6,
@@ -121,7 +122,7 @@ class SpOfflinePlaylist extends StatelessWidget {
               primary: primary,
             ),
             child: Text(
-              surah.name,
+              surah.localizedName(context),
               style: GoogleFonts.cairo(
                 fontSize: SpSizes.playlistItemSize(isTablet),
                 fontWeight:

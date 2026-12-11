@@ -52,7 +52,7 @@ class StationCardWidget extends StatelessWidget {
           behavior: HitTestBehavior.opaque,
           onTap: () => _handleTap(context, state),
           child: Container(
-            margin: const EdgeInsets.only(left: 14),
+            margin: const EdgeInsetsDirectional.only(end: 14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
@@ -249,7 +249,7 @@ class StationCardWidget extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            station.name,
+            station.localizedName(context),
             style: GoogleFonts.cairo(
               fontSize: (contentW * 0.09).clamp(9.0, 14.0),
               fontWeight: FontWeight.w700,
@@ -261,7 +261,7 @@ class StationCardWidget extends StatelessWidget {
           ),
           const SizedBox(height: 3),
           Text(
-            station.description,
+            station.localizedDescription(context),
             style: GoogleFonts.cairo(
               fontSize: (contentW * 0.075).clamp(8.0, 11.0),
               color: RadioColors.textSecondary(context),
@@ -272,7 +272,7 @@ class StationCardWidget extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           _CategoryBadge(
-            label: station.category,
+            label: station.localizedCategory(context),
             primary: primary,
             contentW: contentW,
           ),

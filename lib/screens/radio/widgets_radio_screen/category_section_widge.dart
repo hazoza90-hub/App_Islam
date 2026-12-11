@@ -30,6 +30,10 @@ class CategorySectionWidge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final icon = RadioColors.getIconForCategory(category);
+    final displayCategory =
+        stations.isNotEmpty
+            ? stations.first.localizedCategory(context)
+            : category;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -37,7 +41,7 @@ class CategorySectionWidge extends StatelessWidget {
       children: [
         const SizedBox(height: 22),
         SectionHeaderWidget(
-          title: '$icon $category',
+          title: '$icon $displayCategory',
           isTablet: isTablet,
           stations: stations,
           category: category,
@@ -47,7 +51,7 @@ class CategorySectionWidge extends StatelessWidget {
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           physics: const BouncingScrollPhysics(),
-          padding: const EdgeInsets.only(right: 14),
+          padding: const EdgeInsetsDirectional.only(start: 14),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: stations

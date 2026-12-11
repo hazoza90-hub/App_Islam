@@ -1,12 +1,17 @@
 ﻿// lib/screens/radio/video/video_player_screen.dart
 
 import 'dart:async';
+import 'dart:io';
 import 'package:chewie/chewie.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:video_player/video_player.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 import '../data/recitation_categories_data.dart';
+import '../services/audio_coordinator.dart';
+import 'services/video_download_service.dart';
 
 class VideoPlayerScreen extends StatefulWidget {
   final RecitationSubItem item;
@@ -22,7 +27,8 @@ class VideoPlayerScreen extends StatefulWidget {
   State<VideoPlayerScreen> createState() => _VideoPlayerScreenState();
 }
 
-class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
+class _VideoPlayerScreenState extends State<VideoPlayerScreen>
+    with WidgetsBindingObserver {
   VideoPlayerController? _videoController;
   ChewieController? _chewieController;
   bool _initialized = false;
@@ -31,7 +37,24 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(AudioCoordinator().stopAll());
+    unawaited(WakelockPlus.enable());
     _initVideo();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      try {
+        _videoController?.pause();
+      } catch (_) {}
+      unawaited(WakelockPlus.disable());
+    } else if (state == AppLifecycleState.resumed) {
+      if (_videoController?.value.isPlaying == true) {
+        unawaited(WakelockPlus.enable());
+      }
+    }
   }
 
   Future<void> _initVideo() async {
@@ -41,24 +64,39 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
       return;
     }
 
+    VideoPlayerController? controller;
     try {
-      _videoController = VideoPlayerController.networkUrl(
-        Uri.parse(url),
-        httpHeaders: {
-          'User-Agent':
-          'Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/91.0.4472.120 Mobile Safari/537.36',
-          'Accept': '*/*',
-          'Accept-Encoding': 'identity',
-          'Connection': 'keep-alive',
-        },
-      );
+      final videoId = VideoDownloadService.videoIdFromUrl(url);
+      final localPath = VideoDownloadService().getLocalPath(videoId);
 
-      await _videoController!.initialize();
+      if (localPath != null && File(localPath).existsSync()) {
+        controller = VideoPlayerController.file(File(localPath));
+      } else {
+        controller = VideoPlayerController.networkUrl(
+          Uri.parse(url),
+          httpHeaders: {
+            'User-Agent':
+                'Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/91.0.4472.120 Mobile Safari/537.36',
+            'Accept': '*/*',
+            'Accept-Encoding': 'identity',
+            'Connection': 'keep-alive',
+          },
+        );
+      }
 
-      if (!mounted) return;
+      _videoController = controller;
+      await controller.initialize().timeout(const Duration(seconds: 20));
+
+      if (!mounted) {
+        await controller.dispose();
+        if (identical(_videoController, controller)) {
+          _videoController = null;
+        }
+        return;
+      }
 
       _chewieController = ChewieController(
-        videoPlayerController: _videoController!,
+        videoPlayerController: controller,
         autoPlay: true,
         looping: false,
         autoInitialize: false,
@@ -78,14 +116,28 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
       setState(() => _initialized = true);
     } catch (e) {
       debugPrint('❌ Video error: $e');
+      if (controller != null) {
+        try {
+          await controller.dispose();
+        } catch (_) {}
+        if (identical(_videoController, controller)) {
+          _videoController = null;
+        }
+      }
       if (mounted) setState(() => _hasError = true);
     }
   }
 
   @override
   void dispose() {
-    _videoController?.dispose();
+    WidgetsBinding.instance.removeObserver(this);
     _chewieController?.dispose();
+    _chewieController = null;
+    _videoController?.dispose();
+    _videoController = null;
+    unawaited(WakelockPlus.disable());
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    SystemChrome.setPreferredOrientations(const [DeviceOrientation.portraitUp]);
     super.dispose();
   }
 
@@ -103,7 +155,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
           else
             _buildLoading(),
 
-          // âœ… ط²ط± ط§ظ„ط±ط¬ظˆط¹ + ط¹ظ†ظˆط§ظ†
+          // زر الرجوع + العنوان
           Positioned(
             top: 0,
             left: 0,
@@ -183,7 +235,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
           CircularProgressIndicator(color: widget.primary),
           const SizedBox(height: 16),
           Text(
-            'جاري تحميل الفيديو...',
+            context.tr.radioVideoLoading,
             style: GoogleFonts.cairo(color: Colors.white70, fontSize: 14),
           ),
         ],
@@ -199,7 +251,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
           const Icon(Icons.error_outline, color: Colors.red, size: 48),
           const SizedBox(height: 12),
           Text(
-            'فشل تحميل الفيديو',
+            context.tr.radioVideoLoadFailed,
             style: GoogleFonts.cairo(color: Colors.white70, fontSize: 16),
           ),
           const SizedBox(height: 12),
@@ -209,10 +261,10 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
                 _hasError = false;
                 _initialized = false;
               });
-              await _videoController?.dispose();
               _chewieController?.dispose();
-              _videoController = null;
               _chewieController = null;
+              await _videoController?.dispose();
+              _videoController = null;
               _initVideo();
             },
             child: Container(
@@ -225,7 +277,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Text(
-                'إعادة المحاولة',
+                context.tr.radioRetry,
                 style: GoogleFonts.cairo(
                   color: Colors.white,
                   fontWeight: FontWeight.w700,

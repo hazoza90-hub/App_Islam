@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/playlist_service.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:islamic_app/screens/radio/data/recitation_categories_data.dart';
@@ -197,33 +198,30 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
 
     final bgColors = RecColors.bgGradient(context).colors;
 
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        backgroundColor: RecColors.background(context),
-        body: Stack(
-          children: [
-            Positioned.fill(
-              child: RepaintBoundary(
-                child: AnimatedBuilder(
-                  animation: _bgController,
-                  builder: (_, __) => CustomPaint(
-                    painter: _PlayerBgPainter(
-                      progress: _bgController.value,
-                      primary: widget.primary,
-                      gold: _gold,
-                      backgroundColors: bgColors,
-                    ),
+    return Scaffold(
+      backgroundColor: RecColors.background(context),
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: RepaintBoundary(
+              child: AnimatedBuilder(
+                animation: _bgController,
+                builder: (_, __) => CustomPaint(
+                  painter: _PlayerBgPainter(
+                    progress: _bgController.value,
+                    primary: widget.primary,
+                    gold: _gold,
+                    backgroundColors: bgColors,
                   ),
                 ),
               ),
             ),
+          ),
 
-            SafeArea(
-              child: _buildPlayerContent(isTablet),
-            ),
-          ],
-        ),
+          SafeArea(
+            child: _buildPlayerContent(isTablet),
+          ),
+        ],
       ),
     );
   }
@@ -277,10 +275,21 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
         await context.read<RadioIntillegence>().pause();
       },
       onResumeAudio: () async {
-        await context.read<RadioIntillegence>().resume();
+        final coordinator = context.read<AudioCoordinator>();
+        final radio = context.read<RadioIntillegence>();
+        if (radio.currentStation == null) {
+          if (widget.isLocal) {
+            await coordinator.playLocalItem(station: widget.station);
+          } else {
+            await coordinator.playOnlineRadio(widget.station);
+          }
+          if (mounted) _attachPlayerBindings();
+        } else {
+          await radio.resume();
+        }
       },
       onSeekAudio: (pos) async {
-        _activePlayer?.seek(pos);
+        await _activePlayer?.seek(pos);
       },
     );
   }
@@ -436,7 +445,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                'يستمع الآن',
+                context.tr.radioPlayingNow,
                 style: GoogleFonts.cairo(
                   fontSize: 11,
                   color: RecColors.textSecondary(context),
@@ -488,7 +497,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
             ),
             const SizedBox(width: 6),
             Text(
-              'يعمل بدون إنترنت',
+              context.tr.radioWorksOffline,
               style: GoogleFonts.cairo(
                 fontSize: 11,
                 fontWeight: FontWeight.w700,
@@ -526,7 +535,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
               ),
               const SizedBox(width: 6),
               Text(
-                'يعمل عبر الإنترنت',
+                context.tr.radioWorksOnline,
                 style: GoogleFonts.cairo(
                   fontSize: 11,
                   fontWeight: FontWeight.w700,
@@ -828,7 +837,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
         borderRadius: BorderRadius.circular(8),
       ),
       child: Text(
-        '$percent% مكتمل',
+        context.tr.radioPercentComplete(percent),
         style: GoogleFonts.cairo(
           fontSize: 10,
           fontWeight: FontWeight.w600,
@@ -933,7 +942,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
           ),
           const SizedBox(width: 4),
           Text(
-            'متبقي ${_formatDuration(remaining)}',
+            context.tr.radioRemainingDuration(_formatDuration(remaining)),
             style: GoogleFonts.cairo(
               fontSize: 10,
               color: RecColors.textHint(context),
@@ -976,7 +985,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
               ),
               const SizedBox(width: 8),
               Text(
-                'بث مباشر',
+                context.tr.radioLiveBroadcastLabel,
                 style: GoogleFonts.cairo(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
@@ -1185,7 +1194,9 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
           // ط±ط§ط¯ظٹظˆ
           _toolBtn(
             icon: Icons.radio_rounded,
-            label: playlist.isRadioMode ? 'راديو ✓' : 'راديو',
+            label: playlist.isRadioMode
+                ? context.tr.radioRadioCheck
+                : context.tr.radioTypeRadio,
             isActive: playlist.isRadioMode,
             onTap: () => _openRadioModeSelector(),
           ),
@@ -1196,7 +1207,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
           if (playlist.hasPlaylist && playlist.totalItems > 1)
             _toolBtn(
               icon: Icons.queue_music_rounded,
-              label: 'القائمة (${playlist.totalItems})',
+              label: context.tr.radioPlaylistCount(playlist.totalItems),
               isActive: false,
               onTap: () => _openFullPlaylist(),
             ),
@@ -1222,7 +1233,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                     autoPlay
                         ? Icons.playlist_play_rounded
                         : Icons.playlist_remove_rounded,
-                label: autoPlay ? 'تالي تلقائي ✓' : 'تالي تلقائي',
+                label: autoPlay ? context.tr.radioAutoNextCheck : context.tr.radioAutoNext,
                 isActive: autoPlay,
                 onTap: () {
                   final nextValue = !autoPlay;
@@ -1231,10 +1242,9 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                     SnackBar(
                       content: Text(
                         nextValue
-                            ? 'التشغيل التلقائي: مفعّل ▶'
-                            : 'التشغيل التلقائي: متوقف ■',
+                            ? context.tr.radioAutoPlayEnabled
+                            : context.tr.radioAutoPlayStopped,
                         style: GoogleFonts.cairo(),
-                        textDirection: TextDirection.rtl,
                       ),
                       backgroundColor: nextValue ? widget.primary : Colors.grey,
                       behavior: SnackBarBehavior.floating,
@@ -1260,7 +1270,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                 label:
                     sleepEndsAt != null
                         ? _getSleepTimerLabel(sleepEndsAt)
-                        : 'مؤقت',
+                        : context.tr.radioTimerShort,
                 isActive: sleepEndsAt != null,
                 onTap: () => _openSleepTimer(),
               );
@@ -1273,7 +1283,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
           if (!_isLive)
             _toolBtn(
               icon: Icons.replay_rounded,
-              label: 'من البداية',
+              label: context.tr.radioFromStart,
               isActive: false,
               onTap: () {
                 _activePlayer?.seek(Duration.zero);
@@ -1287,7 +1297,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
           if (!_isLive)
             _toolBtn(
               icon: Icons.forward_30_rounded,
-              label: '+30 ث',
+              label: context.tr.radioForward30s,
               isActive: false,
               onTap: () {
                 final newPos = _positionNotifier.value + const Duration(seconds: 30);
@@ -1302,7 +1312,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
           // ظ…ط´ط§ط±ظƒط©
           _toolBtn(
             icon: Icons.share_rounded,
-            label: 'مشاركة',
+            label: context.tr.radioShare,
             isActive: false,
             onTap: () => _shareCurrentTrack(),
           ),
@@ -1324,10 +1334,9 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
         SnackBar(
           content: Text(
             offlineOnly
-                ? 'لا توجد ملفات محمّلة لتشغيلها كراديو'
-                : 'لا توجد عناصر متاحة',
+                ? context.tr.radioNoDownloadedForRadio
+                : context.tr.radioNoItemsAvailable,
             style: GoogleFonts.cairo(),
-            textDirection: TextDirection.rtl,
           ),
           backgroundColor: Colors.red,
           behavior: SnackBarBehavior.floating,
@@ -1370,7 +1379,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                   const SizedBox(height: 16),
 
                   Text(
-                    'اختيار تلاوات وضع الراديو',
+                    context.tr.radioSelectRadioRecitations,
                     style: GoogleFonts.cairo(
                       fontSize: 16,
                       fontWeight: FontWeight.w800,
@@ -1380,8 +1389,8 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                   const SizedBox(height: 6),
                   Text(
                     offlineOnly
-                        ? 'يتم عرض التلاوات المحمّلة فقط'
-                        : 'يتم عرض كل التلاوات المتاحة',
+                        ? context.tr.radioShowingDownloadedOnly
+                        : context.tr.radioShowingAllAvailable,
                     style: GoogleFonts.cairo(
                       fontSize: 11,
                       color: RecColors.textSecondary(context),
@@ -1409,7 +1418,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                               ),
                             ),
                             child: Text(
-                              'تحديد الكل',
+                              context.tr.radioSelectAll,
                               style: GoogleFonts.cairo(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w700,
@@ -1438,7 +1447,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                               ),
                             ),
                             child: Text(
-                              'إلغاء الكل',
+                              context.tr.radioDeselectAll,
                               style: GoogleFonts.cairo(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w700,
@@ -1596,9 +1605,8 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
                           content: Text(
-                            'تم تفعيل وضع الراديو (${selectedList.length} تلاوة) 🔄',
+                            context.tr.radioRadioModeActivated(selectedList.length),
                             style: GoogleFonts.cairo(),
-                            textDirection: TextDirection.rtl,
                           ),
                           backgroundColor: widget.primary,
                           behavior: SnackBarBehavior.floating,
@@ -1638,8 +1646,8 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                           const SizedBox(width: 8),
                           Text(
                             selected.isNotEmpty
-                                ? 'تشغيل ${selected.length} كراديو'
-                                : 'اختر تلاوات أولاً',
+                                ? context.tr.radioPlaySelectedAsRadio(selected.length)
+                                : context.tr.radioSelectRecitationsFirst,
                             style: GoogleFonts.cairo(
                               fontSize: 14,
                               fontWeight: FontWeight.w800,
@@ -1663,9 +1671,8 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             content: Text(
-                              'تم إيقاف وضع الراديو',
+                              context.tr.radioRadioModeStopped,
                               style: GoogleFonts.cairo(),
-                              textDirection: TextDirection.rtl,
                             ),
                             backgroundColor: Colors.grey,
                             behavior: SnackBarBehavior.floating,
@@ -1684,7 +1691,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                           ),
                         ),
                         child: Text(
-                          'إيقاف وضع الراديو',
+                          context.tr.radioStopRadioMode,
                           style: GoogleFonts.cairo(
                             fontSize: 13,
                             fontWeight: FontWeight.w700,
@@ -1798,7 +1805,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
               GestureDetector(
                 onTap: () => _openFullPlaylist(),
                 child: Text(
-                  'عرض الكل',
+                  context.tr.radioShowAll,
                   style: GoogleFonts.cairo(
                     fontSize: 10,
                     fontWeight: FontWeight.w600,
@@ -1922,7 +1929,8 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
               children: [
                 Expanded(
                   child: Text(
-                    '${playlist.playlistName} • ${playlist.totalItems} تلاوة',
+                    context.tr.radioPlaylistItemsCount(
+                        playlist.playlistName, playlist.totalItems),
                     style: GoogleFonts.cairo(
                       fontSize: 15,
                       fontWeight: FontWeight.w800,
@@ -1943,7 +1951,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
-                      '🔄 راديو',
+                      context.tr.radioRadioBadgeEmoji,
                       style: GoogleFonts.cairo(
                         fontSize: 10,
                         color: widget.primary,
@@ -2067,7 +2075,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
   static const List<double> _speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 
   String _getSpeedLabel() {
-    if (_currentSpeed == 1.0) return 'سرعة';
+    if (_currentSpeed == 1.0) return context.tr.radioSpeedLabel;
     return '${_currentSpeed}x';
   }
 
@@ -2094,7 +2102,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
             ),
             const SizedBox(height: 16),
             Text(
-              'سرعة التشغيل',
+              context.tr.radioPlaybackSpeed,
               style: GoogleFonts.cairo(
                 fontSize: 16,
                 fontWeight: FontWeight.w800,
@@ -2155,10 +2163,10 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
   // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
 
   String _getSleepTimerLabel(DateTime? sleepEndsAt) {
-    if (sleepEndsAt == null) return 'مؤقت';
+    if (sleepEndsAt == null) return context.tr.radioTimerShort;
     final remaining = sleepEndsAt.difference(DateTime.now());
-    if (remaining.isNegative) return 'مؤقت';
-    return '${remaining.inMinutes} د';
+    if (remaining.isNegative) return context.tr.radioTimerShort;
+    return context.tr.radioMinutesShort(remaining.inMinutes);
   }
 
   void _openSleepTimer() {
@@ -2187,7 +2195,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
             ),
             const SizedBox(height: 16),
             Text(
-              'مؤقت الإيقاف التلقائي',
+              context.tr.radioAutoStopTimer,
               style: GoogleFonts.cairo(
                 fontSize: 16,
                 fontWeight: FontWeight.w800,
@@ -2196,7 +2204,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
             ),
             const SizedBox(height: 6),
             Text(
-              'سيتوقف التشغيل تلقائياً بعد المدة المحددة',
+              context.tr.radioAutoStopDesc,
               style: GoogleFonts.cairo(
                 fontSize: 11,
                 color: RecColors.textSecondary(context),
@@ -2224,7 +2232,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                       ),
                     ),
                     child: Text(
-                      '$min د',
+                      context.tr.radioMinutesShort(min),
                       style: GoogleFonts.cairo(
                         fontSize: 14,
                         fontWeight: FontWeight.w700,
@@ -2245,9 +2253,8 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
                       content: Text(
-                        'تم إلغاء المؤقت',
+                        context.tr.radioTimerCancelled,
                         style: GoogleFonts.cairo(),
-                        textDirection: TextDirection.rtl,
                       ),
                       backgroundColor: Colors.grey,
                       behavior: SnackBarBehavior.floating,
@@ -2265,7 +2272,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                     ),
                   ),
                   child: Text(
-                    'إلغاء المؤقت الحالي',
+                    context.tr.radioCancelCurrentTimer,
                     style: GoogleFonts.cairo(
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
@@ -2288,9 +2295,8 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          'سيتوقف التشغيل بعد $minutes دقيقة ⏰',
+          context.tr.radioWillStopAfterMinutes(minutes),
           style: GoogleFonts.cairo(),
-          textDirection: TextDirection.rtl,
         ),
         backgroundColor: widget.primary,
         behavior: SnackBarBehavior.floating,
@@ -2334,7 +2340,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
             ),
             const SizedBox(height: 16),
             Text(
-              'مشاركة',
+              context.tr.radioShare,
               style: GoogleFonts.cairo(
                 fontSize: 16,
                 fontWeight: FontWeight.w800,
@@ -2356,7 +2362,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '🎧 أستمع الآن إلى:',
+                    context.tr.radioListeningNowShareHeader,
                     style: GoogleFonts.cairo(
                       fontSize: 12,
                       color: RecColors.textSecondary(context),
@@ -2388,9 +2394,8 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
                     content: Text(
-                      'تم نسخ المعلومات',
+                      context.tr.radioInfoCopied,
                       style: GoogleFonts.cairo(),
-                      textDirection: TextDirection.rtl,
                     ),
                     backgroundColor: widget.primary,
                     behavior: SnackBarBehavior.floating,
@@ -2419,7 +2424,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      'نسخ المعلومات',
+                      context.tr.radioCopyInfo,
                       style: GoogleFonts.cairo(
                         fontSize: 14,
                         fontWeight: FontWeight.w700,
@@ -2504,7 +2509,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
               ),
               const SizedBox(width: 6),
               Text(
-                'محفوظ في الجهاز',
+                context.tr.radioSavedOnDevice,
                 style: GoogleFonts.cairo(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
@@ -2561,7 +2566,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                       ),
                       const SizedBox(width: 3),
                       Text(
-                        'حذف',
+                        context.tr.radioDelete,
                         style: GoogleFonts.cairo(
                           fontSize: 10,
                           color: Colors.red,
@@ -2596,23 +2601,21 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
           borderRadius: BorderRadius.circular(20),
         ),
         title: Text(
-          'حذف التحميل',
+          context.tr.radioDeleteDownload,
           style: GoogleFonts.cairo(
             fontWeight: FontWeight.w800,
             color: RecColors.textPrimary(context),
           ),
-          textDirection: TextDirection.rtl,
         ),
         content: Text(
-          'هل تريد حذف "${widget.item.title}" من الجهاز؟',
+          context.tr.radioDeleteItemConfirm(widget.item.title),
           style: GoogleFonts.cairo(color: RecColors.textSecondary(context)),
-          textDirection: TextDirection.rtl,
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
             child: Text(
-              'إلغاء',
+              context.tr.cancel,
               style: GoogleFonts.cairo(color: Colors.grey),
             ),
           ),
@@ -2628,7 +2631,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
               ),
             ),
             child: Text(
-              'حذف',
+              context.tr.radioDelete,
               style: GoogleFonts.cairo(
                 color: Colors.white,
                 fontWeight: FontWeight.w700,
@@ -2786,7 +2789,7 @@ class _AudioDownloadInviteState extends State<_AudioDownloadInvite> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  'حمّل للاستماع بدون إنترنت',
+                  context.tr.radioDownloadItemOfflineHint,
                   style: GoogleFonts.cairo(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
@@ -2796,7 +2799,7 @@ class _AudioDownloadInviteState extends State<_AudioDownloadInvite> {
                 Row(
                   children: [
                     Text(
-                      'الحجم: ',
+                      '${context.tr.radioSizeLabel}: ',
                       style: GoogleFonts.cairo(
                         fontSize: 10,
                         color: Colors.blue.withValues(alpha: 0.6),
@@ -2805,7 +2808,7 @@ class _AudioDownloadInviteState extends State<_AudioDownloadInvite> {
                     Text(
                       _size != null
                           ? VideoSizeService.formatBytes(_size)
-                          : 'جاري التحقق...',
+                          : context.tr.radioChecking,
                       style: GoogleFonts.cairo(
                         fontSize: 10,
                         fontWeight: FontWeight.w600,

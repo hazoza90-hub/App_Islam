@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/data/recitation_categories_data.dart';
 import 'package:islamic_app/screens/radio/models/radio_station.dart';
 import 'package:islamic_app/screens/radio/models/surah_model.dart';
@@ -182,7 +183,7 @@ class RsSurahTile extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          surah.name,
+          surah.localizedName(context),
           style: GoogleFonts.cairo(
             fontSize: RsSizes.surahNameSize,
             fontWeight: FontWeight.w700,
@@ -194,7 +195,11 @@ class RsSurahTile extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
         ),
         Text(
-          '${surah.versesCount} آية • ${surah.isMakki ? 'مكية' : 'مدنية'} • الجزء ${surah.juzNumber}',
+          context.tr.radioSurahMeta(
+            surah.versesCount,
+            surah.isMakki ? context.tr.radioMakki : context.tr.radioMadani,
+            surah.juzNumber,
+          ),
           style: GoogleFonts.cairo(
             fontSize: RsSizes.surahDetailSize,
             color: RsColors.textMuted(context),
@@ -232,7 +237,7 @@ class RsSurahTile extends StatelessWidget {
                   ),
                   const SizedBox(width: 3),
                   Text(
-                    'تحميل',
+                    context.tr.radioDownloadBtn,
                     style: GoogleFonts.cairo(
                       fontSize: RsSizes.downloadBtnLabelSize,
                       fontWeight: FontWeight.w600,
@@ -301,9 +306,8 @@ class RsSurahTile extends StatelessWidget {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'رابط السورة غير متاح',
+            context.tr.radioSurahUrlUnavailable,
             style: GoogleFonts.cairo(),
-            textDirection: TextDirection.rtl,
           ),
           backgroundColor: Colors.red,
           behavior: SnackBarBehavior.floating,
@@ -339,9 +343,8 @@ class RsSurahTile extends StatelessWidget {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          'جاري تحميل سورة ${surah.name}...',
+          context.tr.radioDownloadingSurah(surah.localizedName(context)),
           style: GoogleFonts.cairo(),
-          textDirection: TextDirection.rtl,
         ),
         backgroundColor: primary,
         behavior: SnackBarBehavior.floating,

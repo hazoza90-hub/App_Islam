@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/services/radio_download_service.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/item_download_service.dart';
 import 'package:provider/provider.dart';
@@ -101,11 +102,9 @@ class _DownloadScreenState extends State<DownloadScreen>
   Widget build(BuildContext context) {
     final safePadding = MediaQuery.of(context).padding;
 
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        backgroundColor: _bgColor,
-        body: Stack(
+    return Scaffold(
+      backgroundColor: _bgColor,
+      body: Stack(
           children: [
             // â•گâ•گ ط§ظ„ط®ظ„ظپظٹط© â•گâ•گ
             Positioned.fill(
@@ -191,8 +190,7 @@ class _DownloadScreenState extends State<DownloadScreen>
             ),
           ],
         ),
-      ),
-    );
+      );
   }
 
   Widget _buildAppBar() {
@@ -221,7 +219,7 @@ class _DownloadScreenState extends State<DownloadScreen>
           const SizedBox(width: 14),
           Expanded(
             child: Text(
-              'تحميل التلاوات',
+              context.tr.radioDownloadRecitations,
               style: GoogleFonts.cairo(
                 fontSize: 20,
                 fontWeight: FontWeight.w800,
@@ -245,7 +243,7 @@ class _DownloadScreenState extends State<DownloadScreen>
                     color: widget.primary.withValues(alpha: 0.4)),
               ),
               child: Text(
-                '${_selectedSurahs.length} سورة',
+                context.tr.radioSurahsCount(_selectedSurahs.length),
                 style: GoogleFonts.cairo(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
@@ -291,9 +289,9 @@ class _DownloadScreenState extends State<DownloadScreen>
             fontSize: 13, fontWeight: FontWeight.w700),
         unselectedLabelStyle: GoogleFonts.cairo(
             fontSize: 13, fontWeight: FontWeight.w500),
-        tabs: const [
-          Tab(text: '📖  السور'),
-          Tab(text: '📚  الأجزاء'),
+        tabs: [
+          Tab(text: context.tr.radioTabSurahs),
+          Tab(text: context.tr.radioTabJuz),
         ],
       ),
     );
@@ -370,7 +368,7 @@ class _StationInfoWidget extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    station.name,
+                    station.localizedName(context),
                     style: GoogleFonts.cairo(
                       fontSize: 14,
                       fontWeight: FontWeight.w800,
@@ -394,7 +392,7 @@ class _StationInfoWidget extends StatelessWidget {
                         ),
                         const SizedBox(width: 3),
                         Text(
-                          '$downloadedCount سورة محملة',
+                          context.tr.radioDownloadedSurahsCount(downloadedCount),
                           style: GoogleFonts.cairo(
                             fontSize: 11,
                             color: Colors.green,
@@ -405,7 +403,7 @@ class _StationInfoWidget extends StatelessWidget {
                     )
                         : Text(
                       key: const ValueKey('none'),
-                      'لا توجد تحميلات',
+                      context.tr.radioNoDownloads,
                       style: GoogleFonts.cairo(
                         fontSize: 11,
                         color: Colors.white54,
@@ -532,21 +530,21 @@ class _QuickSelectBar extends StatelessWidget {
       child: Row(
         children: [
           _QuickBtn(
-            label: 'تحديد الكل',
+            label: context.tr.radioSelectAll,
             icon: Icons.select_all_rounded,
             primary: primary,
             onTap: onSelectAll,
           ),
           const SizedBox(width: 8),
           _QuickBtn(
-            label: 'إلغاء الكل',
+            label: context.tr.radioDeselectAll,
             icon: Icons.deselect_rounded,
             primary: primary,
             onTap: onClearAll,
           ),
           const SizedBox(width: 8),
           _QuickBtn(
-            label: 'جزء عمّ',
+            label: context.tr.radioJuzAmma,
             icon: Icons.star_rounded,
             primary: primary,
             onTap: onSelectJuz30,
@@ -659,7 +657,7 @@ class _SurahTile extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    surah.name,
+                    surah.localizedName(context),
                     style: GoogleFonts.cairo(
                       fontSize: 14,
                       fontWeight: FontWeight.w700,
@@ -671,7 +669,11 @@ class _SurahTile extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    '${surah.versesCount} آية • ${surah.isMakki ? 'مكية' : 'مدنية'} • الجزء ${surah.juzNumber}',
+                    context.tr.radioSurahMeta(
+                      surah.versesCount,
+                      surah.isMakki ? context.tr.radioMakki : context.tr.radioMadani,
+                      surah.juzNumber,
+                    ),
                     style: GoogleFonts.cairo(
                       fontSize: 10,
                       color: Colors.white38,
@@ -869,7 +871,9 @@ class _JuzTile extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          juz.name,
+                          Localizations.localeOf(context).languageCode == 'ar'
+                              ? juz.name
+                              : context.tr.radioJuzTitle(juz.number),
                           style: GoogleFonts.cairo(
                             fontSize: 15,
                             fontWeight: FontWeight.w800,
@@ -882,7 +886,7 @@ class _JuzTile extends StatelessWidget {
                         ),
                         const SizedBox(height: 3),
                         Text(
-                          '${surahsInJuz.length} سورة',
+                          context.tr.radioSurahsCount(surahsInJuz.length),
                           style: GoogleFonts.cairo(
                             fontSize: 11,
                             color: Colors.white54,
@@ -904,7 +908,8 @@ class _JuzTile extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '$downloadedCount/${surahsInJuz.length} محمّل',
+                        context.tr.radioDownloadedFraction(
+                            downloadedCount, surahsInJuz.length),
                         style: GoogleFonts.cairo(
                           fontSize: 10,
                           color: downloadedCount > 0
@@ -1102,7 +1107,7 @@ class _DownloadButton extends StatelessWidget {
                   if (isDownloading)
                     Expanded(
                       child: _ActionButton(
-                        label: 'إلغاء التحميل',
+                        label: context.tr.radioCancelDownload,
                         icon: Icons.close_rounded,
                         color: Colors.red,
                         onTap: () => download.cancelDownload(station.id),
@@ -1112,8 +1117,12 @@ class _DownloadButton extends StatelessWidget {
                     Expanded(
                       child: _ActionButton(
                         label: isSurahTab
-                            ? 'تحميل ${selectedSurahs.length} سورة'
-                            : 'تحميل ${QuranData.juzByNumber(selectedJuz!).name}',
+                            ? context.tr.radioDownloadNSurahs(selectedSurahs.length)
+                            : context.tr.radioDownloadName(
+                                Localizations.localeOf(context).languageCode == 'ar'
+                                    ? QuranData.juzByNumber(selectedJuz!).name
+                                    : context.tr.radioJuzTitle(selectedJuz!),
+                              ),
                         icon: Icons.download_rounded,
                         color: primary,
                         onTap: () =>
@@ -1131,8 +1140,8 @@ class _DownloadButton extends StatelessWidget {
                         child: Center(
                           child: Text(
                             isSurahTab
-                                ? 'اختر سوراً للتحميل'
-                                : 'اختر جزءاً للتحميل',
+                                ? context.tr.radioChooseSurahsToDownload
+                                : context.tr.radioChooseJuzToDownload,
                             style: GoogleFonts.cairo(
                               fontSize: 14,
                               color: Colors.white38,
@@ -1237,7 +1246,7 @@ class _DownloadProgressBar extends StatelessWidget {
         ),
         const SizedBox(height: 6),
         Text(
-          'جاري تحميل $downloadedCount من $totalCount سورة',
+          context.tr.radioDownloadingSurahsProgress(downloadedCount, totalCount),
           style: GoogleFonts.cairo(
             fontSize: 11,
             color: Colors.white54,
@@ -1289,11 +1298,11 @@ class _SelectionSummary extends StatelessWidget {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceAround,
           children: [
-            _SummaryItem('سيُحمَّل', '$newSurahs سورة', primary),
+            _SummaryItem(context.tr.radioWillDownload, context.tr.radioSurahsCount(newSurahs), primary),
             if (alreadyHave > 0)
-              _SummaryItem('موجود', '$alreadyHave سورة', Colors.green),
+              _SummaryItem(context.tr.radioAlreadyDownloaded, context.tr.radioSurahsCount(alreadyHave), Colors.green),
             _SummaryItem(
-              'الحجم',
+              context.tr.radioSizeLabel,
               '${totalSize.toStringAsFixed(0)} MB',
               Colors.orange,
             ),
@@ -1318,10 +1327,10 @@ class _SelectionSummary extends StatelessWidget {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceAround,
           children: [
-            _SummaryItem('سيُحمَّل', '$newSurahs سورة', primary),
-            _SummaryItem('الجزء', '${juz.number}', primary),
+            _SummaryItem(context.tr.radioWillDownload, context.tr.radioSurahsCount(newSurahs), primary),
+            _SummaryItem(context.tr.radioJuzLabel, '${juz.number}', primary),
             _SummaryItem(
-              'الحجم',
+              context.tr.radioSizeLabel,
               '${totalSize.toStringAsFixed(0)} MB',
               Colors.orange,
             ),

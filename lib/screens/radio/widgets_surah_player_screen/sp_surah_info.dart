@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/models/surah_model.dart';
 import 'package:islamic_app/screens/radio/widgets_surah_player_screen/theme/sp_animations.dart';
 import 'package:islamic_app/screens/radio/widgets_surah_player_screen/theme/sp_colors.dart';
@@ -33,7 +34,7 @@ class SpSurahInfo extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Expanded(child: _buildTextInfo()),
+          Expanded(child: _buildTextInfo(context)),
           const SizedBox(width: 12),
           _buildLoopButton(),
         ],
@@ -41,13 +42,13 @@ class SpSurahInfo extends StatelessWidget {
     );
   }
 
-  Widget _buildTextInfo() {
+  Widget _buildTextInfo(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          'سورة ${surah.name}',
+          context.tr.radioSurahTitle(surah.localizedName(context)),
           style: GoogleFonts.cairo(
             fontSize: SpSizes.surahNameSize(isTablet),
             fontWeight: FontWeight.w900,
@@ -59,7 +60,11 @@ class SpSurahInfo extends StatelessWidget {
         ),
         const SizedBox(height: 4),
         Text(
-          '${surah.isMakki ? 'مكية' : 'مدنية'} • ${surah.versesCount} آية • الجزء ${surah.juzNumber}',
+          context.tr.radioSurahMetaAlt(
+            surah.isMakki ? context.tr.radioMakki : context.tr.radioMadani,
+            surah.versesCount,
+            surah.juzNumber,
+          ),
           style: GoogleFonts.cairo(
             fontSize: SpSizes.surahDetailSize(isTablet),
             color: SpColors.textSecondary(isDark),

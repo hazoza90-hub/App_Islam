@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/data/recitation_categories_data.dart';
 import 'package:islamic_app/screens/radio/widgets/cached_image_widget.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/rec_category_detail_screen.dart';
@@ -132,7 +133,7 @@ class RecCategorySection extends StatelessWidget {
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: Text(
-                            '${category.items.length} عنصر',
+                            context.tr.radioItemsCount(category.items.length),
                             style: GoogleFonts.cairo(
                               fontSize: badgeSize,
                               fontWeight: FontWeight.w700,

@@ -1,7 +1,9 @@
 ﻿// lib/screens/radio/video/video_feed_screen.dart
 
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:islamic_app/screens/radio/video/services/playback_position_service.dart';
 import 'package:islamic_app/screens/radio/video/services/video_cache_manager.dart';
@@ -10,8 +12,10 @@ import 'package:islamic_app/screens/radio/video/services/video_watch_history_ser
 import 'package:islamic_app/screens/radio/video/widgets/video_page_widget.dart';
 import 'package:provider/provider.dart';
 import 'package:video_player/video_player.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../data/recitation_categories_data.dart';
+import '../services/audio_coordinator.dart';
 
 class VideoFeedScreen extends StatefulWidget {
   final List<RecitationSubItem> videos;
@@ -45,8 +49,10 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    unawaited(AudioCoordinator().stopAll());
+    unawaited(WakelockPlus.enable());
 
-    // âœ… ظ‡ظٹط¦ظ‡ ط£ظˆظ„ط§ظ‹
+    // ✅ هيّئه أولاً
     _videoDownloadService = context.read<VideoDownloadService>();
 
     _currentIndex = widget.initialIndex;
@@ -61,6 +67,9 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _pauseAllVideosBeforeExit();
+    _cacheManager.disposeAll();
+    unawaited(WakelockPlus.disable());
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     _pageController.dispose();
     super.dispose();
   }
@@ -69,6 +78,9 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
       _pauseAllVideosBeforeExit();
+      unawaited(WakelockPlus.disable());
+    } else if (state == AppLifecycleState.resumed) {
+      unawaited(WakelockPlus.enable());
     }
   }
 
@@ -171,26 +183,35 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
         ? _cacheManager.ensureLocalController(localPath!)
         : _cacheManager.ensureController(videoUrl);
 
-    future.then((controller) {
-      if (!mounted) return;
+    future
+        .then((controller) {
+          if (!mounted) return;
 
-      // âœ… طھط£ظƒط¯ ط£ظ† ط§ظ„ظ…ط³طھط®ط¯ظ… ظ…ط§ ط²ط§ظ„ ط¹ظ„ظ‰ ظ†ظپط³ ط§ظ„ظپظٹط¯ظٹظˆ
-      final currentItem = widget.videos[_currentIndex];
-      final currentVideoUrl = currentItem.videoUrl ?? '';
-      final currentVideoId = VideoDownloadService.videoIdFromUrl(currentVideoUrl);
-      final currentLocalPath = _videoDownloadService.getLocalPath(currentVideoId);
-      final currentIsLocal =
-          currentLocalPath != null && File(currentLocalPath).existsSync();
-      final currentKey = currentIsLocal ? currentLocalPath! : currentVideoUrl;
+          // ✅ تأكد أن المستخدم ما زال على نفس الفيديو
+          final currentItem = widget.videos[_currentIndex];
+          final currentVideoUrl = currentItem.videoUrl ?? '';
+          final currentVideoId = VideoDownloadService.videoIdFromUrl(
+            currentVideoUrl,
+          );
+          final currentLocalPath = _videoDownloadService.getLocalPath(
+            currentVideoId,
+          );
+          final currentIsLocal =
+              currentLocalPath != null && File(currentLocalPath).existsSync();
+          final currentKey =
+              currentIsLocal ? currentLocalPath : currentVideoUrl;
 
-      if (currentKey != playKey) return;
+          if (currentKey != playKey) return;
 
-      if (!controller.value.isPlaying) {
-        controller.play();
-      }
+          if (!controller.value.isPlaying) {
+            controller.play();
+          }
 
-      if (mounted) setState(() {});
-    });
+          if (mounted) setState(() {});
+        })
+        .catchError((Object e) {
+          debugPrint('⚠️ VideoFeed start error: $e');
+        });
   }
 
   Future<void> _saveAndPauseControllersForItem(RecitationSubItem item) async {
@@ -234,8 +255,14 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       final url = _getPlayUrl(widget.videos[i]);
       if (url == null) continue;
 
-      // âœ… طھظ‡ظٹط¦ط© ظپظٹ ط§ظ„ط®ظ„ظپظٹط© ظپظ‚ط· - ط¨ط¯ظˆظ† طھط´ط؛ظٹظ„
-      _cacheManager.ensureController(url);
+      // ✅ تهيئة في الخلفية فقط - بدون تشغيل
+      unawaited(
+        _cacheManager.ensureController(url).then<void>((_) {}).catchError(
+          (Object e) {
+            debugPrint('⚠️ Preload neighbor error: $e');
+          },
+        ),
+      );
     }
   }
 
@@ -306,14 +333,12 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
 
   @override
   Widget build(BuildContext context) {
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: PopScope(
-        canPop: true,
-        onPopInvokedWithResult: (didPop, result) {
-          _pauseAllVideosBeforeExit();
-        },
-        child: Scaffold(
+    return PopScope(
+      canPop: true,
+      onPopInvokedWithResult: (didPop, result) {
+        _pauseAllVideosBeforeExit();
+      },
+      child: Scaffold(
           backgroundColor: Colors.black,
           body: Stack(
             children: [
@@ -419,7 +444,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
             ],
           ),
         ),
-      ),
     );
   }
 }

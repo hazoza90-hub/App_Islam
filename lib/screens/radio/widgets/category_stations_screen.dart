@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/widgets/modern_bottom_player.dart';
 import 'package:islamic_app/screens/radio/widgets/station_image_widget.dart';
 import 'package:islamic_app/screens/radio/widgets/station_live_badge_widget.dart';
@@ -85,10 +86,14 @@ class _CategoryStationsScreenState extends State<CategoryStationsScreen>
     if (_searchQuery.trim().isEmpty) return widget.stations;
 
     final q = _searchQuery.trim();
+    final qLower = q.toLowerCase();
     return widget.stations.where((s) {
       return s.name.contains(q) ||
+          s.nameEn.toLowerCase().contains(qLower) ||
           s.description.contains(q) ||
-          s.category.contains(q);
+          s.descriptionEn.toLowerCase().contains(qLower) ||
+          s.category.contains(q) ||
+          s.categoryEn.toLowerCase().contains(qLower);
     }).toList();
   }
 
@@ -109,11 +114,9 @@ class _CategoryStationsScreenState extends State<CategoryStationsScreen>
     final cardH = imgH + textH;
     final ratio = cardW / cardH;
 
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        backgroundColor: const Color(0xFF080C18),
-        body: Stack(
+    return Scaffold(
+      backgroundColor: const Color(0xFF080C18),
+      body: Stack(
           children: [
             Positioned.fill(
               child: RepaintBoundary(
@@ -198,12 +201,17 @@ class _CategoryStationsScreenState extends State<CategoryStationsScreen>
               ),
             ),
           ],
-        ),
       ),
     );
   }
 
   Widget _buildAppBar(bool isTablet) {
+    final displayCategory =
+        widget.stations.isNotEmpty
+            ? (widget.category == 'المفضلة'
+                ? context.tr.radioFavoritesCategory
+                : widget.stations.first.localizedCategory(context))
+            : widget.category;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: Row(
@@ -232,7 +240,7 @@ class _CategoryStationsScreenState extends State<CategoryStationsScreen>
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  '${widget.categoryIcon} ${widget.category}',
+                  '${widget.categoryIcon} $displayCategory',
                   style: GoogleFonts.cairo(
                     fontSize: isTablet ? 20 : 17,
                     fontWeight: FontWeight.w900,
@@ -242,7 +250,7 @@ class _CategoryStationsScreenState extends State<CategoryStationsScreen>
                   overflow: TextOverflow.ellipsis,
                 ),
                 Text(
-                  '${widget.stations.length} محطة',
+                  context.tr.radioStationsCount(widget.stations.length),
                   style: GoogleFonts.cairo(
                     fontSize: 11,
                     color: Colors.white.withValues(alpha: 0.5),
@@ -299,14 +307,13 @@ class _CategoryStationsScreenState extends State<CategoryStationsScreen>
         ),
         child: TextField(
           controller: _searchController,
-          textDirection: TextDirection.rtl,
           onChanged: (v) => setState(() => _searchQuery = v),
           style: GoogleFonts.cairo(
             fontSize: 13,
             color: Colors.white,
           ),
           decoration: InputDecoration(
-            hintText: 'ابحث...',
+            hintText: context.tr.radioSearchShortHint,
             hintStyle: GoogleFonts.cairo(
               color: Colors.white38,
               fontSize: 12,
@@ -332,7 +339,7 @@ class _CategoryStationsScreenState extends State<CategoryStationsScreen>
           const Text('🔍', style: TextStyle(fontSize: 44)),
           const SizedBox(height: 12),
           Text(
-            'لا توجد نتائج',
+            context.tr.radioNoResults,
             style: GoogleFonts.cairo(
               fontSize: 16,
               fontWeight: FontWeight.w700,
@@ -517,7 +524,7 @@ class _CategoryStationCard extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               Text(
-                station.name,
+                station.localizedName(context),
                 style: GoogleFonts.cairo(
                   fontSize: isTablet ? 11.5 : 10.5,
                   fontWeight: FontWeight.w700,
@@ -529,7 +536,7 @@ class _CategoryStationCard extends StatelessWidget {
               ),
               const SizedBox(height: 2),
               Text(
-                station.description,
+                station.localizedDescription(context),
                 style: GoogleFonts.cairo(
                   fontSize: isTablet ? 9.5 : 9,
                   color: Colors.white.withValues(alpha: 0.45),

@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/models/surah_model.dart';
 import 'package:islamic_app/screens/radio/widgets_surah_player_screen/sp_surah_info_dialog.dart';
 import 'package:islamic_app/screens/radio/widgets_surah_player_screen/theme/sp_colors.dart';
@@ -65,7 +66,7 @@ class SpOptionsSheet extends StatelessWidget {
 
           // ══ العنوان ══
           Text(
-            'سورة ${surah.name}',
+            context.tr.radioSurahTitle(surah.localizedName(context)),
             style: GoogleFonts.cairo(
               fontSize: 16,
               fontWeight: FontWeight.w800,
@@ -77,7 +78,7 @@ class SpOptionsSheet extends StatelessWidget {
           // ══ معلومات السورة ══
           _OptionItem(
             icon: Icons.info_outline_rounded,
-            label: 'معلومات السورة',
+            label: context.tr.radioSurahInfoTitle,
             isDark: isDark,
             primary: primary,
             onTap: () {
@@ -96,7 +97,7 @@ class SpOptionsSheet extends StatelessWidget {
           // ══ إعادة من البداية ══
           _OptionItem(
             icon: Icons.replay_rounded,
-            label: 'إعادة من البداية',
+            label: context.tr.radioRestartFromBeginning,
             isDark: isDark,
             primary: primary,
             onTap: () {
@@ -110,7 +111,9 @@ class SpOptionsSheet extends StatelessWidget {
           if (isOnline && onDownload != null)
             _OptionItem(
               icon: Icons.download_rounded,
-              label: 'تحميل سورة ${surah.name}',
+              label: context.tr.radioDownloadSurahName(
+                surah.localizedName(context),
+              ),
               isDark: isDark,
               primary: primary,
               color: primary,

@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:provider/provider.dart';
 import '../data/recitation_categories_data.dart';
 import '../video/services/video_size_service.dart';
@@ -125,7 +126,7 @@ class RecItemDownloadButton extends StatelessWidget {
                 ),
                 const SizedBox(width: 3),
                 Text(
-                  'محمّل',
+                  context.tr.radioDownloadedTag,
                   style: GoogleFonts.cairo(
                     fontSize: 10,
                     fontWeight: FontWeight.w700,
@@ -152,7 +153,7 @@ class RecItemDownloadButton extends StatelessWidget {
               const Icon(Icons.refresh_rounded, size: 12, color: Colors.red),
               const SizedBox(width: 3),
               Text(
-                'إعادة',
+                context.tr.radioRetry,
                 style: GoogleFonts.cairo(
                   fontSize: 10,
                   fontWeight: FontWeight.w700,
@@ -197,17 +198,16 @@ class RecItemDownloadButton extends StatelessWidget {
           borderRadius: BorderRadius.circular(20),
         ),
         title: Text(
-          'تحميل للاستماع أوفلاين',
+          context.tr.radioDownloadForOffline,
           style: GoogleFonts.cairo(
             fontWeight: FontWeight.w800,
             color: RecColors.textPrimary(context),
             fontSize: 16,
           ),
-          textDirection: TextDirection.rtl,
         ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.end,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               item.title,
@@ -216,19 +216,15 @@ class RecItemDownloadButton extends StatelessWidget {
                 color: primary,
                 fontSize: 14,
               ),
-              textDirection: TextDirection.rtl,
             ),
             const SizedBox(height: 8),
             Text(
-              '• سيتم تحميل الملف الصوتي\n'
-                  '• يمكنك الاستماع بدون إنترنت\n'
-                  '• يمكن حذفه لاحقاً',
+              context.tr.radioOfflineDialogPoints,
               style: GoogleFonts.cairo(
                 fontSize: 12,
                 color: RecColors.textSecondary(context),
                 height: 1.8,
               ),
-              textDirection: TextDirection.rtl,
             ),
           ],
         ),
@@ -236,7 +232,7 @@ class RecItemDownloadButton extends StatelessWidget {
           TextButton(
             onPressed: () => Navigator.pop(context),
             child: Text(
-              'إلغاء',
+              context.tr.cancel,
               style: GoogleFonts.cairo(color: Colors.grey),
             ),
           ),
@@ -252,7 +248,7 @@ class RecItemDownloadButton extends StatelessWidget {
               ),
             ),
             child: Text(
-              'تحميل',
+              context.tr.radioDownloadBtn,
               style: GoogleFonts.cairo(
                 color: Colors.white,
                 fontWeight: FontWeight.w700,
@@ -302,7 +298,7 @@ class RecItemDownloadButton extends StatelessWidget {
             FutureBuilder<String>(
               future: service.getFileSize(itemId),
               builder: (_, snap) => Text(
-                'الحجم: ${snap.data ?? '...'}',
+                context.tr.radioSizeColon(snap.data ?? '...'),
                 style: GoogleFonts.cairo(
                   fontSize: 12,
                   color: RecColors.textSecondary(context),
@@ -335,7 +331,7 @@ class RecItemDownloadButton extends StatelessWidget {
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      'حذف التحميل',
+                      context.tr.radioDeleteDownload,
                       style: GoogleFonts.cairo(
                         fontSize: 14,
                         fontWeight: FontWeight.w700,
@@ -410,7 +406,7 @@ class _DownloadWithSizeState extends State<_DownloadWithSize> {
             Text(
               _size != null
                   ? VideoSizeService.formatBytes(_size)
-                  : 'تحميل',
+                  : context.tr.radioDownloadBtn,
               style: GoogleFonts.cairo(
                 fontSize: 10,
                 fontWeight: FontWeight.w700,

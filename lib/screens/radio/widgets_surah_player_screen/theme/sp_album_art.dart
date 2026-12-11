@@ -3,6 +3,7 @@
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/models/surah_model.dart';
 import '../sp_equalizer.dart';
 import 'sp_shapes.dart';
@@ -68,7 +69,7 @@ class SpAlbumArt extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      surah.name,
+                      surah.localizedName(context),
                       style: GoogleFonts.amiriQuran(
                         fontSize: artSize * 0.1,
                         color: primary,
@@ -83,7 +84,7 @@ class SpAlbumArt extends StatelessWidget {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      '${surah.versesCount} آية',
+                      context.tr.radioVersesCount(surah.versesCount),
                       style: GoogleFonts.cairo(
                         fontSize: artSize * 0.055,
                         color: primary.withValues(alpha: 0.7),

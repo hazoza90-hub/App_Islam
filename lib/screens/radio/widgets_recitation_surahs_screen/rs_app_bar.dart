@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/widgets_recitation_surahs_screen/theme/rs_colors.dart';
 import 'package:islamic_app/screens/radio/widgets_recitation_surahs_screen/theme/rs_shapes.dart';
 
@@ -77,7 +78,7 @@ class RsAppBar extends StatelessWidget {
 
         // ══ العنوان الفرعي ══
         Text(
-          'اختر سورة للاستماع',
+          context.tr.radioChooseSurahPrompt,
           style: GoogleFonts.cairo(
             fontSize: RsSizes.appBarSubtitleSize,
             color: RsColors.textHint(context), // ✅ من RsColors

@@ -1,5 +1,7 @@
 // lib/screens/radio/models/surah_model.dart
 
+import 'package:flutter/widgets.dart';
+
 class SurahModel {
   final int number;
   final String name;
@@ -16,6 +18,12 @@ class SurahModel {
     required this.versesCount,
     required this.isMakki,
   });
+
+  String localizedName(BuildContext context) {
+    final code = Localizations.localeOf(context).languageCode;
+    if (code == 'ar') return name;
+    return nameEn.isNotEmpty ? nameEn : name;
+  }
 
   // اسم الملف
   String get fileName => '${number.toString().padLeft(3, '0')}.mp3';

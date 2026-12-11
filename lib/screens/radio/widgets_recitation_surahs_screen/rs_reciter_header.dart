@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/models/radio_station.dart';
 import 'package:islamic_app/screens/radio/services/audio_coordinator.dart';
 import 'package:islamic_app/screens/radio/services/offline_radio_service.dart';
@@ -99,7 +100,7 @@ class RsReciterHeader extends StatelessWidget {
         // ✅ محملة
         RsStatChip(
           value: '$downloadedCount',
-          label: 'محملة',
+          label: context.tr.radioDownloadedStat,
           color: Colors.green,
         ),
         const SizedBox(width: 6),
@@ -107,7 +108,7 @@ class RsReciterHeader extends StatelessWidget {
         // ✅ متبقية
         RsStatChip(
           value: '${114 - downloadedCount}',
-          label: 'متبقية',
+          label: context.tr.radioRemainingStat,
           color: primary,
         ),
 
@@ -120,7 +121,7 @@ class RsReciterHeader extends StatelessWidget {
               if (!snap.hasData) return const SizedBox.shrink();
               return RsStatChip(
                 value: snap.data!,
-                label: 'مساحة',
+                label: context.tr.radioStorageStat,
                 color: Colors.orange,
               );
             },
@@ -169,7 +170,7 @@ class RsReciterHeader extends StatelessWidget {
                 ),
                 decoration: RsShapes.cancelBtn(),
                 child: Text(
-                  'إلغاء',
+                  context.tr.cancel,
                   style: GoogleFonts.cairo(
                     fontSize: RsSizes.cancelBtnSize,
                     color: Colors.red,
@@ -185,9 +186,12 @@ class RsReciterHeader extends StatelessWidget {
 
         // ══ نص التقدم ══
         Align(
-          alignment: Alignment.centerRight,
+          alignment: AlignmentDirectional.centerStart,
           child: Text(
-            'جاري تحميل ${info?.downloadedCount ?? 0} من ${info?.totalToDownload ?? 0}',
+            context.tr.radioDownloadingProgressShort(
+              info?.downloadedCount ?? 0,
+              info?.totalToDownload ?? 0,
+            ),
             style: GoogleFonts.cairo(
               fontSize: RsSizes.downloadProgressSize,
               color: RsColors.textMuted(context), // ✅ context بدلاً من isDark
@@ -247,8 +251,8 @@ class RsReciterHeader extends StatelessWidget {
                     Flexible(
                       child: Text(
                         isRadioPlaying
-                            ? 'إيقاف مؤقت'
-                            : 'تشغيل كراديو ($downloadedCount سورة)',
+                            ? context.tr.radioPause
+                            : context.tr.radioPlayAsRadioCount(downloadedCount),
                         style: GoogleFonts.cairo(
                           fontSize: RsSizes.radioPlayBtnSize,
                           fontWeight: FontWeight.w700,

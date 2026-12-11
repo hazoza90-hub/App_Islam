@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/widgets_surah_player_screen/theme/sp_colors.dart';
 import 'package:islamic_app/screens/radio/widgets_surah_player_screen/theme/sp_shapes.dart';
 
@@ -36,7 +37,9 @@ class SpModeBadge extends StatelessWidget {
           const SizedBox(width: 5),
           Flexible(
             child: Text(
-              isOnline ? 'استماع بدون تحميل' : 'تشغيل من الجهاز',
+              isOnline
+                  ? context.tr.radioStreamWithoutDownload
+                  : context.tr.radioPlayingFromDevice,
               style: GoogleFonts.cairo(
                 fontSize: 11,
                 fontWeight: FontWeight.w600,
@@ -61,7 +64,7 @@ class SpModeBadge extends StatelessWidget {
                     Icon(Icons.download_rounded, size: 11, color: primary),
                     const SizedBox(width: 3),
                     Text(
-                      'تحميل',
+                      context.tr.radioDownloadBtn,
                       style: GoogleFonts.cairo(
                         fontSize: 10,
                         fontWeight: FontWeight.w700,

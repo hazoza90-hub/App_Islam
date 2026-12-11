@@ -80,35 +80,31 @@ class _RecitationsScreenState extends State<RecitationsScreen>
     final isTablet = mediaQuery.size.width > 600;
     final safePadding = mediaQuery.padding;
 
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child:
-          widget.embedded
-              ? _buildScrollContent(
+    return widget.embedded
+        ? _buildScrollContent(
+          isTablet: isTablet,
+          safePadding: safePadding,
+        )
+        : Scaffold(
+          backgroundColor: RadioColors.background(context),
+          body: Stack(
+            children: [
+              _buildScrollContent(
                 isTablet: isTablet,
                 safePadding: safePadding,
-              )
-              : Scaffold(
-                backgroundColor: RadioColors.background(context),
-                body: Stack(
-                  children: [
-                    _buildScrollContent(
-                      isTablet: isTablet,
-                      safePadding: safePadding,
-                    ),
-                    Positioned(
-                      bottom: 0,
-                      left: 0,
-                      right: 0,
-                      child: _buildBottomPlayer(
-                        isTablet: isTablet,
-                        safePadding: safePadding,
-                      ),
-                    ),
-                  ],
+              ),
+              Positioned(
+                bottom: 0,
+                left: 0,
+                right: 0,
+                child: _buildBottomPlayer(
+                  isTablet: isTablet,
+                  safePadding: safePadding,
                 ),
               ),
-    );
+            ],
+          ),
+        );
   }
 
   Widget _buildScrollContent({

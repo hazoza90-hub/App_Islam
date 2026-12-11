@@ -5,12 +5,11 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:islamic_app/screens/radio/video/services/video_cache_manager.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/video/services/video_download_service.dart';
 import 'package:islamic_app/screens/radio/video/services/video_watch_history_service.dart';
 import 'package:islamic_app/screens/radio/video/widgets/smart_video_thumbnail.dart';
 import 'package:provider/provider.dart';
-import 'package:video_player/video_player.dart';
 import '../data/recitation_categories_data.dart';
 import '../services/listening_history_service.dart';
 import '../widgets/radio_image_widget.dart';
@@ -51,7 +50,6 @@ class _VideoFeedTabState extends State<VideoFeedTab>
       _categories = RecitationCategoriesData.build();
       _buildContent();
       setState(() {});
-      _preloadFirstVideos();
     });
   }
 
@@ -140,38 +138,6 @@ class _VideoFeedTabState extends State<VideoFeedTab>
     });
   }
 
-  void _preloadFirstVideos() {
-    // âœ… ط¬ظ…ط¹ ط£ظˆظ„ 3 ظپظٹط¯ظٹظˆظ‡ط§طھ ظ…ط¨ط§ط´ط±ط© ظ…ظ† ظƒظ„ ط§ظ„ط£ظ‚ط³ط§ظ…
-    final urls = <String>[];
-
-    for (final section in _sections) {
-      for (final entry in section.directVideos) {
-        if (urls.length >= 3) break;
-        urls.add(entry.videoUrl);
-      }
-      if (urls.length >= 3) break;
-    }
-
-    // âœ… ط£ط¶ظپ ط£ظˆظ„ 2 ظ…ظ† "ظ„ظƒ" ط¥ط°ط§ ظ„ظ… ظ†طµظ„ 3
-    for (final video in _forYouVideos) {
-      if (urls.length >= 3) break;
-      if (video.videoUrl != null &&
-          video.videoUrl!.isNotEmpty &&
-          !video.isYouTube &&
-          !urls.contains(video.videoUrl)) {
-        urls.add(video.videoUrl!);
-      }
-    }
-
-    // âœ… ط­ظ…ظ‘ظ„ظ‡ظ… ظپظٹ ط§ظ„ط®ظ„ظپظٹط© ط¨ط¯ظˆظ† ط§ظ†طھط¸ط§ط±
-    final cacheManager = VideoCacheManager();
-    for (final url in urls) {
-      cacheManager.ensureController(url).catchError((e) {
-        debugPrint('⚠️ Preload failed: $e');
-      });
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -210,7 +176,7 @@ class _VideoFeedTabState extends State<VideoFeedTab>
               child: GestureDetector(
                 onTap: () {
                   HapticFeedback.lightImpact();
-                  _openFeed(_forYouVideos, 'مقترحة لك');
+                  _openFeed(_forYouVideos, context.tr.radioRecommendedForYou);
                 },
                 child: Container(
                   width: double.infinity,
@@ -241,7 +207,7 @@ class _VideoFeedTabState extends State<VideoFeedTab>
                       ),
                       const SizedBox(width: 8),
                       Text(
-                        'شاهد الكل (${_forYouVideos.length})',
+                        context.tr.radioSeeAllCount(_forYouVideos.length),
                         style: GoogleFonts.cairo(
                           fontSize: 14,
                           fontWeight: FontWeight.w800,
@@ -298,7 +264,7 @@ class _VideoFeedTabState extends State<VideoFeedTab>
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'مقترحة لك',
+                      context.tr.radioRecommendedForYou,
                       style: GoogleFonts.cairo(
                         fontSize: 14,
                         fontWeight: FontWeight.w800,
@@ -306,7 +272,7 @@ class _VideoFeedTabState extends State<VideoFeedTab>
                       ),
                     ),
                     Text(
-                      'بناءً على اهتماماتك',
+                      context.tr.radioBasedOnInterests,
                       style: GoogleFonts.cairo(
                         fontSize: 10,
                         color: isDark ? Colors.white38 : Colors.black38,
@@ -341,7 +307,7 @@ class _VideoFeedTabState extends State<VideoFeedTab>
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
             physics: const BouncingScrollPhysics(),
-            padding: const EdgeInsets.only(right: 16),
+            padding: const EdgeInsetsDirectional.only(start: 16),
             itemCount: displayVideos.length,
             itemBuilder: (_, i) => _VideoCard(
               subItem: displayVideos[i],
@@ -350,7 +316,7 @@ class _VideoFeedTabState extends State<VideoFeedTab>
               isDark: isDark,
               allVideos: _forYouVideos,
               indexInList: i,
-              sectionTitle: 'مقترحة لك',
+              sectionTitle: context.tr.radioRecommendedForYou,
             ),
           ),
         ),
@@ -402,7 +368,7 @@ class _VideoFeedTabState extends State<VideoFeedTab>
                       ),
                     ),
                     Text(
-                      '${section.videos.length} مقطع مرئي',
+                      context.tr.radioVideosCount(section.videos.length),
                       style: GoogleFonts.cairo(
                         fontSize: 10,
                         color: isDark ? Colors.white38 : Colors.black38,
@@ -442,7 +408,7 @@ class _VideoFeedTabState extends State<VideoFeedTab>
                         ),
                         const SizedBox(width: 4),
                         Text(
-                          'شاهد الكل',
+                          context.tr.radioSeeAll,
                           style: GoogleFonts.cairo(
                             fontSize: 10,
                             fontWeight: FontWeight.w700,
@@ -463,7 +429,7 @@ class _VideoFeedTabState extends State<VideoFeedTab>
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
             physics: const BouncingScrollPhysics(),
-            padding: const EdgeInsets.only(right: 16),
+            padding: const EdgeInsetsDirectional.only(start: 16),
             itemCount: section.videos.length,
             itemBuilder: (_, i) => _VideoCard(
               subItem: section.videos[i].subItem,
@@ -509,7 +475,7 @@ class _VideoFeedTabState extends State<VideoFeedTab>
           const Text('🎬', style: TextStyle(fontSize: 48)),
           const SizedBox(height: 14),
           Text(
-            'لا توجد مقاطع مرئية حالياً',
+            context.tr.radioNoVideosAvailable,
             style: GoogleFonts.cairo(
               fontSize: 16,
               fontWeight: FontWeight.w700,
@@ -518,7 +484,7 @@ class _VideoFeedTabState extends State<VideoFeedTab>
           ),
           const SizedBox(height: 6),
           Text(
-            'سيتم إضافة تلاوات مرئية قريباً',
+            context.tr.radioVideosComingSoon,
             style: GoogleFonts.cairo(
               fontSize: 12,
               color: isDark ? Colors.white38 : Colors.black38,
@@ -599,7 +565,7 @@ class _VideoCard extends StatelessWidget {
       },
       child: Container(
         width: 165,
-        margin: const EdgeInsets.only(left: 12),
+        margin: const EdgeInsetsDirectional.only(end: 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -679,10 +645,10 @@ class _VideoCard extends StatelessWidget {
                     ),
                   ),
 
-                  // âœ… ط´ط§ط±ط© ط§ظ„ظ†ظˆط¹
-                  Positioned(
+                  // شارة النوع
+                  PositionedDirectional(
                     top: 8,
-                    left: 8,
+                    end: 8,
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 6,
@@ -704,7 +670,9 @@ class _VideoCard extends StatelessWidget {
                           ),
                           const SizedBox(width: 3),
                           Text(
-                            subItem.isYouTube ? 'YouTube' : 'مرئي',
+                            subItem.isYouTube
+                                ? 'YouTube'
+                                : context.tr.radioVideoTypeLabel,
                             style: const TextStyle(
                               fontSize: 8,
                               fontWeight: FontWeight.w700,
@@ -716,15 +684,15 @@ class _VideoCard extends StatelessWidget {
                     ),
                   ),
 
-                  // âœ… ط´ط§ط±ط© ظ…ط­ظ…ظ‘ظ„
+                  // شارة محمّل
                   Selector<VideoDownloadService, bool>(
                     selector: (_, dl) => dl.isDownloaded(videoId),
                     builder: (_, isDownloaded, __) {
                       if (!isDownloaded) return const SizedBox.shrink();
 
-                      return Positioned(
+                      return PositionedDirectional(
                         top: 8,
-                        right: 8,
+                        start: 8,
                         child: Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 5,
@@ -734,18 +702,18 @@ class _VideoCard extends StatelessWidget {
                             color: Colors.green.withValues(alpha: 0.85),
                             borderRadius: BorderRadius.circular(6),
                           ),
-                          child: const Row(
+                          child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Icon(
+                              const Icon(
                                 Icons.download_done_rounded,
                                 size: 9,
                                 color: Colors.white,
                               ),
-                              SizedBox(width: 2),
+                              const SizedBox(width: 2),
                               Text(
-                                'محمّل',
-                                style: TextStyle(
+                                context.tr.radioDownloadedTag,
+                                style: const TextStyle(
                                   fontSize: 7,
                                   fontWeight: FontWeight.w700,
                                   color: Colors.white,
@@ -821,186 +789,9 @@ class _VideoCard extends StatelessWidget {
   }
 }
 
-class _VideoThumbnail extends StatefulWidget {
-  final String? videoUrl;
-  final String? imageUrl;
-  final String emoji;
-  final Color primary;
-
-  const _VideoThumbnail({
-    required this.videoUrl,
-    required this.imageUrl,
-    required this.emoji,
-    required this.primary,
-  });
-
-  @override
-  State<_VideoThumbnail> createState() => _VideoThumbnailState();
-}
-
-class _VideoThumbnailState extends State<_VideoThumbnail> {
-  VideoPlayerController? _thumbController;
-  bool _ready = false;
-  bool _loading = false;
-  bool _createdLocally = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadThumbnail();
-  }
-
-  @override
-  void dispose() {
-    if (_thumbController != null && _createdLocally) {
-      _thumbController?.dispose();
-    }
-    super.dispose();
-  }
-
-  Future<void> _loadThumbnail() async {
-    if (widget.imageUrl != null && widget.imageUrl!.isNotEmpty) return;
-
-    final url = widget.videoUrl;
-    if (url == null || url.isEmpty) return;
-    if (_loading) return;
-    _loading = true;
-
-    final cacheManager = VideoCacheManager();
-
-    // âœ… 1. ظ…ظ† ط§ظ„ظƒط§ط´ (ظپظˆط±ظٹ)
-    if (cacheManager.isInitialized(url)) {
-      final controller = cacheManager.getController(url);
-      if (controller != null && mounted) {
-        setState(() {
-          _thumbController = controller;
-          _ready = true;
-        });
-      }
-      return;
-    }
-
-    // âœ… 2. ط­ط¯ط¯ ط§ظ„ظ…طµط¯ط± (ظ…ط­ظ„ظٹ ط£ظˆ ط´ط¨ظƒط©)
-    final localPath = _getLocalPath(url);
-    VideoPlayerController controller;
-
-    if (localPath != null) {
-      controller = VideoPlayerController.file(File(localPath));
-    } else {
-      controller = VideoPlayerController.networkUrl(
-        Uri.parse(url),
-        httpHeaders: const {
-          'User-Agent': 'Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36',
-          'Accept': '*/*',
-        },
-      );
-    }
-
-    try {
-      await controller.initialize();
-      if (!mounted) { controller.dispose(); return; }
-
-      // âœ… 3. ط§ط°ظ‡ط¨ ظ„ظ„ط«ط§ظ†ظٹط© 3 ط¨ط¯ظ„ ط£ظˆظ„ frame (ظ„طھط¬ظ†ط¨ ط§ظ„ط´ط§ط´ط© ط§ظ„ط³ظˆط¯ط§ط،)
-      final targetPos = controller.value.duration.inSeconds > 5
-          ? const Duration(seconds: 6)
-          : Duration(milliseconds: (controller.value.duration.inMilliseconds * 0.1).toInt());
-
-      await controller.seekTo(targetPos);
-
-      // âœ… 4. ط§ظ†طھط¸ط± ظ„ط­ط¸ط© ط­طھظ‰ ظٹط±ط³ظ… ط§ظ„ظ€ frame
-      await Future.delayed(const Duration(milliseconds: 200));
-
-      await controller.pause();
-
-      if (!mounted) { controller.dispose(); return; }
-
-      setState(() {
-        _thumbController = controller;
-        _ready = true;
-        _createdLocally = true;
-      });
-    } catch (_) {
-      controller.dispose();
-    }
-  }
-
-  String? _getLocalPath(String url) {
-    try {
-      final videoId = VideoDownloadService.videoIdFromUrl(url);
-      final downloadService =
-      Provider.of<VideoDownloadService>(context, listen: false);
-      final path = downloadService.getLocalPath(videoId);
-
-      if (path != null && File(path).existsSync()) {
-        return path;
-      }
-    } catch (_) {}
-    return null;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    // âœ… ط¥ط°ط§ ظٹظˆط¬ط¯ طµظˆط±ط© ظ…ط®طµطµط©
-    if (widget.imageUrl != null && widget.imageUrl!.isNotEmpty) {
-      return RadioImageWidget(
-        imageUrl: widget.imageUrl,
-        emoji: widget.emoji,
-        primary: widget.primary,
-        size: 165,
-        borderRadius: BorderRadius.circular(14),
-        fit: BoxFit.cover,
-      );
-    }
-
-    // âœ… ط¥ط°ط§ ط§ظ„ظپظٹط¯ظٹظˆ ط¬ط§ظ‡ط²طŒ ط§ط¹ط±ط¶ ط£ظˆظ„ frame
-    if (_ready && _thumbController != null) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(14),
-        child: SizedBox.expand(
-          child: FittedBox(
-            fit: BoxFit.cover,
-            child: SizedBox(
-              width: _thumbController!.value.size.width,
-              height: _thumbController!.value.size.height,
-              child: VideoPlayer(_thumbController!),
-            ),
-          ),
-        ),
-      );
-    }
-
-    // âœ… Fallback
-    return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            widget.primary.withValues(alpha: 0.2),
-            widget.primary.withValues(alpha: 0.05),
-          ],
-        ),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(widget.emoji, style: const TextStyle(fontSize: 32)),
-            const SizedBox(height: 4),
-            Icon(
-              Icons.videocam_rounded,
-              color: widget.primary.withValues(alpha: 0.5),
-              size: 18,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-// Models ط¯ط§ط®ظ„ظٹط©
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
+// ══════════════════════════════════════════════════════
+// Models داخلية
+// ══════════════════════════════════════════════════════
 
 class _VideoSection {
   final String title;

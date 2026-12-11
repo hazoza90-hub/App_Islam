@@ -67,6 +67,7 @@ class RadioDownloadService extends ChangeNotifier {
   final Map<int, http.Client> _activeClients = {};
   final Set<int> _activeStationDownloads = {};
   final Map<int, Set<int>> _nativeSurahNumbers = {};
+  final Map<int, Map<int, String>> _nativeSurahPaths = {};
   final Map<int, Map<int, String>> _externalSurahPaths = {};
 
   StationDownloadInfo? getInfo(int stationId) => _downloadInfo[stationId];
@@ -88,6 +89,7 @@ class RadioDownloadService extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     final downloaded = prefs.getStringList('downloaded_stations') ?? [];
     final itemService = ItemDownloadService();
+    var anyMirrored = false;
 
     for (final idStr in downloaded) {
       final id = int.tryParse(idStr);
@@ -95,6 +97,7 @@ class RadioDownloadService extends ChangeNotifier {
 
       final dir = await _getStationDir(id);
       final nativeSurahs = <int>{};
+      final nativePaths = <int, String>{};
       final station = RadioStationsData.byId(id);
 
       if (await dir.exists()) {
@@ -119,8 +122,16 @@ class RadioDownloadService extends ChangeNotifier {
           final num = int.tryParse(name);
           if (num != null) {
             nativeSurahs.add(num);
+            nativePaths[num] = file.path;
             if (station != null) {
-              itemService.mirrorSurahFromRadioDownload(station, num, file.path);
+              if (itemService.mirrorSurahFromRadioDownload(
+                station,
+                num,
+                file.path,
+                notify: false,
+              )) {
+                anyMirrored = true;
+              }
             }
           }
         }
@@ -128,6 +139,7 @@ class RadioDownloadService extends ChangeNotifier {
 
       if (nativeSurahs.isNotEmpty) {
         _nativeSurahNumbers[id] = nativeSurahs;
+        _nativeSurahPaths[id] = nativePaths;
       }
 
       final combined = <int>{
@@ -144,6 +156,9 @@ class RadioDownloadService extends ChangeNotifier {
           progress: 1.0,
         );
       }
+    }
+    if (anyMirrored) {
+      itemService.notifyBatchChanged();
     }
     notifyListeners();
   }
@@ -173,10 +188,35 @@ class RadioDownloadService extends ChangeNotifier {
     notifyListeners();
   }
 
-  void unregisterExternalSurah(int stationId, int surahNumber) {
+  void unregisterExternalSurah(
+    int stationId,
+    int surahNumber, {
+    String? deletedPath,
+  }) {
     _externalSurahPaths[stationId]?.remove(surahNumber);
     if (_externalSurahPaths[stationId]?.isEmpty ?? false) {
       _externalSurahPaths.remove(stationId);
+    }
+
+    final nativePath = _nativeSurahPaths[stationId]?[surahNumber];
+    final surahFileSuffix = '${surahNumber.toString().padLeft(3, '0')}.mp3';
+    final deletedMatchesNative =
+        deletedPath != null &&
+        ((nativePath != null && deletedPath == nativePath) ||
+            (deletedPath.contains('radio_offline') &&
+                deletedPath.endsWith(surahFileSuffix)));
+    final nativeMissingOnDisk =
+        nativePath != null && !File(nativePath).existsSync();
+
+    if (deletedMatchesNative || nativeMissingOnDisk) {
+      _nativeSurahPaths[stationId]?.remove(surahNumber);
+      if (_nativeSurahPaths[stationId]?.isEmpty ?? false) {
+        _nativeSurahPaths.remove(stationId);
+      }
+      _nativeSurahNumbers[stationId]?.remove(surahNumber);
+      if (_nativeSurahNumbers[stationId]?.isEmpty ?? false) {
+        _nativeSurahNumbers.remove(stationId);
+      }
     }
 
     final hasNative =
@@ -258,6 +298,8 @@ class RadioDownloadService extends ChangeNotifier {
 
         if (await file.exists() && await file.length() >= _minValidAudioBytes) {
           _nativeSurahNumbers.putIfAbsent(station.id, () => {}).add(surahNum);
+          _nativeSurahPaths.putIfAbsent(station.id, () => {})[surahNum] =
+              file.path;
           info.downloadedSurahs.add(surahNum);
           done++;
           info.downloadedCount = done;
@@ -332,6 +374,8 @@ class RadioDownloadService extends ChangeNotifier {
           await tmpFile.rename(file.path);
 
           _nativeSurahNumbers.putIfAbsent(station.id, () => {}).add(surahNum);
+          _nativeSurahPaths.putIfAbsent(station.id, () => {})[surahNum] =
+              file.path;
           info.downloadedSurahs.add(surahNum);
           done++;
           succeeded = true;
@@ -433,6 +477,7 @@ class RadioDownloadService extends ChangeNotifier {
       }
 
       _nativeSurahNumbers[stationId]?.remove(surahNumber);
+      _nativeSurahPaths[stationId]?.remove(surahNumber);
       _downloadInfo[stationId]?.downloadedSurahs.remove(surahNumber);
 
       final station = RadioStationsData.byId(stationId);
@@ -448,6 +493,9 @@ class RadioDownloadService extends ChangeNotifier {
         _downloadInfo[stationId]!.downloadedCount = 0;
         _downloadInfo[stationId]!.progress = 0;
         await _removeDownloadedStation(stationId);
+      } else if (_downloadInfo[stationId] != null) {
+        _downloadInfo[stationId]!.downloadedCount =
+            _downloadInfo[stationId]!.downloadedSurahs.length;
       }
       notifyListeners();
     } catch (e) {
@@ -473,14 +521,25 @@ class RadioDownloadService extends ChangeNotifier {
       }
 
       _nativeSurahNumbers.remove(stationId);
+      _nativeSurahPaths.remove(stationId);
       _downloadInfo.remove(stationId);
       await _removeDownloadedStation(stationId);
 
       final station = RadioStationsData.byId(stationId);
       if (station != null) {
         final itemService = ItemDownloadService();
+        var anyUnmirrored = false;
         for (final surahNum in existingSurahs) {
-          itemService.unmirrorSurahFromRadioDownload(station, surahNum);
+          if (itemService.unmirrorSurahFromRadioDownload(
+            station,
+            surahNum,
+            notify: false,
+          )) {
+            anyUnmirrored = true;
+          }
+        }
+        if (anyUnmirrored) {
+          itemService.notifyBatchChanged();
         }
       }
 

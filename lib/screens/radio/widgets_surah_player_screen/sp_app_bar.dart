@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/widgets_surah_player_screen/theme/sp_colors.dart';
 import 'package:islamic_app/screens/radio/widgets_surah_player_screen/theme/sp_shapes.dart';
 
@@ -62,7 +63,9 @@ class SpAppBar extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  isOnline ? '🌐 استماع مباشر' : '📱 تشغيل محلي',
+                  isOnline
+                      ? context.tr.radioListenLiveIcon
+                      : context.tr.radioPlayLocalIcon,
                   style: GoogleFonts.cairo(
                     fontSize: SpSizes.appBarSubtitleSize(isTablet),
                     color: SpColors.textTertiary(isDark),

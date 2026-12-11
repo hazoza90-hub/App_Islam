@@ -3,6 +3,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:provider/provider.dart';
 import '../data/recitation_categories_data.dart';
 import '../models/radio_station.dart';
@@ -34,7 +35,7 @@ class PlaybackHelper {
       final itemId = ItemDownloadService.itemIdFromRecitationItem(item);
       context.read<ItemDownloadService>().deleteDownload(itemId);
 
-      _showErrorSnack(context, 'الملف غير موجود، أعد تحميله');
+      _showErrorSnack(context, context.tr.radioFileMissingRedownload);
       return;
     }
 
@@ -72,7 +73,7 @@ class PlaybackHelper {
     required Color primary,
   }) {
     if (item.audioUrl == null || item.audioUrl!.isEmpty) {
-      _showErrorSnack(context, 'الرابط غير متاح حالياً');
+      _showErrorSnack(context, context.tr.radioLinkUnavailable);
       return;
     }
 
@@ -133,7 +134,7 @@ class PlaybackHelper {
     }
 
     if (context.mounted) {
-      _showErrorSnack(context, 'الرابط غير متاح حالياً');
+      _showErrorSnack(context, context.tr.radioLinkUnavailable);
     }
   }
 
@@ -153,10 +154,8 @@ class PlaybackHelper {
       url: url,
       category: 'تلاوات',
       categoryEn: 'Recitations',
-      description: isLocal
-          ? '${item.subtitle} • أوفلاين'
-          : item.subtitle,
-      descriptionEn: item.subtitle,
+      description: isLocal ? '${item.subtitle} • أوفلاين' : item.subtitle,
+      descriptionEn: isLocal ? '${item.subtitle} • Offline' : item.subtitle,
       iconEmoji: item.emoji,
       imageUrl: item.imageUrl,
     );
@@ -169,7 +168,6 @@ class PlaybackHelper {
         content: Text(
           message,
           style: GoogleFonts.cairo(),
-          textDirection: TextDirection.rtl,
         ),
         backgroundColor: Colors.red,
         behavior: SnackBarBehavior.floating,
@@ -195,10 +193,10 @@ class PlaybackHelper {
       url: url,
       category: parentItem.title,
       categoryEn: 'Recitations',
-      description: localPath != null
-          ? '${subItem.subtitle} • أوفلاين'
-          : subItem.subtitle,
-      descriptionEn: subItem.subtitle,
+      description:
+          localPath != null ? '${subItem.subtitle} • أوفلاين' : subItem.subtitle,
+      descriptionEn:
+          localPath != null ? '${subItem.subtitle} • Offline' : subItem.subtitle,
       iconEmoji: subItem.emoji,
       imageUrl: subItem.imageUrl ?? parentItem.imageUrl,
     );

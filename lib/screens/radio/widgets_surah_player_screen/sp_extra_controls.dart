@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/widgets_surah_player_screen/theme/sp_shapes.dart';
 
 /// ══════════════════════════════════════════════════════════════
@@ -39,7 +40,7 @@ class SpExtraControls extends StatelessWidget {
           if (isOnline)
             _ExtraButton(
               icon: Icons.download_rounded,
-              label: 'تحميل السورة',
+              label: context.tr.radioDownloadSurah,
               isActive: false,
               isDark: isDark,
               isTablet: isTablet,
@@ -49,7 +50,7 @@ class SpExtraControls extends StatelessWidget {
 
           _ExtraButton(
             icon: Icons.info_outline_rounded,
-            label: 'معلومات',
+            label: context.tr.radioInfo,
             isActive: false,
             isDark: isDark,
             isTablet: isTablet,
@@ -59,7 +60,7 @@ class SpExtraControls extends StatelessWidget {
           if (!isOnline && onRadioMode != null)
             _ExtraButton(
               icon: Icons.radio_rounded,
-              label: 'وضع الراديو',
+              label: context.tr.radioRadioMode,
               isActive: false,
               isDark: isDark,
               isTablet: isTablet,

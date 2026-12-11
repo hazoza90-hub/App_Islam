@@ -67,6 +67,23 @@ class IslamicRadioStation {
   // هل يدعم التحميل؟
   bool get supportsDownload => downloadBaseUrl != null;
 
+  String localizedName(BuildContext context) {
+    final code = Localizations.localeOf(context).languageCode;
+    if (code == 'ar') return name;
+    return nameEn.isNotEmpty ? nameEn : name;
+  }
+
+  String localizedCategory(BuildContext context) {
+    final code = Localizations.localeOf(context).languageCode;
+    if (code == 'ar') return category;
+    return categoryEn.isNotEmpty ? categoryEn : category;
+  }
+
+  String localizedDescription(BuildContext context) {
+    final code = Localizations.localeOf(context).languageCode;
+    if (code == 'ar') return description;
+    return descriptionEn.isNotEmpty ? descriptionEn : description;
+  }
 
   Map<String, dynamic> toJson() => {
     'id': id,

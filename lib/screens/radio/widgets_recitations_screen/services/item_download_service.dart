@@ -38,6 +38,20 @@ class ItemDownloadService extends ChangeNotifier {
   final Map<String, String> _itemUrls = {};
   final Map<String, bool> _cancelFlags = {};
   final Map<String, http.Client> _activeClients = {};
+  Future<void> _prefsChain = Future<void>.value();
+
+  Future<void> _enqueuePrefs(Future<void> Function() action) {
+    final next = _prefsChain.then((_) => action());
+    _prefsChain = next.catchError((Object e) {
+      debugPrint('⚠️ ItemDownload prefs chain error: $e');
+    });
+    return next;
+  }
+
+  List<String> _currentDownloadedKeys() => _downloads.entries
+      .where((e) => e.value.status == ItemDownloadStatus.downloaded)
+      .map((e) => e.key)
+      .toList();
 
   // Getters
   DownloadableItemInfo? getInfo(String itemId) => _downloads[itemId];
@@ -324,6 +338,7 @@ class ItemDownloadService extends ChangeNotifier {
   // ══ حذف التحميل ══
   Future<void> deleteDownload(String itemId) async {
     try {
+      cancelDownload(itemId);
       final path = _downloads[itemId]?.localPath;
       final savedUrl = _itemUrls.remove(itemId);
       if (path != null) {
@@ -338,6 +353,7 @@ class ItemDownloadService extends ChangeNotifier {
         RadioDownloadService().unregisterExternalSurah(
           match.station.id,
           match.surahNumber,
+          deletedPath: path,
         );
       }
 
@@ -442,31 +458,33 @@ class ItemDownloadService extends ChangeNotifier {
     String itemId,
     String path, {
     String? audioUrl,
-  }) async {
-    try {
+  }) {
+    return _enqueuePrefs(() async {
       final prefs = await SharedPreferences.getInstance();
-      final keys = prefs.getStringList('item_downloads_keys') ?? [];
-      if (!keys.contains(itemId)) {
+      final keys = _currentDownloadedKeys();
+      if (!keys.contains(itemId) &&
+          _downloads[itemId]?.status == ItemDownloadStatus.downloaded) {
         keys.add(itemId);
-        await prefs.setStringList('item_downloads_keys', keys);
       }
       await prefs.setString('item_path_$itemId', path);
       if (audioUrl != null && audioUrl.isNotEmpty) {
         await prefs.setString('item_url_$itemId', audioUrl);
       }
-    } catch (_) {}
+      await prefs.setStringList('item_downloads_keys', keys);
+    });
   }
 
-  Future<void> _removeDownload(String itemId) async {
-    try {
+  Future<void> _removeDownload(String itemId) {
+    return _enqueuePrefs(() async {
       final prefs = await SharedPreferences.getInstance();
-      final keys = prefs.getStringList('item_downloads_keys') ?? [];
-      keys.remove(itemId);
+      final keys = _currentDownloadedKeys();
       await prefs.setStringList('item_downloads_keys', keys);
       await prefs.remove('item_path_$itemId');
       await prefs.remove('item_url_$itemId');
-    } catch (_) {}
+    });
   }
+
+  void notifyBatchChanged() => notifyListeners();
 
   // ══ مزامنة السور مع RadioDownloadService دون استدعاء دائري ══
   ({IslamicRadioStation station, int surahNumber})? _matchStationSurah(
@@ -503,21 +521,22 @@ class ItemDownloadService extends ChangeNotifier {
     }
   }
 
-  void mirrorSurahFromRadioDownload(
+  bool mirrorSurahFromRadioDownload(
     IslamicRadioStation station,
     int surahNumber,
-    String path,
-  ) {
+    String path, {
+    bool notify = true,
+  }) {
     final streamUrl = station.surahStreamUrl(surahNumber);
     final dlUrl = station.surahUrl(surahNumber);
     final primaryUrl = streamUrl ?? dlUrl;
-    if (primaryUrl == null || primaryUrl.isEmpty) return;
+    if (primaryUrl == null || primaryUrl.isEmpty) return false;
 
     String surahName;
     try {
       surahName = QuranData.surahByNumber(surahNumber).name;
     } catch (_) {
-      return;
+      return false;
     }
 
     final item = RecitationItem(
@@ -529,12 +548,14 @@ class ItemDownloadService extends ChangeNotifier {
     );
     final itemId = _itemId(item);
 
-    if (_downloads[itemId]?.status == ItemDownloadStatus.downloading) return;
+    if (_downloads[itemId]?.status == ItemDownloadStatus.downloading) {
+      return false;
+    }
 
     final existing = _downloads[itemId];
     if (existing?.status == ItemDownloadStatus.downloaded &&
         existing?.localPath == path) {
-      return;
+      return false;
     }
 
     _downloads[itemId] = DownloadableItemInfo(
@@ -545,18 +566,20 @@ class ItemDownloadService extends ChangeNotifier {
     );
     _itemUrls[itemId] = primaryUrl;
     unawaited(_saveDownload(itemId, path, audioUrl: primaryUrl));
-    notifyListeners();
+    if (notify) notifyListeners();
+    return true;
   }
 
-  void unmirrorSurahFromRadioDownload(
+  bool unmirrorSurahFromRadioDownload(
     IslamicRadioStation station,
-    int surahNumber,
-  ) {
+    int surahNumber, {
+    bool notify = true,
+  }) {
     String surahName;
     try {
       surahName = QuranData.surahByNumber(surahNumber).name;
     } catch (_) {
-      return;
+      return false;
     }
 
     var changed = false;
@@ -579,7 +602,8 @@ class ItemDownloadService extends ChangeNotifier {
         changed = true;
       }
     }
-    if (changed) notifyListeners();
+    if (changed && notify) notifyListeners();
+    return changed;
   }
 
   /// تحميل سورة لقارئ معين مع تنظيم المجلدات

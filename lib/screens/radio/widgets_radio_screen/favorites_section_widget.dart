@@ -1,6 +1,7 @@
 // lib/screens/radio/widgets_radio_screen/favorites_section_widget.dart
 
 import 'package:flutter/material.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/models/radio_station.dart';
 import 'package:islamic_app/screens/radio/services/Radio_Intillegence.dart';
 import 'package:provider/provider.dart';
@@ -37,7 +38,7 @@ class FavoritesSectionWidget extends StatelessWidget {
           children: [
             const SizedBox(height: 22),
             SectionHeaderWidget(
-              title: '❤️ المفضلة',
+              title: context.tr.radioFavoritesTitle,
               isTablet: isTablet,
               stations: favs,
               category: 'المفضلة',
@@ -47,7 +48,7 @@ class FavoritesSectionWidget extends StatelessWidget {
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               physics: const BouncingScrollPhysics(),
-              padding: const EdgeInsets.only(right: 14),
+              padding: const EdgeInsetsDirectional.only(start: 14),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: favs

@@ -3,6 +3,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/data/recitation_categories_data.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/models/downloadable_item.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/item_download_service.dart';
@@ -60,11 +61,9 @@ class _RecSubItemsDownloadScreenState
     final safePadding = MediaQuery.of(context).padding;
     final bgColors = RecColors.bgGradient(context).colors;
 
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        backgroundColor: RecColors.background(context),
-        body: Stack(
+    return Scaffold(
+      backgroundColor: RecColors.background(context),
+      body: Stack(
           children: [
             Positioned.fill(
               child: RepaintBoundary(
@@ -119,8 +118,7 @@ class _RecSubItemsDownloadScreenState
             ),
           ],
         ),
-      ),
-    );
+      );
   }
 
   Widget _buildAppBar() {
@@ -150,7 +148,7 @@ class _RecSubItemsDownloadScreenState
           const SizedBox(width: 14),
           Expanded(
             child: Text(
-              'تحميل التلاوات',
+              context.tr.radioDownloadRecitations,
               style: GoogleFonts.cairo(
                 fontSize: 20,
                 fontWeight: FontWeight.w800,
@@ -172,7 +170,7 @@ class _RecSubItemsDownloadScreenState
                 ),
               ),
               child: Text(
-                '${_selectedIndices.length} تلاوة',
+                context.tr.radioRecitationsCount(_selectedIndices.length),
                 style: GoogleFonts.cairo(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
@@ -253,7 +251,8 @@ class _RecSubItemsDownloadScreenState
                       ),
                       const SizedBox(width: 3),
                       Text(
-                        '$downloadedCount/${_subItems.length} محملة',
+                        context.tr.radioDownloadedOutOfTotal(
+                            downloadedCount, _subItems.length),
                         style: GoogleFonts.cairo(
                           fontSize: 11,
                           color: Colors.green,
@@ -262,7 +261,7 @@ class _RecSubItemsDownloadScreenState
                       ),
                     ] else
                       Text(
-                        '${_subItems.length} تلاوة متاحة',
+                        context.tr.radioAvailableRecitationsCount(_subItems.length),
                         style: GoogleFonts.cairo(
                           fontSize: 11,
                           color: RecColors.textSecondary(context),
@@ -284,7 +283,7 @@ class _RecSubItemsDownloadScreenState
       child: Row(
         children: [
           _quickBtn(
-            label: 'تحديد الكل',
+            label: context.tr.radioSelectAll,
             icon: Icons.select_all_rounded,
             onTap: () {
               setState(() {
@@ -299,7 +298,7 @@ class _RecSubItemsDownloadScreenState
           ),
           const SizedBox(width: 8),
           _quickBtn(
-            label: 'إلغاء الكل',
+            label: context.tr.radioDeselectAll,
             icon: Icons.deselect_rounded,
             onTap: () => setState(() => _selectedIndices.clear()),
           ),
@@ -553,8 +552,8 @@ class _RecSubItemsDownloadScreenState
                 mainAxisAlignment: MainAxisAlignment.spaceAround,
                 children: [
                   _summaryItem(
-                    'سيُحمَّل',
-                    '$actualSelected تلاوة',
+                    context.tr.radioWillDownload,
+                    context.tr.radioRecitationsCount(actualSelected),
                     widget.primary,
                   ),
                 ],
@@ -564,14 +563,14 @@ class _RecSubItemsDownloadScreenState
           ],
           if (anyDownloading)
             _actionBtn(
-              label: 'جاري التحميل...',
+              label: context.tr.radioDownloadingEllipsis,
               icon: Icons.hourglass_top_rounded,
               color: Colors.orange,
               onTap: () {},
             )
           else if (actualSelected > 0)
             _actionBtn(
-              label: 'تحميل $actualSelected تلاوة',
+              label: context.tr.radioDownloadNRecitations(actualSelected),
               icon: Icons.download_rounded,
               color: widget.primary,
               onTap: _startDownload,
@@ -585,7 +584,7 @@ class _RecSubItemsDownloadScreenState
               ),
               child: Center(
                 child: Text(
-                  'اختر تلاوات للتحميل',
+                  context.tr.radioSelectRecitationsToDownload,
                   style: GoogleFonts.cairo(
                     fontSize: 14,
                     color: RecColors.textHint(context),

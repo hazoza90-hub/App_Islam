@@ -1,11 +1,17 @@
 ﻿// lib/screens/radio/widgets_radio_screen/recent_listening_widget.dart
 
+import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/models/radio_station.dart';
+import 'package:islamic_app/screens/radio/models/recitation_models.dart';
 import 'package:islamic_app/screens/radio/services/audio_coordinator.dart';
 import 'package:islamic_app/screens/radio/services/listening_history_service.dart';
+import 'package:islamic_app/screens/radio/services/radio_download_service.dart';
 import 'package:islamic_app/screens/radio/widgets/station_image_widget.dart';
+import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/item_download_service.dart';
 import 'package:provider/provider.dart';
 
 import '../data/radio_data.dart';
@@ -71,7 +77,7 @@ class RecentListeningWidget extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          'آخر ما استمعت إليه',
+                          context.tr.radioRecentTitle,
                           style: GoogleFonts.cairo(
                             fontSize: isTablet ? 16 : 14,
                             fontWeight: FontWeight.w800,
@@ -79,7 +85,7 @@ class RecentListeningWidget extends StatelessWidget {
                           ),
                         ),
                         Text(
-                          '${items.length} عنصر',
+                          context.tr.radioItemsCount(items.length),
                           style: GoogleFonts.cairo(
                             fontSize: isTablet ? 11 : 10,
                             color: isDark
@@ -108,7 +114,7 @@ class RecentListeningWidget extends StatelessWidget {
                         ),
                       ),
                       child: Text(
-                        'مسح',
+                        context.tr.radioClear,
                         style: GoogleFonts.cairo(
                           fontSize: 10,
                           fontWeight: FontWeight.w600,
@@ -127,7 +133,7 @@ class RecentListeningWidget extends StatelessWidget {
                 child: ListView.builder(
                   scrollDirection: Axis.horizontal,
                   physics: const BouncingScrollPhysics(),
-                  padding: const EdgeInsets.only(right: 16),
+                  padding: const EdgeInsetsDirectional.only(start: 16),
                   itemCount: items.length,
                   itemBuilder: (_, i) => _buildHistoryCard(
                     context,
@@ -157,7 +163,7 @@ class RecentListeningWidget extends StatelessWidget {
       onLongPress: () => _showItemOptions(context, item, index),
       child: Container(
         width: cardW,
-        margin: const EdgeInsets.only(left: 12),
+        margin: const EdgeInsetsDirectional.only(end: 12),
         decoration: BoxDecoration(
           color: isDark
               ? Colors.white.withValues(alpha: 0.05)
@@ -227,7 +233,7 @@ class RecentListeningWidget extends StatelessWidget {
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
-                          item.typeLabel,
+                          _localizedTypeLabel(context, item.type),
                           style: const TextStyle(
                             fontSize: 8,
                             fontWeight: FontWeight.w700,
@@ -236,9 +242,9 @@ class RecentListeningWidget extends StatelessWidget {
                         ),
                       ),
                     ),
-                    Positioned(
+                    PositionedDirectional(
                       bottom: 6,
-                      left: 6,
+                      end: 6,
                       child: Container(
                         width: 28,
                         height: 28,
@@ -282,7 +288,7 @@ class RecentListeningWidget extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    item.timeAgo,
+                    _localizedTimeAgo(context, item.listenedAt),
                     style: GoogleFonts.cairo(
                       fontSize: 9,
                       color: isDark ? Colors.white38 : Colors.black38,
@@ -297,12 +303,132 @@ class RecentListeningWidget extends StatelessWidget {
     );
   }
 
-  void _playItem(BuildContext context, ListeningHistoryItem item) {
+  String _localizedTypeLabel(BuildContext context, String type) {
+    switch (type) {
+      case 'radio':
+        return context.tr.radioTypeRadio;
+      case 'surah':
+        return context.tr.radioTypeSurah;
+      case 'recitation':
+        return context.tr.radioTypeRecitation;
+      case 'local':
+        return context.tr.radioTypeOffline;
+      default:
+        return '';
+    }
+  }
+
+  String _localizedTimeAgo(BuildContext context, DateTime listenedAt) {
+    final diff = DateTime.now().difference(listenedAt);
+    if (diff.inMinutes < 1) return context.tr.radioTimeJustNow;
+    if (diff.inMinutes < 60) {
+      return context.tr.radioTimeMinutesAgo(diff.inMinutes);
+    }
+    if (diff.inHours < 24) return context.tr.radioTimeHoursAgo(diff.inHours);
+    if (diff.inDays < 7) return context.tr.radioTimeDaysAgo(diff.inDays);
+    return context.tr.radioTimeWeeksAgo((diff.inDays / 7).floor());
+  }
+
+  Future<void> _playItem(BuildContext context, ListeningHistoryItem item) async {
     final coordinator = context.read<AudioCoordinator>();
 
-    IslamicRadioStation? station;
-    if (item.stationId != null) {
-      station = RadioStationsData.byId(item.stationId!);
+    if (item.type == 'surah') {
+      final station =
+          item.stationId != null
+              ? RadioStationsData.byId(item.stationId!)
+              : null;
+      final surahNum = item.surahNumber;
+      if (station != null && surahNum != null) {
+        final localPath = await RadioDownloadService().getSurahPath(
+          station.id,
+          surahNum,
+        );
+        if (!context.mounted) return;
+        if (localPath != null && File(localPath).existsSync()) {
+          unawaited(
+            coordinator.playOfflineSurah(
+              station: station,
+              surahNumber: surahNum,
+            ),
+          );
+          onStationPlayed();
+          return;
+        }
+        if (station.surahStreamUrl(surahNum) != null) {
+          unawaited(
+            coordinator.playOnlineSurah(
+              station: station,
+              surahNumber: surahNum,
+            ),
+          );
+          onStationPlayed();
+          return;
+        }
+      }
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(context.tr.radioPlaybackUnavailable)),
+        );
+      }
+      return;
+    }
+
+    if (item.type == 'local') {
+      if (item.audioUrl.isEmpty || !File(item.audioUrl).existsSync()) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(context.tr.radioDownloadedFileMissing)),
+          );
+        }
+        return;
+      }
+      final station = IslamicRadioStation(
+        id: item.stationId ?? item.audioUrl.hashCode.abs(),
+        name: item.title,
+        nameEn: item.title,
+        url: item.audioUrl,
+        category: 'تلاوات',
+        categoryEn: 'Recitations',
+        description: item.subtitle,
+        descriptionEn: item.subtitle,
+        iconEmoji: item.emoji,
+        imageUrl: item.imageUrl,
+        imageAsset: item.imageAsset,
+      );
+      unawaited(coordinator.playLocalItem(station: station));
+      onStationPlayed();
+      return;
+    }
+
+    IslamicRadioStation? station =
+        item.stationId != null ? RadioStationsData.byId(item.stationId!) : null;
+    final itemDownload = context.read<ItemDownloadService>();
+    final tempItem = RecitationItem(
+      title: item.title,
+      subtitle: item.subtitle,
+      emoji: item.emoji,
+      audioUrl: item.audioUrl,
+      imageUrl: item.imageUrl,
+    );
+    final itemId = ItemDownloadService.itemIdFromRecitationItem(tempItem);
+    final localPath = itemDownload.getLocalPath(itemId);
+    if (localPath != null && File(localPath).existsSync()) {
+      final localStation = IslamicRadioStation(
+        id: station?.id ?? item.audioUrl.hashCode.abs(),
+        name: station?.name ?? item.title,
+        nameEn: station?.nameEn ?? item.title,
+        url: localPath,
+        category: station?.category ?? 'تلاوات',
+        categoryEn: station?.categoryEn ?? 'Recitations',
+        description: station?.description ?? item.subtitle,
+        descriptionEn: station?.descriptionEn ?? item.subtitle,
+        iconEmoji: station?.iconEmoji ?? item.emoji,
+        imageUrl: station?.imageUrl ?? item.imageUrl,
+        imageAsset: station?.imageAsset ?? item.imageAsset,
+      );
+      unawaited(coordinator.playLocalItem(station: localStation));
+      onStationPlayed();
+      return;
     }
 
     station ??= IslamicRadioStation(
@@ -319,26 +445,8 @@ class RecentListeningWidget extends StatelessWidget {
       imageAsset: item.imageAsset,
     );
 
-    switch (item.type) {
-      case 'radio':
-        coordinator.playOnlineRadio(station);
-        onStationPlayed();
-        break;
-      case 'surah':
-        if (item.surahNumber != null) {
-          coordinator.playOnlineSurah(
-            station: station,
-            surahNumber: item.surahNumber!,
-          );
-        }
-        break;
-      case 'local':
-        coordinator.playLocalItem(station: station);
-        break;
-      default:
-        coordinator.playOnlineRadio(station);
-        onStationPlayed();
-    }
+    unawaited(coordinator.playOnlineRadio(station));
+    onStationPlayed();
   }
 
   void _showItemOptions(
@@ -400,7 +508,7 @@ class RecentListeningWidget extends StatelessWidget {
                     Icon(Icons.play_arrow_rounded, color: primary, size: 20),
                     const SizedBox(width: 8),
                     Text(
-                      'تشغيل',
+                      context.tr.radioPlayAction,
                       style: GoogleFonts.cairo(
                         fontSize: 14,
                         fontWeight: FontWeight.w700,
@@ -431,7 +539,7 @@ class RecentListeningWidget extends StatelessWidget {
                     const Icon(Icons.delete_rounded, color: Colors.red, size: 20),
                     const SizedBox(width: 8),
                     Text(
-                      'حذف من السجل',
+                      context.tr.radioRemoveFromHistory,
                       style: GoogleFonts.cairo(
                         fontSize: 14,
                         fontWeight: FontWeight.w700,
@@ -463,25 +571,23 @@ class RecentListeningWidget extends StatelessWidget {
           borderRadius: BorderRadius.circular(20),
         ),
         title: Text(
-          'مسح سجل الاستماع',
+          context.tr.radioClearHistoryTitle,
           style: GoogleFonts.cairo(
             fontWeight: FontWeight.w800,
             color: isDark ? Colors.white : Colors.black87,
           ),
-          textDirection: TextDirection.rtl,
         ),
         content: Text(
-          'هل تريد مسح كل سجل الاستماع؟',
+          context.tr.radioClearHistoryConfirm,
           style: GoogleFonts.cairo(
             color: isDark ? Colors.white60 : Colors.black54,
           ),
-          textDirection: TextDirection.rtl,
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
             child: Text(
-              'إلغاء',
+              context.tr.cancel,
               style: GoogleFonts.cairo(color: Colors.grey),
             ),
           ),
@@ -497,7 +603,7 @@ class RecentListeningWidget extends StatelessWidget {
               ),
             ),
             child: Text(
-              'مسح',
+              context.tr.radioClear,
               style: GoogleFonts.cairo(
                 color: Colors.white,
                 fontWeight: FontWeight.w700,

@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/widgets_surah_player_screen/theme/sp_colors.dart';
 import 'package:islamic_app/screens/radio/widgets_surah_player_screen/theme/sp_shapes.dart';
 
@@ -85,7 +86,7 @@ class SpProgressBar extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(_format(position), style: timeStyle),
-                if (isOnline) _buildOnlineIndicator(),
+                if (isOnline) _buildOnlineIndicator(context),
                 Text(_format(duration), style: timeStyle),
               ],
             ),
@@ -95,7 +96,7 @@ class SpProgressBar extends StatelessWidget {
     );
   }
 
-  Widget _buildOnlineIndicator() {
+  Widget _buildOnlineIndicator(BuildContext context) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -106,7 +107,7 @@ class SpProgressBar extends StatelessWidget {
         ),
         const SizedBox(width: 3),
         Text(
-          'مباشر',
+          context.tr.radioLiveText,
           style: GoogleFonts.cairo(
             fontSize: 10,
             color: Colors.blue.withValues(alpha: 0.5),

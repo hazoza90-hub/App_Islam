@@ -315,6 +315,14 @@ class RecitationCategoriesData {
     return baseName.replaceAll('.json', '');
   }
 
+  static String? _expectedYouTubeGroupEmoji(String fileName) {
+    final baseName = fileName.split('/').last;
+    if (baseName.endsWith('.live.json')) return '🔴';
+    if (baseName.endsWith('.videos.json')) return '🎙️';
+    if (baseName.endsWith('.shorts.json')) return '📱';
+    return null;
+  }
+
   static bool _isYouTubeJsonFile(String fileName) {
     return fileName.endsWith('.youtube.json') ||
         fileName.endsWith('.live.json') ||
@@ -780,11 +788,11 @@ class RecitationCategoriesData {
         title: title,
         subtitle: channelName,
         emoji: '',
-        audioUrl: youtubeUrl,
+        audioUrl: '',
         imageUrl: 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg',
         videoUrl: youtubeUrl,
         videoSource: VideoSource.youtube,
-        mediaType: MediaType.both,
+        mediaType: MediaType.video,
       );
 
       // تصنيف: shorts أولاً (أدق)، ثم live (مع النفي)، ثم videos
@@ -951,12 +959,12 @@ class RecitationCategoriesData {
   }) {
     final oldIds =
         oldSubItems
-            .map((s) => _videoIdFromUrl(s.audioUrl))
+            .map((s) => _videoIdFromUrl(s.bestPlayUrl))
             .where((id) => id.isNotEmpty)
             .toList();
     final newIds =
         newSubItems
-            .map((s) => _videoIdFromUrl(s.audioUrl))
+            .map((s) => _videoIdFromUrl(s.bestPlayUrl))
             .where((id) => id.isNotEmpty)
             .toList();
     final mergedIds = mergeYouTubeItems(
@@ -969,14 +977,14 @@ class RecitationCategoriesData {
       if (newIdsSet.contains(id)) {
         result.add(
           newSubItems.firstWhere(
-            (s) => _videoIdFromUrl(s.audioUrl) == id,
+            (s) => _videoIdFromUrl(s.bestPlayUrl) == id,
             orElse: () => newSubItems.first,
           ),
         );
       } else {
         result.add(
           oldSubItems.firstWhere(
-            (s) => _videoIdFromUrl(s.audioUrl) == id,
+            (s) => _videoIdFromUrl(s.bestPlayUrl) == id,
             orElse: () => oldSubItems.first,
           ),
         );
@@ -1130,17 +1138,25 @@ class RecitationCategoriesData {
               if (res.etagUpdated) etagsModified = true;
 
               if (res.statusCode == 304) {
+                if (_loadedCacheFiles.contains(safeName)) {
+                  return null; // ✅ هذا الملف بالذات محمّل ومدمج بالفعل
+                }
                 final expectedCatId = _categoryIdFromYouTubeFile(file);
-                final alreadyLoadedInLive =
+                final expectedEmoji = _expectedYouTubeGroupEmoji(file);
+                final matchingCatIdx = _liveList.indexWhere(
+                  (c) => c.id == expectedCatId,
+                );
+                final hasMatchingGroupInLive =
+                    matchingCatIdx >= 0 &&
                     _loadedYouTubeCategoryIds.contains(expectedCatId) &&
-                    _liveList.any(
-                      (c) =>
-                          c.id == expectedCatId &&
-                          c.items.any(_isYouTubeGroupItem),
-                    );
-                if (_loadedCacheFiles.contains(safeName) ||
-                    alreadyLoadedInLive) {
-                  return null; // ✅ محمّل من الكاش بالفعل — لا داعي لإعادة فك JSON
+                    _liveList[matchingCatIdx].items.any((item) {
+                      if (!_isYouTubeGroupItem(item)) return false;
+                      return expectedEmoji == null ||
+                          item.emoji == expectedEmoji;
+                    });
+                if (hasMatchingGroupInLive) {
+                  _loadedCacheFiles.add(safeName);
+                  return null;
                 }
                 final cached = await _loadSingleCacheFile(safeName);
                 if (cached == null || cached.isEmpty) return null;

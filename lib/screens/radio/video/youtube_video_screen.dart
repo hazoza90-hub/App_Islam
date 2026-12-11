@@ -1,7 +1,11 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:youtube_player_flutter/youtube_player_flutter.dart';
+import '../services/audio_coordinator.dart';
 
 /// مشغل يوتيوب محلي داخل صفحة مستقلة.
 /// لا ينقل المتحكم إلى مشغل عام ولا يمرر رابط يوتيوب إلى just_audio.
@@ -23,7 +27,8 @@ class YoutubeVideoScreen extends StatefulWidget {
   State<YoutubeVideoScreen> createState() => _YoutubeVideoScreenState();
 }
 
-class _YoutubeVideoScreenState extends State<YoutubeVideoScreen> {
+class _YoutubeVideoScreenState extends State<YoutubeVideoScreen>
+    with WidgetsBindingObserver {
   YoutubePlayerController? _controller;
   String? _error;
   bool _wasFullScreen = false;
@@ -31,9 +36,13 @@ class _YoutubeVideoScreenState extends State<YoutubeVideoScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(AudioCoordinator().stopAll());
+    unawaited(WakelockPlus.enable());
+
     final id = YoutubePlayer.convertUrlToId(widget.url);
     if (id == null || id.isEmpty) {
-      _error = 'رابط فيديو يوتيوب غير صالح';
+      _error = 'invalid';
       return;
     }
     _controller = YoutubePlayerController(
@@ -45,6 +54,18 @@ class _YoutubeVideoScreenState extends State<YoutubeVideoScreen> {
         forceHD: false,
       ),
     )..addListener(_syncFullscreenState);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      _controller?.pause();
+      unawaited(WakelockPlus.disable());
+    } else if (state == AppLifecycleState.resumed) {
+      if (_controller?.value.isPlaying == true) {
+        unawaited(WakelockPlus.enable());
+      }
+    }
   }
 
   void _syncFullscreenState() {
@@ -60,6 +81,7 @@ class _YoutubeVideoScreenState extends State<YoutubeVideoScreen> {
     } else {
       _restorePortraitMode();
     }
+    if (mounted) setState(() {});
   }
 
   void _restorePortraitMode() {
@@ -69,6 +91,8 @@ class _YoutubeVideoScreenState extends State<YoutubeVideoScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(WakelockPlus.disable());
     _controller?.removeListener(_syncFullscreenState);
     _controller?.dispose();
     _restorePortraitMode();
@@ -82,58 +106,80 @@ class _YoutubeVideoScreenState extends State<YoutubeVideoScreen> {
     final foreground = isDark ? Colors.white : const Color(0xFF17171A);
     final muted = isDark ? Colors.white60 : const Color(0xFF64646D);
 
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
+    if (_error != null || _controller == null) {
+      return Scaffold(
         appBar: AppBar(
-          title: Text('مشغل يوتيوب', style: GoogleFonts.cairo(fontSize: 17)),
+          title: Text(
+            context.tr.radioYoutubePlayerTitle,
+            style: GoogleFonts.cairo(fontSize: 17),
+          ),
         ),
-        body:
-            _error != null
-                ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(
-                      _error!,
-                      textAlign: TextAlign.center,
-                      style: GoogleFonts.cairo(color: muted),
-                    ),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              context.tr.radioYoutubeInvalidUrl,
+              textAlign: TextAlign.center,
+              style: GoogleFonts.cairo(color: muted),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return PopScope(
+      canPop: !(_controller?.value.isFullScreen ?? false),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && (_controller?.value.isFullScreen ?? false)) {
+          _controller?.toggleFullScreenMode();
+        }
+      },
+      child: YoutubePlayerBuilder(
+        player: YoutubePlayer(
+          controller: _controller!,
+          showVideoProgressIndicator: true,
+          progressIndicatorColor: widget.primary,
+          progressColors: ProgressBarColors(
+            playedColor: widget.primary,
+            handleColor: widget.primary,
+          ),
+        ),
+        builder: (context, player) {
+          return Scaffold(
+            appBar: AppBar(
+              title: Text(
+                context.tr.radioYoutubePlayerTitle,
+                style: GoogleFonts.cairo(fontSize: 17),
+              ),
+            ),
+            body: ListView(
+              children: [
+                player,
+                Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        widget.title,
+                        style: GoogleFonts.cairo(
+                          color: foreground,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        widget.subtitle,
+                        style: GoogleFonts.cairo(color: muted),
+                      ),
+                    ],
                   ),
-                )
-                : ListView(
-                  children: [
-                    YoutubePlayer(
-                      controller: _controller!,
-                      showVideoProgressIndicator: true,
-                      progressIndicatorColor: widget.primary,
-                      progressColors: ProgressBarColors(
-                        playedColor: widget.primary,
-                        handleColor: widget.primary,
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            widget.title,
-                            style: GoogleFonts.cairo(
-                              color: foreground,
-                              fontSize: 18,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            widget.subtitle,
-                            style: GoogleFonts.cairo(color: muted),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
                 ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }

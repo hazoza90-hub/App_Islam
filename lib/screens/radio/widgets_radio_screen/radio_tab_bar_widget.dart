@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/widgets_radio_screen/theme/radio_colors.dart';
 import 'package:islamic_app/screens/radio/widgets_radio_screen/theme/radio_shapes.dart';
 
@@ -48,9 +49,9 @@ class RadioTabBarWidget extends StatelessWidget {
           fontWeight: FontWeight.w500,
         ),
         tabs: [
-          _buildTab('📻', 'الراديو'),
-          _buildTab('🎵', 'تلاوات'),
-          _buildTab('🎬', 'مرئيات'),
+          _buildTab('📻', context.tr.radioTabRadio),
+          _buildTab('🎵', context.tr.radioTabRecitations),
+          _buildTab('🎬', context.tr.radioTabVideos),
         ],
       ),
     );

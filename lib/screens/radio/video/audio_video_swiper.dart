@@ -3,10 +3,13 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/video/services/playback_position_service.dart';
 import 'package:islamic_app/screens/radio/video/services/video_cache_manager.dart';
 import 'package:islamic_app/screens/radio/video/widgets/video_page_widget.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 import '../data/recitation_categories_data.dart';
+import '../services/audio_coordinator.dart';
 
 class AudioVideoSwiper extends StatefulWidget {
   final RecitationSubItem item;
@@ -39,7 +42,8 @@ class AudioVideoSwiper extends StatefulWidget {
   State<AudioVideoSwiper> createState() => _AudioVideoSwiperState();
 }
 
-class _AudioVideoSwiperState extends State<AudioVideoSwiper> {
+class _AudioVideoSwiperState extends State<AudioVideoSwiper>
+    with WidgetsBindingObserver {
   late final PageController _pageController;
   final _cacheManager = VideoCacheManager();
   final _posService = PlaybackPositionService();
@@ -53,17 +57,40 @@ class _AudioVideoSwiperState extends State<AudioVideoSwiper> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _pageController = PageController();
     _preloadVideo();
     _startPositionSaver();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final url = widget.item.videoUrl;
+    if (state == AppLifecycleState.paused) {
+      if (url != null && url.isNotEmpty) {
+        try {
+          _cacheManager.getController(url)?.pause();
+        } catch (_) {}
+      }
+      unawaited(WakelockPlus.disable());
+    } else if (state == AppLifecycleState.resumed) {
+      if (_currentPage == 1 &&
+          url != null &&
+          url.isNotEmpty &&
+          (_cacheManager.getController(url)?.value.isPlaying ?? false)) {
+        unawaited(WakelockPlus.enable());
+      }
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _saveTimer?.cancel();
     _saveCurrentPosition();
+    unawaited(WakelockPlus.disable());
 
-    // âœ… ط£ظˆظ‚ظپ ط§ظ„ظپظٹط¯ظٹظˆ ط¹ظ†ط¯ ط§ظ„ط®ط±ظˆط¬
+    // ✅ أوقف الفيديو عند الخروج
     final url = widget.item.videoUrl;
     if (url != null && url.isNotEmpty) {
       final controller = _cacheManager.getController(url);
@@ -157,8 +184,10 @@ class _AudioVideoSwiperState extends State<AudioVideoSwiper> {
   }
 
   Future<void> _switchToVideo() async {
-    // âœ… ط£ظˆظ‚ظپ ط§ظ„طµظˆطھ ط£ظˆظ„ط§ظ‹ ظˆط§ظ†طھط¸ط± ظپط¹ظ„ط§ظ‹
+    // ✅ أوقف الصوت أولاً وانتظر فعلاً ثم أوقف جميع المشغلات وفعّل Wakelock
     await widget.onPauseAudio();
+    unawaited(AudioCoordinator().stopAll());
+    unawaited(WakelockPlus.enable());
     await Future.delayed(const Duration(milliseconds: 100));
 
     final url = widget.item.videoUrl;
@@ -173,20 +202,24 @@ class _AudioVideoSwiperState extends State<AudioVideoSwiper> {
   }
 
   Future<void> _switchToAudio() async {
+    unawaited(WakelockPlus.disable());
     final url = widget.item.videoUrl;
-    if (url == null) return;
+    Duration currentPos = Duration.zero;
+    if (url != null) {
+      final c = _cacheManager.getController(url);
+      if (c != null) {
+        // ✅ احفظ الوقت وأوقف الفيديو أولاً
+        currentPos = c.value.position;
+        await c.pause();
+        await Future.delayed(const Duration(milliseconds: 100));
+      }
+    }
 
-    final c = _cacheManager.getController(url);
-    if (c == null) return;
-
-    // âœ… ط§ط­ظپط¸ ط§ظ„ظˆظ‚طھ ظˆط£ظˆظ‚ظپ ط§ظ„ظپظٹط¯ظٹظˆ ط£ظˆظ„ط§ظ‹
-    final currentPos = c.value.position;
-    await c.pause();
-    await Future.delayed(const Duration(milliseconds: 100));
-
-    // âœ… ط«ظ… ط´ط؛ظ‘ظ„ ط§ظ„طµظˆطھ
-    await widget.onSeekAudio(currentPos);
+    // ✅ استأنف الصوت ثم انتقل لنفس الموضع
     await widget.onResumeAudio();
+    if (currentPos.inSeconds > 0) {
+      await widget.onSeekAudio(currentPos);
+    }
   }
 
   // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
@@ -206,7 +239,7 @@ class _AudioVideoSwiperState extends State<AudioVideoSwiper> {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               _TabBtn(
-                label: '🎵 صوت',
+                label: context.tr.radioAudioTabPill,
                 isActive: _currentPage == 0,
                 primary: widget.primary,
                 isDark: isDark,
@@ -216,7 +249,9 @@ class _AudioVideoSwiperState extends State<AudioVideoSwiper> {
               ),
               const SizedBox(width: 8),
               _TabBtn(
-                label: _videoLoading ? '🎬 تحضير...' : '🎬 فيديو',
+                label: _videoLoading
+                    ? context.tr.radioVideoPreparingPill
+                    : context.tr.radioVideoTabPill,
                 isActive: _currentPage == 1,
                 primary: widget.primary,
                 isDark: isDark,
@@ -257,7 +292,7 @@ class _AudioVideoSwiperState extends State<AudioVideoSwiper> {
             children: [
               const Icon(Icons.error_outline, color: Colors.red, size: 40),
               const SizedBox(height: 8),
-              Text('فشل تحميل الفيديو',
+              Text(context.tr.radioVideoLoadFailed,
                   style: GoogleFonts.cairo(color: Colors.white54)),
               const SizedBox(height: 12),
               GestureDetector(
@@ -272,7 +307,7 @@ class _AudioVideoSwiperState extends State<AudioVideoSwiper> {
                     color: widget.primary,
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: Text('إعادة',
+                  child: Text(context.tr.radioRetry,
                       style: GoogleFonts.cairo(
                           color: Colors.white,
                           fontWeight: FontWeight.w700)),
@@ -289,7 +324,7 @@ class _AudioVideoSwiperState extends State<AudioVideoSwiper> {
       return Container(
         color: Colors.black,
         child: Center(
-          child: Text('لا يوجد فيديو',
+          child: Text(context.tr.radioNoVideoAvailable,
               style: GoogleFonts.cairo(color: Colors.white54)),
         ),
       );

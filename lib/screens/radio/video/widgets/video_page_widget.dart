@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:provider/provider.dart';
 import 'package:video_player/video_player.dart';
 import '../../data/recitation_categories_data.dart';
@@ -381,7 +382,7 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
-                        '← اسحب للعودة للصوت',
+                        context.tr.radioSwipeBackToAudio,
                         style: GoogleFonts.cairo(
                           fontSize: 10,
                           color: Colors.white54,
@@ -521,14 +522,17 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
                 _isFullscreen
                     ? Icons.fullscreen_exit_rounded
                     : Icons.fullscreen_rounded,
-            label: _isFullscreen ? 'تصغير' : 'تكبير',
+            label:
+                _isFullscreen
+                    ? context.tr.radioMinimize
+                    : context.tr.radioFullscreen,
             onTap: _toggleFullscreen,
           ),
           const SizedBox(height: 14),
           _SideBtn(
             size: s,
             icon: Icons.visibility_off_rounded,
-            label: 'خالية',
+            label: context.tr.radioCleanMode,
             onTap: _toggleCleanMode,
           ),
           const SizedBox(height: 14),
@@ -538,7 +542,10 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
                 c.value.volume > 0
                     ? Icons.volume_up_rounded
                     : Icons.volume_off_rounded,
-            label: c.value.volume > 0 ? 'صوت' : 'كتم',
+            label:
+                c.value.volume > 0
+                    ? context.tr.radioSoundOn
+                    : context.tr.radioMuted,
             onTap: () {
               HapticFeedback.selectionClick();
               c.setVolume(c.value.volume > 0 ? 0 : 1);
@@ -553,7 +560,7 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
                 return _SideBtn(
                   size: s,
                   icon: Icons.download_done_rounded,
-                  label: 'محمّل',
+                  label: context.tr.radioDownloadedTag,
                   color: Colors.green,
                   onTap: _showDownloadSheet,
                 );
@@ -598,7 +605,7 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
               return _SideBtn(
                 size: s,
                 icon: Icons.download_rounded,
-                label: 'تحميل',
+                label: context.tr.radioDownloadBtn,
                 onTap: _showDownloadSheet,
               );
             },
@@ -700,7 +707,7 @@ class _DownloadSheetState extends State<_DownloadSheet> {
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          'الحجم:',
+                          context.tr.radioSizeColon('').trimRight(),
                           style: GoogleFonts.cairo(
                             fontSize: 12,
                             color: Colors.white54,
@@ -719,7 +726,7 @@ class _DownloadSheetState extends State<_DownloadSheet> {
                             : Text(
                               _size != null
                                   ? VideoSizeService.formatBytes(_size)
-                                  : 'غير معروف',
+                                  : context.tr.radioUnknown,
                               style: GoogleFonts.cairo(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w700,
@@ -743,7 +750,7 @@ class _DownloadSheetState extends State<_DownloadSheet> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                _btn('إلغاء', Icons.close_rounded, Colors.red, () {
+                _btn(context.tr.cancel, Icons.close_rounded, Colors.red, () {
                   dl.cancelDownload(widget.videoId);
                   Navigator.pop(context);
                 }),
@@ -764,7 +771,7 @@ class _DownloadSheetState extends State<_DownloadSheet> {
                       ),
                       const SizedBox(width: 8),
                       Text(
-                        'تم التحميل ✓',
+                        context.tr.radioDownloadCompleteCheck,
                         style: GoogleFonts.cairo(
                           fontSize: 13,
                           fontWeight: FontWeight.w700,
@@ -775,13 +782,13 @@ class _DownloadSheetState extends State<_DownloadSheet> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                _btn('حذف', Icons.delete_rounded, Colors.red, () {
+                _btn(context.tr.radioDelete, Icons.delete_rounded, Colors.red, () {
                   dl.deleteDownload(widget.videoId);
                   Navigator.pop(context);
                 }),
               ] else
                 _btn(
-                  'تحميل الفيديو',
+                  context.tr.radioDownloadVideo,
                   Icons.download_rounded,
                   widget.primary,
                   () {

@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/widgets_surah_player_screen/theme/sp_colors.dart';
 import 'package:islamic_app/screens/radio/widgets_surah_player_screen/theme/sp_shapes.dart';
 
@@ -36,7 +37,7 @@ class SpOnlineInfo extends StatelessWidget {
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              'تستمع للسورة بدون تحميل. اضغط "تحميل" للاستماع بدون إنترنت لاحقاً.',
+              context.tr.radioOnlineInfoHint,
               style: GoogleFonts.cairo(
                 fontSize: SpSizes.onlineInfoSize(isTablet),
                 color: SpColors.textSecondary(isDark),

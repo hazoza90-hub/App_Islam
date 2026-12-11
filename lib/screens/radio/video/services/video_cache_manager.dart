@@ -64,18 +64,27 @@ class VideoCacheManager {
       _initCompleters[url] = Completer<void>();
       try {
         if (!_initializedUrls.contains(url)) {
-          await _cache[url]!.initialize();
+          await _cache[url]!
+              .initialize()
+              .timeout(const Duration(seconds: 20));
           _cache[url]!.setLooping(true);
           _initializedUrls.add(url);
         }
+        _touchUrl(url);
+        return _cache[url]!;
       } catch (e) {
         debugPrint('❌ VideoCacheManager reinit: $e');
+        final broken = _cache.remove(url);
+        _initializedUrls.remove(url);
+        _accessOrder.remove(url);
+        try {
+          broken?.dispose();
+        } catch (_) {}
+        rethrow;
       } finally {
         _initializing.remove(url);
         _initCompleters.remove(url)?.complete();
       }
-      _touchUrl(url);
-      return _cache[url]!;
     }
 
     _initializing.add(url);
@@ -94,7 +103,7 @@ class VideoCacheManager {
         Uri.parse(url),
         httpHeaders: const {
           'User-Agent':
-          'Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/91.0.4472.120 Mobile Safari/537.36',
+              'Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/91.0.4472.120 Mobile Safari/537.36',
           'Accept': '*/*',
           'Accept-Encoding': 'identity',
           'Connection': 'keep-alive',
@@ -105,21 +114,24 @@ class VideoCacheManager {
     _cache[url] = controller;
 
     try {
-      await controller.initialize();
+      await controller.initialize().timeout(const Duration(seconds: 20));
       controller.setLooping(true);
       _initializedUrls.add(url);
       _touchUrl(url);
+      return controller;
     } catch (e) {
       debugPrint('❌ VideoCacheManager init: $e');
       _cache.remove(url);
+      _initializedUrls.remove(url);
       _accessOrder.remove(url);
-      try { controller.dispose(); } catch (_) {}
+      try {
+        controller.dispose();
+      } catch (_) {}
+      rethrow;
     } finally {
       _initializing.remove(url);
       _initCompleters.remove(url)?.complete();
     }
-
-    return controller;
   }
 
   // ✅ حفظ مواضع التوقف
@@ -171,19 +183,27 @@ class VideoCacheManager {
 
     // ✅ إذا موجود لكن غير مهيأ
     if (_cache.containsKey(localPath)) {
+      final existing = _cache[localPath]!;
       try {
-        await _cache[localPath]!.initialize();
-        _cache[localPath]!.setLooping(true);
+        await existing.initialize().timeout(const Duration(seconds: 20));
+        existing.setLooping(true);
         _initializedUrls.add(localPath);
         _touchUrl(localPath);
 
         if (restorePosition != null && restorePosition.inSeconds > 0) {
-          await _cache[localPath]!.seekTo(restorePosition);
+          await existing.seekTo(restorePosition);
         }
+        return existing;
       } catch (e) {
         debugPrint('❌ ensureLocalController reinit: $e');
+        _cache.remove(localPath);
+        _initializedUrls.remove(localPath);
+        _accessOrder.remove(localPath);
+        try {
+          existing.dispose();
+        } catch (_) {}
+        rethrow;
       }
-      return _cache[localPath]!;
     }
 
     final controller = VideoPlayerController.file(File(localPath));
@@ -191,7 +211,7 @@ class VideoCacheManager {
     _evictIfNeeded();
 
     try {
-      await controller.initialize();
+      await controller.initialize().timeout(const Duration(seconds: 20));
       controller.setLooping(true);
 
       if (restorePosition != null && restorePosition.inSeconds > 0) {
@@ -200,11 +220,17 @@ class VideoCacheManager {
 
       _initializedUrls.add(localPath);
       _touchUrl(localPath);
+      return controller;
     } catch (e) {
       debugPrint('❌ ensureLocalController init: $e');
+      _cache.remove(localPath);
+      _initializedUrls.remove(localPath);
+      _accessOrder.remove(localPath);
+      try {
+        controller.dispose();
+      } catch (_) {}
+      rethrow;
     }
-
-    return controller;
   }
 
   Duration? getSavedPosition(String url) => _savedPositions[url];

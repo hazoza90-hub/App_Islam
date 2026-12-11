@@ -699,6 +699,329 @@ Future<void> load() async {
   String get radioRetry => t('radioRetry');
   String get radioConnectionError => t('radioConnectionError');
 
+  // ═══ Radio & Recitations Module ═══
+  String get radioTabRadio => t('radioTabRadio');
+  String get radioTabRecitations => t('radioTabRecitations');
+  String get radioTabVideos => t('radioTabVideos');
+  String get radioHeroPrefix => t('radioHeroPrefix');
+  String get radioHeroAccent => t('radioHeroAccent');
+  String get radioHeroTagline => t('radioHeroTagline');
+  String radioStationsLiveCount(int count) =>
+      t('radioStationsLiveCount').replaceAll('{count}', '$count');
+  String get radioSearchHintHome => t('radioSearchHintHome');
+  String get radioFavoritesTitle => t('radioFavoritesTitle');
+  String get radioFavoritesCategory => t('radioFavoritesCategory');
+  String radioStationsCount(int count) =>
+      t('radioStationsCount').replaceAll('{count}', '$count');
+  String get radioSearchShortHint => t('radioSearchShortHint');
+  String get radioNoResults => t('radioNoResults');
+
+  String get radioRecentTitle => t('radioRecentTitle');
+  String radioItemsCount(int count) =>
+      t('radioItemsCount').replaceAll('{count}', '$count');
+  String get radioClear => t('radioClear');
+  String get radioPlayAction => t('radioPlayAction');
+  String get radioRemoveFromHistory => t('radioRemoveFromHistory');
+  String get radioClearHistoryTitle => t('radioClearHistoryTitle');
+  String get radioClearHistoryConfirm => t('radioClearHistoryConfirm');
+  String get radioPlaybackUnavailable => t('radioPlaybackUnavailable');
+  String get radioDownloadedFileMissing => t('radioDownloadedFileMissing');
+  String get radioFileMissingRedownload => t('radioFileMissingRedownload');
+  String get radioLinkUnavailable => t('radioLinkUnavailable');
+  String get radioTimeJustNow => t('radioTimeJustNow');
+  String radioTimeMinutesAgo(int count) =>
+      t('radioTimeMinutesAgo').replaceAll('{count}', '$count');
+  String radioTimeHoursAgo(int count) =>
+      t('radioTimeHoursAgo').replaceAll('{count}', '$count');
+  String radioTimeDaysAgo(int count) =>
+      t('radioTimeDaysAgo').replaceAll('{count}', '$count');
+  String radioTimeWeeksAgo(int count) =>
+      t('radioTimeWeeksAgo').replaceAll('{count}', '$count');
+  String get radioTypeRadio => t('radioTypeRadio');
+  String get radioTypeSurah => t('radioTypeSurah');
+  String get radioTypeRecitation => t('radioTypeRecitation');
+  String get radioTypeOffline => t('radioTypeOffline');
+  String get radioTypeCategory => t('radioTypeCategory');
+  String get radioTypeGroup => t('radioTypeGroup');
+  String get radioTypeReciter => t('radioTypeReciter');
+
+  String get radioPlayingNow => t('radioPlayingNow');
+  String get radioPlayerTools => t('radioPlayerTools');
+  String get radioPlaybackSpeed => t('radioPlaybackSpeed');
+  String get radioSleepTimer => t('radioSleepTimer');
+  String radioMinutesCount(int minutes) =>
+      t('radioMinutesCount').replaceAll('{minutes}', '$minutes');
+  String get radioCancelTimer => t('radioCancelTimer');
+  String radioPlaylistLabel(String name) =>
+      t('radioPlaylistLabel').replaceAll('{name}', name);
+  String get radioLiveBadge => t('radioLiveBadge');
+  String get radioOfflineBadge => t('radioOfflineBadge');
+  String get radioWorksOffline => t('radioWorksOffline');
+  String get radioWorksOnline => t('radioWorksOnline');
+
+  String get radioDownloadRecitations => t('radioDownloadRecitations');
+  String radioSurahsCount(int count) =>
+      t('radioSurahsCount').replaceAll('{count}', '$count');
+  String get radioTabSurahs => t('radioTabSurahs');
+  String get radioTabJuz => t('radioTabJuz');
+  String radioDownloadedSurahsCount(int count) =>
+      t('radioDownloadedSurahsCount').replaceAll('{count}', '$count');
+  String get radioNoDownloads => t('radioNoDownloads');
+  String get radioSelectAll => t('radioSelectAll');
+  String get radioDeselectAll => t('radioDeselectAll');
+  String get radioJuzAmma => t('radioJuzAmma');
+  String get radioMakki => t('radioMakki');
+  String get radioMadani => t('radioMadani');
+  String radioSurahMeta(int verses, String type, int juz) =>
+      t('radioSurahMeta')
+          .replaceAll('{verses}', '$verses')
+          .replaceAll('{type}', type)
+          .replaceAll('{juz}', '$juz');
+  String radioDownloadedFraction(int done, int total) =>
+      t('radioDownloadedFraction')
+          .replaceAll('{done}', '$done')
+          .replaceAll('{total}', '$total');
+  String get radioCancelDownload => t('radioCancelDownload');
+  String radioDownloadNSurahs(int count) =>
+      t('radioDownloadNSurahs').replaceAll('{count}', '$count');
+  String radioDownloadName(String name) =>
+      t('radioDownloadName').replaceAll('{name}', name);
+  String get radioChooseSurahsToDownload => t('radioChooseSurahsToDownload');
+  String get radioChooseJuzToDownload => t('radioChooseJuzToDownload');
+  String radioDownloadingSurahsProgress(int done, int total) =>
+      t('radioDownloadingSurahsProgress')
+          .replaceAll('{done}', '$done')
+          .replaceAll('{total}', '$total');
+  String radioDownloadingProgressShort(int done, int total) =>
+      t('radioDownloadingProgressShort')
+          .replaceAll('{done}', '$done')
+          .replaceAll('{total}', '$total');
+  String get radioWillDownload => t('radioWillDownload');
+  String get radioAlreadyDownloaded => t('radioAlreadyDownloaded');
+  String get radioSizeLabel => t('radioSizeLabel');
+  String get radioJuzLabel => t('radioJuzLabel');
+  String radioJuzTitle(int num) =>
+      t('radioJuzTitle').replaceAll('{num}', '$num');
+  String get radioDownloadedStat => t('radioDownloadedStat');
+  String get radioRemainingStat => t('radioRemainingStat');
+  String get radioStorageStat => t('radioStorageStat');
+  String get radioPause => t('radioPause');
+  String radioPlayAsRadioCount(int count) =>
+      t('radioPlayAsRadioCount').replaceAll('{count}', '$count');
+  String get radioSearchSurahHint => t('radioSearchSurahHint');
+  String get radioChooseSurahPrompt => t('radioChooseSurahPrompt');
+  String get radioLiveStreamNotSupported => t('radioLiveStreamNotSupported');
+  String get radioSurahUrlUnavailable => t('radioSurahUrlUnavailable');
+  String radioDownloadingSurah(String name) =>
+      t('radioDownloadingSurah').replaceAll('{name}', name);
+  String get radioLiveStreamAvailable => t('radioLiveStreamAvailable');
+  String get radioDownloadedTag => t('radioDownloadedTag');
+  String get radioDownloadBtn => t('radioDownloadBtn');
+  String get radioDownloadingEllipsis => t('radioDownloadingEllipsis');
+
+  String radioDownloadingSurahCheck(String name) =>
+      t('radioDownloadingSurahCheck').replaceAll('{name}', name);
+  String radioDownloadSurahOfflineHint(String name) =>
+      t('radioDownloadSurahOfflineHint').replaceAll('{name}', name);
+  String radioSavedInAppFolder(String name) =>
+      t('radioSavedInAppFolder').replaceAll('{name}', name);
+  String get radioSavedOnDevice => t('radioSavedOnDevice');
+  String get radioDelete => t('radioDelete');
+  String get radioDeleteDownload => t('radioDeleteDownload');
+  String radioDeleteSurahConfirm(String name) =>
+      t('radioDeleteSurahConfirm').replaceAll('{name}', name);
+  String get radioListenLiveIcon => t('radioListenLiveIcon');
+  String get radioPlayLocalIcon => t('radioPlayLocalIcon');
+  String get radioDownloadSurah => t('radioDownloadSurah');
+  String get radioInfo => t('radioInfo');
+  String get radioRadioMode => t('radioRadioMode');
+  String get radioStreamWithoutDownload => t('radioStreamWithoutDownload');
+  String get radioPlayingFromDevice => t('radioPlayingFromDevice');
+  String get radioDownloadedSurahsTitle => t('radioDownloadedSurahsTitle');
+  String get radioOnlineInfoHint => t('radioOnlineInfoHint');
+  String radioSurahTitle(String name) =>
+      t('radioSurahTitle').replaceAll('{name}', name);
+  String get radioSurahInfoTitle => t('radioSurahInfoTitle');
+  String get radioRestartFromBeginning => t('radioRestartFromBeginning');
+  String radioDownloadSurahName(String name) =>
+      t('radioDownloadSurahName').replaceAll('{name}', name);
+  String get radioLiveText => t('radioLiveText');
+  String radioSurahMetaAlt(String type, int verses, int juz) =>
+      t('radioSurahMetaAlt')
+          .replaceAll('{type}', type)
+          .replaceAll('{verses}', '$verses')
+          .replaceAll('{juz}', '$juz');
+  String get radioSurahNumberLabel => t('radioSurahNumberLabel');
+  String get radioVersesCountLabel => t('radioVersesCountLabel');
+  String get radioTypeLabel => t('radioTypeLabel');
+  String get radioPlaybackModeLabel => t('radioPlaybackModeLabel');
+  String get radioModeOnline => t('radioModeOnline');
+  String get radioModeOffline => t('radioModeOffline');
+  String get radioClose => t('radioClose');
+  String radioVersesCount(int count) =>
+      t('radioVersesCount').replaceAll('{count}', '$count');
+
+  String get radioSearchAllHint => t('radioSearchAllHint');
+  String radioResultsCount(int count) =>
+      t('radioResultsCount').replaceAll('{count}', '$count');
+  String radioAfterFilterCount(int count) =>
+      t('radioAfterFilterCount').replaceAll('{count}', '$count');
+  String get radioNoResultsForFilter => t('radioNoResultsForFilter');
+  String get radioTryAnotherFilter => t('radioTryAnotherFilter');
+  String get radioFilterAll => t('radioFilterAll');
+  String get radioFilterReciters => t('radioFilterReciters');
+  String get radioFilterSurahs => t('radioFilterSurahs');
+  String get radioFilterCategories => t('radioFilterCategories');
+  String get radioFilterRecitations => t('radioFilterRecitations');
+  String get radioFilterGroups => t('radioFilterGroups');
+  String get radioFilterStations => t('radioFilterStations');
+  String get radioRecentSearches => t('radioRecentSearches');
+  String get radioSuggestions => t('radioSuggestions');
+  String get radioAvailableCategories => t('radioAvailableCategories');
+  String radioNoResultsForQuery(String query) =>
+      t('radioNoResultsForQuery').replaceAll('{query}', query);
+  String get radioTryDifferentKeyword => t('radioTryDifferentKeyword');
+  String radioDownloadedOnDeviceCount(int count) =>
+      t('radioDownloadedOnDeviceCount').replaceAll('{count}', '$count');
+  String get radioOpen => t('radioOpen');
+  String radioGoToType(String type) =>
+      t('radioGoToType').replaceAll('{type}', type);
+  String get radioCopyName => t('radioCopyName');
+  String radioCopiedQuoted(String name) =>
+      t('radioCopiedQuoted').replaceAll('{name}', name);
+  String get radioChooseReciter => t('radioChooseReciter');
+  String radioByReciterVoice(String name) =>
+      t('radioByReciterVoice').replaceAll('{name}', name);
+  String get radioLiveListen => t('radioLiveListen');
+  String get radioRequiresInternet => t('radioRequiresInternet');
+  String radioOpenReciterPage(String name) =>
+      t('radioOpenReciterPage').replaceAll('{name}', name);
+  String get radioViewAllSurahs => t('radioViewAllSurahs');
+  String get radioForOfflineListening => t('radioForOfflineListening');
+  String get radioDownloadCompleteCheck => t('radioDownloadCompleteCheck');
+  String get radioSurahSavedOnDevice => t('radioSurahSavedOnDevice');
+  String get radioSearchStatReciter => t('radioSearchStatReciter');
+  String get radioSearchStatSurah => t('radioSearchStatSurah');
+  String get radioSearchStatCategory => t('radioSearchStatCategory');
+  String get radioSearchStatStation => t('radioSearchStatStation');
+  String radioReciterCountLabel(int count) =>
+      t('radioReciterCountLabel').replaceAll('{count}', '$count');
+  String radioSurahCountLabel(int count) =>
+      t('radioSurahCountLabel').replaceAll('{count}', '$count');
+  String radioRecitationCountLabel(int count) =>
+      t('radioRecitationCountLabel').replaceAll('{count}', '$count');
+  String radioStationCountLabel(int count) =>
+      t('radioStationCountLabel').replaceAll('{count}', '$count');
+  String radioFromSurahToSurah(String from, String to) =>
+      t('radioFromSurahToSurah')
+          .replaceAll('{from}', from)
+          .replaceAll('{to}', to);
+
+  String radioItemCountMeta(int count, String desc) =>
+      t('radioItemCountMeta')
+          .replaceAll('{count}', '$count')
+          .replaceAll('{desc}', desc);
+  String get radioOtherRecitations => t('radioOtherRecitations');
+  String get radioSearchRecitationsHint => t('radioSearchRecitationsHint');
+  String radioRecitationsCount(int count) =>
+      t('radioRecitationsCount').replaceAll('{count}', '$count');
+  String radioAvailableRecitationsCount(int count) =>
+      t('radioAvailableRecitationsCount').replaceAll('{count}', '$count');
+  String radioDownloadedOutOfTotal(int done, int total) =>
+      t('radioDownloadedOutOfTotal')
+          .replaceAll('{done}', '$done')
+          .replaceAll('{total}', '$total');
+  String radioDownloadNRecitations(int count) =>
+      t('radioDownloadNRecitations').replaceAll('{count}', '$count');
+  String get radioSelectRecitationsToDownload =>
+      t('radioSelectRecitationsToDownload');
+  String get radioDownloadForOffline => t('radioDownloadForOffline');
+  String get radioOfflineDialogPoints => t('radioOfflineDialogPoints');
+  String radioSizeColon(String size) =>
+      t('radioSizeColon').replaceAll('{size}', size);
+  String get radioDownloadItemOfflineHint => t('radioDownloadItemOfflineHint');
+  String get radioChecking => t('radioChecking');
+  String radioPercentComplete(int percent) =>
+      t('radioPercentComplete').replaceAll('{percent}', '$percent');
+  String radioRemainingDuration(String duration) =>
+      t('radioRemainingDuration').replaceAll('{duration}', duration);
+  String get radioLiveBroadcastLabel => t('radioLiveBroadcastLabel');
+  String get radioRadioCheck => t('radioRadioCheck');
+  String radioPlaylistCount(int count) =>
+      t('radioPlaylistCount').replaceAll('{count}', '$count');
+  String get radioAutoNextCheck => t('radioAutoNextCheck');
+  String get radioAutoNext => t('radioAutoNext');
+  String get radioAutoPlayEnabled => t('radioAutoPlayEnabled');
+  String get radioAutoPlayStopped => t('radioAutoPlayStopped');
+  String get radioTimerShort => t('radioTimerShort');
+  String get radioFromStart => t('radioFromStart');
+  String get radioForward30s => t('radioForward30s');
+  String get radioShare => t('radioShare');
+  String get radioNoDownloadedForRadio => t('radioNoDownloadedForRadio');
+  String get radioNoItemsAvailable => t('radioNoItemsAvailable');
+  String get radioSelectRadioRecitations => t('radioSelectRadioRecitations');
+  String get radioShowingDownloadedOnly => t('radioShowingDownloadedOnly');
+  String get radioShowingAllAvailable => t('radioShowingAllAvailable');
+  String radioRadioModeActivated(int count) =>
+      t('radioRadioModeActivated').replaceAll('{count}', '$count');
+  String radioPlaySelectedAsRadio(int count) =>
+      t('radioPlaySelectedAsRadio').replaceAll('{count}', '$count');
+  String get radioSelectRecitationsFirst => t('radioSelectRecitationsFirst');
+  String get radioRadioModeStopped => t('radioRadioModeStopped');
+  String get radioStopRadioMode => t('radioStopRadioMode');
+  String get radioShowAll => t('radioShowAll');
+  String radioPlaylistItemsCount(String name, int count) =>
+      t('radioPlaylistItemsCount')
+          .replaceAll('{name}', name)
+          .replaceAll('{count}', '$count');
+  String get radioRadioBadgeEmoji => t('radioRadioBadgeEmoji');
+  String get radioSpeedLabel => t('radioSpeedLabel');
+  String radioMinutesShort(int count) =>
+      t('radioMinutesShort').replaceAll('{count}', '$count');
+  String get radioAutoStopTimer => t('radioAutoStopTimer');
+  String get radioAutoStopDesc => t('radioAutoStopDesc');
+  String get radioTimerCancelled => t('radioTimerCancelled');
+  String get radioCancelCurrentTimer => t('radioCancelCurrentTimer');
+  String radioWillStopAfterMinutes(int minutes) =>
+      t('radioWillStopAfterMinutes').replaceAll('{minutes}', '$minutes');
+  String get radioListeningNowShareHeader =>
+      t('radioListeningNowShareHeader');
+  String get radioInfoCopied => t('radioInfoCopied');
+  String get radioCopyInfo => t('radioCopyInfo');
+  String radioDeleteItemConfirm(String title) =>
+      t('radioDeleteItemConfirm').replaceAll('{title}', title);
+  String radioRecordingByTitle(String surah, String reciter) =>
+      t('radioRecordingByTitle')
+          .replaceAll('{surah}', surah)
+          .replaceAll('{reciter}', reciter);
+
+  String get radioVideoLoading => t('radioVideoLoading');
+  String get radioVideoLoadFailed => t('radioVideoLoadFailed');
+  String get radioYoutubeInvalidUrl => t('radioYoutubeInvalidUrl');
+  String get radioYoutubePlayerTitle => t('radioYoutubePlayerTitle');
+  String get radioRecommendedForYou => t('radioRecommendedForYou');
+  String get radioBasedOnInterests => t('radioBasedOnInterests');
+  String radioSeeAllCount(int count) =>
+      t('radioSeeAllCount').replaceAll('{count}', '$count');
+  String get radioSeeAll => t('radioSeeAll');
+  String radioVideosCount(int count) =>
+      t('radioVideosCount').replaceAll('{count}', '$count');
+  String get radioNoVideosAvailable => t('radioNoVideosAvailable');
+  String get radioVideosComingSoon => t('radioVideosComingSoon');
+  String get radioVideoTypeLabel => t('radioVideoTypeLabel');
+  String get radioAudioTabPill => t('radioAudioTabPill');
+  String get radioVideoPreparingPill => t('radioVideoPreparingPill');
+  String get radioVideoTabPill => t('radioVideoTabPill');
+  String get radioNoVideoAvailable => t('radioNoVideoAvailable');
+  String get radioSwipeBackToAudio => t('radioSwipeBackToAudio');
+  String get radioMinimize => t('radioMinimize');
+  String get radioFullscreen => t('radioFullscreen');
+  String get radioCleanMode => t('radioCleanMode');
+  String get radioSoundOn => t('radioSoundOn');
+  String get radioMuted => t('radioMuted');
+  String get radioDownloadVideo => t('radioDownloadVideo');
+  String get radioUnknown => t('radioUnknown');
+
   // ═══ Salawat Reminder ═══
   String get previewSalawatFailed => t('previewSalawatFailed');
   String get downloadSalawatFailed => t('downloadSalawatFailed');

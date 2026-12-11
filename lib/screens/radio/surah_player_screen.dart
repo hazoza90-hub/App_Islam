@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/services/Radio_Intillegence.dart';
 import 'package:islamic_app/screens/radio/services/audio_coordinator.dart';
 import 'package:islamic_app/screens/radio/services/radio_download_service.dart';
@@ -173,9 +174,8 @@ class _SurahPlayerScreenState extends State<SurahPlayerScreen>
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          'جاري تحميل سورة ${_surah.name}... ✓',
+          context.tr.radioDownloadingSurahCheck(_surah.localizedName(context)),
           style: GoogleFonts.cairo(),
-          textDirection: TextDirection.rtl,
         ),
         backgroundColor: widget.primary,
         behavior: SnackBarBehavior.floating,
@@ -192,42 +192,39 @@ class _SurahPlayerScreenState extends State<SurahPlayerScreen>
     final mediaQuery = MediaQuery.of(context);
     final isTablet = mediaQuery.size.width > 600;
 
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        body: Stack(
-          children: [
-            // â•گâ•گ ط§ظ„ط®ظ„ظپظٹط© â•گâ•گ
-            Positioned.fill(
-              child: RepaintBoundary(
-                child: SpBackground(
-                  controller: _animHelper.bgController,
-                  primary: widget.primary,
-                  isDark: isDark,
-                ),
-              ),
-            ),
-
-            // â•گâ•گ ط§ظ„ظ…ط­طھظˆظ‰ â•گâ•گ
-            SafeArea(
-              child: _PlayerContent(
-                station: widget.station,
-                surah: _surah,
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: Stack(
+        children: [
+          // â•گâ•گ ط§ظ„ط®ظ„ظپظٹط© â•گâ•گ
+          Positioned.fill(
+            child: RepaintBoundary(
+              child: SpBackground(
+                controller: _animHelper.bgController,
                 primary: widget.primary,
-                isOnline: widget.isOnline,
-                isTablet: isTablet,
                 isDark: isDark,
-                animHelper: _animHelper,
-                itemId: _itemId,
-                tempItem: _tempItem,
-                onDownload: widget.isOnline ? _downloadCurrentSurah : null,
-                onNext: _playNext,
-                onPrevious: _playPrevious,
               ),
             ),
-          ],
-        ),
+          ),
+
+          // â•گâ•گ ط§ظ„ظ…ط­طھظˆظ‰ â•گâ•گ
+          SafeArea(
+            child: _PlayerContent(
+              station: widget.station,
+              surah: _surah,
+              primary: widget.primary,
+              isOnline: widget.isOnline,
+              isTablet: isTablet,
+              isDark: isDark,
+              animHelper: _animHelper,
+              itemId: _itemId,
+              tempItem: _tempItem,
+              onDownload: widget.isOnline ? _downloadCurrentSurah : null,
+              onNext: _playNext,
+              onPrevious: _playPrevious,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -421,7 +418,7 @@ class _StaticAppBar extends StatelessWidget {
       isDark: isDark,
       isTablet: isTablet,
       isOnline: isOnline,
-      stationName: station.name,
+      stationName: station.localizedName(context),
       onBack: () => Navigator.pop(context),
       onOptions: () => SpOptionsSheet.show(
         context: context,
@@ -602,14 +599,14 @@ class _DownloadSectionWidget extends StatelessWidget {
             children: [
               if (isOnline && !state.isDownloaded && !state.isDownloading)
                 _DownloadInviteCard(
-                  surahName: surah.name,
-                  stationName: station.name,
+                  surahName: surah.localizedName(context),
+                  stationName: station.localizedName(context),
                   onDownload: onDownload,
                 ),
 
               if (state.isDownloading)
                 _DownloadProgressCard(
-                  surahName: surah.name,
+                  surahName: surah.localizedName(context),
                   progress: state.progress,
                   onCancel: () => context
                       .read<ItemDownloadService>()
@@ -618,7 +615,7 @@ class _DownloadSectionWidget extends StatelessWidget {
 
               if (state.isDownloaded && state.localPath != null)
                 _SavePathCard(
-                  surahName: surah.name,
+                  surahName: surah.localizedName(context),
                   localPath: state.localPath!,
                   isDark: isDark,
                   itemId: itemId,
@@ -670,7 +667,7 @@ class _DownloadInviteCard extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  'حمّل سورة $surahName للاستماع بدون إنترنت',
+                  context.tr.radioDownloadSurahOfflineHint(surahName),
                   style: GoogleFonts.cairo(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
@@ -678,7 +675,7 @@ class _DownloadInviteCard extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  'ستُحفظ في: تلاوات/$stationName/',
+                  context.tr.radioSavedInAppFolder(stationName),
                   style: GoogleFonts.cairo(
                     fontSize: 9,
                     color: Colors.blue.withValues(alpha: 0.6),
@@ -706,7 +703,7 @@ class _DownloadInviteCard extends StatelessWidget {
                       size: 14, color: Colors.blue),
                   const SizedBox(width: 4),
                   Text(
-                    'تحميل',
+                    context.tr.radioDownloadBtn,
                     style: GoogleFonts.cairo(
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
@@ -756,7 +753,7 @@ class _DownloadProgressCard extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'جاري تحميل سورة $surahName...',
+                  context.tr.radioDownloadingSurah(surahName),
                   style: GoogleFonts.cairo(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
@@ -842,7 +839,7 @@ class _SavePathCard extends StatelessWidget {
                   color: Colors.green, size: 14),
               const SizedBox(width: 6),
               Text(
-                'محفوظ في الجهاز',
+                context.tr.radioSavedOnDevice,
                 style: GoogleFonts.cairo(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
@@ -895,7 +892,7 @@ class _SavePathCard extends StatelessWidget {
                           color: Colors.red, size: 12),
                       const SizedBox(width: 3),
                       Text(
-                        'حذف',
+                        context.tr.radioDelete,
                         style: GoogleFonts.cairo(
                           fontSize: 10,
                           color: Colors.red,
@@ -923,24 +920,22 @@ class _SavePathCard extends StatelessWidget {
         shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(20)),
         title: Text(
-          'حذف التحميل',
+          context.tr.radioDeleteDownload,
           style: GoogleFonts.cairo(
             fontWeight: FontWeight.w800,
             color: isDark ? Colors.white : Colors.black87,
           ),
-          textDirection: TextDirection.rtl,
         ),
         content: Text(
-          'هل تريد حذف سورة $surahName من الجهاز؟',
+          context.tr.radioDeleteSurahConfirm(surahName),
           style: GoogleFonts.cairo(
             color: isDark ? Colors.white60 : Colors.black54,
           ),
-          textDirection: TextDirection.rtl,
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: Text('إلغاء',
+            child: Text(context.tr.cancel,
                 style: GoogleFonts.cairo(color: Colors.grey)),
           ),
           ElevatedButton(
@@ -954,7 +949,7 @@ class _SavePathCard extends StatelessWidget {
                   borderRadius: BorderRadius.circular(12)),
             ),
             child: Text(
-              'حذف',
+              context.tr.radioDelete,
               style: GoogleFonts.cairo(
                 color: Colors.white,
                 fontWeight: FontWeight.w700,

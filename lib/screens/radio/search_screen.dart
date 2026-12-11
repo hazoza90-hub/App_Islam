@@ -1,14 +1,17 @@
 ﻿// lib/screens/radio/search_screen.dart
 
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/data/recitation_categories_data.dart';
 import 'package:islamic_app/screens/radio/models/radio_station.dart';
 import 'package:islamic_app/screens/radio/recitation_surahs_screen.dart';
 import 'package:islamic_app/screens/radio/services/audio_coordinator.dart';
 import 'package:islamic_app/screens/radio/services/global_search_service.dart';
+import 'package:islamic_app/screens/radio/services/radio_download_service.dart';
 import 'package:islamic_app/screens/radio/surah_player_screen.dart';
 import 'package:islamic_app/screens/radio/widgets_radio_screen/theme/radio_colors.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/models/downloadable_item.dart';
@@ -176,21 +179,18 @@ class _RecSearchScreenState extends State<RecSearchScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final safePadding = MediaQuery.of(context).padding;
 
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        backgroundColor: RadioColors.background(context),
-        body: Column(
-          children: [
-            SizedBox(height: safePadding.top),
-            _buildSearchBar(isDark),
-            Expanded(
-              child: _isSearching
-                  ? _buildSearchContent(isDark)
-                  : _buildSuggestions(isDark),
-            ),
-          ],
-        ),
+    return Scaffold(
+      backgroundColor: RadioColors.background(context),
+      body: Column(
+        children: [
+          SizedBox(height: safePadding.top),
+          _buildSearchBar(isDark),
+          Expanded(
+            child: _isSearching
+                ? _buildSearchContent(isDark)
+                : _buildSuggestions(isDark),
+          ),
+        ],
       ),
     );
   }
@@ -206,7 +206,7 @@ class _RecSearchScreenState extends State<RecSearchScreen> {
           child: Row(
             children: [
               Text(
-                '${_results.length} نتيجة',
+                context.tr.radioResultsCount(_results.length),
                 style: GoogleFonts.cairo(
                   fontSize: 12,
                   color: isDark ? Colors.white38 : Colors.black38,
@@ -215,7 +215,7 @@ class _RecSearchScreenState extends State<RecSearchScreen> {
               const Spacer(),
               if (_activeFilterKey != null && _activeFilterKey != 'all')
                 Text(
-                  'بعد الفلترة: ${filtered.length}',
+                  context.tr.radioAfterFilterCount(filtered.length),
                   style: GoogleFonts.cairo(
                     fontSize: 11,
                     color: widget.primary.withValues(alpha: 0.8),
@@ -247,7 +247,7 @@ class _RecSearchScreenState extends State<RecSearchScreen> {
           const Text('🧩', style: TextStyle(fontSize: 42)),
           const SizedBox(height: 12),
           Text(
-            'لا توجد نتائج لهذا الفلتر',
+            context.tr.radioNoResultsForFilter,
             style: GoogleFonts.cairo(
               fontSize: 15,
               fontWeight: FontWeight.w700,
@@ -256,7 +256,7 @@ class _RecSearchScreenState extends State<RecSearchScreen> {
           ),
           const SizedBox(height: 6),
           Text(
-            'جرّب اختيار فلتر آخر',
+            context.tr.radioTryAnotherFilter,
             style: GoogleFonts.cairo(
               fontSize: 12,
               color: isDark ? Colors.white38 : Colors.black38,
@@ -313,7 +313,6 @@ class _RecSearchScreenState extends State<RecSearchScreen> {
             child: TextField(
               controller: _controller,
               focusNode: _focusNode,
-              textDirection: TextDirection.rtl,
               onChanged: _onSearchChanged,
               // âœ… طھط­ط³ظٹظ† ط§ظ„ظ€ keyboard
               textInputAction: TextInputAction.search,
@@ -323,7 +322,7 @@ class _RecSearchScreenState extends State<RecSearchScreen> {
                 color: isDark ? Colors.white : Colors.black87,
               ),
               decoration: InputDecoration(
-                hintText: 'ابحث عن قارئ، سورة، حفلة، تلاوة...',
+                hintText: context.tr.radioSearchAllHint,
                 hintStyle: GoogleFonts.cairo(
                   fontSize: 13,
                   color: isDark ? Colors.white38 : Colors.black38,
@@ -382,11 +381,17 @@ class _RecSearchScreenState extends State<RecSearchScreen> {
     final counts = _filterCounts;
     final parts = <String>[];
 
-    if ((counts['reciter'] ?? 0) > 0) parts.add('${counts['reciter']} قارئ');
-    if ((counts['surah'] ?? 0) > 0) parts.add('${counts['surah']} سورة');
-    if ((counts['subItem'] ?? 0) > 0) parts.add('${counts['subItem']} تلاوة');
+    if ((counts['reciter'] ?? 0) > 0) {
+      parts.add(context.tr.radioReciterCountLabel(counts['reciter']!));
+    }
+    if ((counts['surah'] ?? 0) > 0) {
+      parts.add(context.tr.radioSurahCountLabel(counts['surah']!));
+    }
+    if ((counts['subItem'] ?? 0) > 0) {
+      parts.add(context.tr.radioRecitationCountLabel(counts['subItem']!));
+    }
     if ((counts['radioStation'] ?? 0) > 0) {
-      parts.add('${counts['radioStation']} محطة');
+      parts.add(context.tr.radioStationCountLabel(counts['radioStation']!));
     }
 
     return parts.join(' • ');
@@ -394,14 +399,14 @@ class _RecSearchScreenState extends State<RecSearchScreen> {
 
   // âœ… ط¥طµظ„ط§ط­ _buildFilterBar - ظٹظ‚ط¨ظ„ counts ط¬ط§ظ‡ط²ط©
   Widget _buildFilterBar(bool isDark, Map<String, int> filterCounts) {
-    const filters = <Map<String, String>>[
-      {'label': 'الكل', 'key': 'all', 'emoji': '🌐'},
-      {'label': 'قراء', 'key': 'reciter', 'emoji': '📖'},
-      {'label': 'سور', 'key': 'surah', 'emoji': '📘'},
-      {'label': 'أقسام', 'key': 'category', 'emoji': '📂'},
-      {'label': 'تلاوات', 'key': 'subItem', 'emoji': '🎵'},
-      {'label': 'مجموعات', 'key': 'subSection', 'emoji': '📁'},
-      {'label': 'محطات', 'key': 'radioStation', 'emoji': '📻'},
+    final filters = <Map<String, String>>[
+      {'label': context.tr.radioFilterAll, 'key': 'all', 'emoji': '🌐'},
+      {'label': context.tr.radioFilterReciters, 'key': 'reciter', 'emoji': '📖'},
+      {'label': context.tr.radioFilterSurahs, 'key': 'surah', 'emoji': '📘'},
+      {'label': context.tr.radioFilterCategories, 'key': 'category', 'emoji': '📂'},
+      {'label': context.tr.radioFilterRecitations, 'key': 'subItem', 'emoji': '🎵'},
+      {'label': context.tr.radioFilterGroups, 'key': 'subSection', 'emoji': '📁'},
+      {'label': context.tr.radioFilterStations, 'key': 'radioStation', 'emoji': '📻'},
     ];
 
     // âœ… ط¥طµظ„ط§ط­ ط§ظ„ط¨ظ‚: ظپظ„طھط± ط¨ظ†ط§ط،ظ‹ ط¹ظ„ظ‰ key ظˆظ„ظٹط³ type
@@ -540,7 +545,6 @@ class _RecSearchScreenState extends State<RecSearchScreen> {
     return RichText(
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      textDirection: TextDirection.rtl,
       text: TextSpan(
         style: GoogleFonts.cairo(
           fontSize: 13,
@@ -583,7 +587,7 @@ class _RecSearchScreenState extends State<RecSearchScreen> {
               ),
               const SizedBox(width: 6),
               Text(
-                'بحث سابق',
+                context.tr.radioRecentSearches,
                 style: GoogleFonts.cairo(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
@@ -597,7 +601,7 @@ class _RecSearchScreenState extends State<RecSearchScreen> {
                   if (mounted) setState(() {});
                 },
                 child: Text(
-                  'مسح',
+                  context.tr.radioClear,
                   style: GoogleFonts.cairo(
                     fontSize: 11,
                     color: Colors.red.withValues(alpha: 0.7),
@@ -633,7 +637,7 @@ class _RecSearchScreenState extends State<RecSearchScreen> {
                           size: 16, color: widget.primary),
                       const SizedBox(width: 6),
                       Text(
-                        'يستمع الآن',
+                        context.tr.radioPlayingNow,
                         style: GoogleFonts.cairo(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
@@ -703,7 +707,7 @@ class _RecSearchScreenState extends State<RecSearchScreen> {
             Icon(Icons.lightbulb_outline_rounded, size: 16, color: _gold),
             const SizedBox(width: 6),
             Text(
-              'اقتراحات',
+              context.tr.radioSuggestions,
               style: GoogleFonts.cairo(
                 fontSize: 12,
                 fontWeight: FontWeight.w700,
@@ -732,7 +736,7 @@ class _RecSearchScreenState extends State<RecSearchScreen> {
               ),
               const SizedBox(width: 6),
               Text(
-                'الأقسام المتاحة',
+                context.tr.radioAvailableCategories,
                 style: GoogleFonts.cairo(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
@@ -770,15 +774,15 @@ class _RecSearchScreenState extends State<RecSearchScreen> {
   Widget _buildQuickStats(bool isDark) {
     return Row(
       children: [
-        _statCard('$_recitersCount', 'قارئ', Icons.person_rounded,
+        _statCard('$_recitersCount', context.tr.radioSearchStatReciter, Icons.person_rounded,
             Colors.purple, isDark),
         const SizedBox(width: 8),
-        _statCard('114', 'سورة', Icons.menu_book_rounded, Colors.blue, isDark),
+        _statCard('114', context.tr.radioSearchStatSurah, Icons.menu_book_rounded, Colors.blue, isDark),
         const SizedBox(width: 8),
-        _statCard('${widget.categories.length}', 'قسم', Icons.folder_rounded,
+        _statCard('${widget.categories.length}', context.tr.radioSearchStatCategory, Icons.folder_rounded,
             Colors.orange, isDark),
         const SizedBox(width: 8),
-        _statCard('$_stationsCount', 'محطة', Icons.radio_rounded, Colors.red,
+        _statCard('$_stationsCount', context.tr.radioSearchStatStation, Icons.radio_rounded, Colors.red,
             isDark),
       ],
     );
@@ -911,9 +915,13 @@ class _RecSearchScreenState extends State<RecSearchScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   // âœ… ط§ط³طھط®ط¯ط§ظ… _highlightText
-                  _highlightText(result.title, _lastQuery, isDark),
+                  _highlightText(
+                    _localizedResultTitle(context, result),
+                    _lastQuery,
+                    isDark,
+                  ),
                   Text(
-                    result.subtitle,
+                    _localizedResultSubtitle(context, result),
                     style: GoogleFonts.cairo(
                       fontSize: 10,
                       color: isDark ? Colors.white38 : Colors.black38,
@@ -932,7 +940,7 @@ class _RecSearchScreenState extends State<RecSearchScreen> {
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Text(
-                result.typeLabel,
+                _localizedTypeLabel(context, result.type),
                 style: GoogleFonts.cairo(
                   fontSize: 9,
                   fontWeight: FontWeight.w700,
@@ -969,6 +977,51 @@ class _RecSearchScreenState extends State<RecSearchScreen> {
     );
   }
 
+  String _localizedTypeLabel(BuildContext context, SearchResultType type) {
+    switch (type) {
+      case SearchResultType.reciter:
+        return context.tr.radioTypeReciter;
+      case SearchResultType.surah:
+        return context.tr.radioTypeSurah;
+      case SearchResultType.category:
+        return context.tr.radioTypeCategory;
+      case SearchResultType.subItem:
+        return context.tr.radioTypeRecitation;
+      case SearchResultType.subSection:
+        return context.tr.radioTypeGroup;
+      case SearchResultType.radioStation:
+        return context.tr.radioTypeRadio;
+    }
+  }
+
+  String _localizedResultTitle(BuildContext context, SearchResult result) {
+    if (result.type == SearchResultType.surah && result.surah != null) {
+      return result.surah!.localizedName(context);
+    }
+    if ((result.type == SearchResultType.reciter ||
+            result.type == SearchResultType.radioStation) &&
+        result.station != null) {
+      return result.station!.localizedName(context);
+    }
+    return result.title;
+  }
+
+  String _localizedResultSubtitle(BuildContext context, SearchResult result) {
+    if (result.type == SearchResultType.surah && result.surah != null) {
+      final s = result.surah!;
+      return context.tr.radioSurahMeta(
+        s.versesCount,
+        s.isMakki ? context.tr.radioMakki : context.tr.radioMadani,
+        s.juzNumber,
+      );
+    }
+    if (result.type == SearchResultType.radioStation &&
+        result.station != null) {
+      return result.station!.localizedCategory(context);
+    }
+    return result.subtitle;
+  }
+
   Color _getTypeColor(SearchResultType type) {
     switch (type) {
       case SearchResultType.reciter:
@@ -999,7 +1052,7 @@ class _RecSearchScreenState extends State<RecSearchScreen> {
           const Text('🔍', style: TextStyle(fontSize: 48)),
           const SizedBox(height: 14),
           Text(
-            'لا توجد نتائج لـ "${_controller.text}"',
+            context.tr.radioNoResultsForQuery(_controller.text),
             style: GoogleFonts.cairo(
               fontSize: 15,
               fontWeight: FontWeight.w700,
@@ -1008,7 +1061,7 @@ class _RecSearchScreenState extends State<RecSearchScreen> {
           ),
           const SizedBox(height: 6),
           Text(
-            'جرّب البحث بكلمة مختلفة',
+            context.tr.radioTryDifferentKeyword,
             style: GoogleFonts.cairo(
               fontSize: 12,
               color: isDark ? Colors.white38 : Colors.black38,
@@ -1072,44 +1125,61 @@ class _RecSearchScreenState extends State<RecSearchScreen> {
 
       case SearchResultType.subItem:
         if (result.subItem != null && result.parentItem != null) {
-          if (result.subItem!.isYouTube && result.subItem!.hasVideo) {
+          final sub = result.subItem!;
+          if (sub.isVideoOnly || (sub.isYouTube && sub.hasVideo)) {
             VideoLauncher.openSingle(
               context: context,
-              item: result.subItem!,
+              item: sub,
               primary: widget.primary,
             );
             break;
           }
           final coordinator = context.read<AudioCoordinator>();
+          final itemDownload = context.read<ItemDownloadService>();
+          final recItem = RecitationItem(
+            title: sub.title,
+            subtitle: sub.subtitle,
+            emoji: sub.emoji,
+            audioUrl: sub.audioUrl,
+            imageUrl: sub.imageUrl,
+            videoUrl: sub.videoUrl,
+            videoSource: sub.videoSource,
+            mediaType: sub.mediaType,
+          );
+          final itemId = ItemDownloadService.itemIdFromRecitationItem(recItem);
+          final localPath = itemDownload.getLocalPath(itemId);
+          final isLocal = localPath != null && File(localPath).existsSync();
+          final playUrl = isLocal ? localPath : sub.audioUrl;
+
           final station = IslamicRadioStation(
-            id: result.subItem!.audioUrl.hashCode.abs(),
-            name: result.subItem!.title,
-            nameEn: result.subItem!.title,
-            url: result.subItem!.audioUrl,
+            id: sub.audioUrl.hashCode.abs(),
+            name: sub.title,
+            nameEn: sub.title,
+            url: playUrl,
             category: result.parentItem!.title,
             categoryEn: 'Recitations',
-            description: result.subItem!.subtitle,
-            descriptionEn: result.subItem!.subtitle,
-            iconEmoji: result.subItem!.emoji,
-            imageUrl: result.subItem!.imageUrl,
+            description: sub.subtitle,
+            descriptionEn: sub.subtitle,
+            iconEmoji: sub.emoji,
+            imageUrl: sub.imageUrl,
           );
 
-          coordinator.playOnlineRadio(station);
+          if (isLocal) {
+            unawaited(coordinator.playLocalItem(station: station));
+          } else {
+            unawaited(coordinator.playOnlineRadio(station));
+          }
 
           Navigator.push(
             context,
             MaterialPageRoute(
               builder: (_) => RecItemPlayerScreen(
-                item: RecitationItem(
-                  title: result.subItem!.title,
-                  subtitle: result.subItem!.subtitle,
-                  emoji: result.subItem!.emoji,
-                  audioUrl: result.subItem!.audioUrl,
-                  imageUrl: result.subItem!.imageUrl,
-                ),
+                item: recItem,
                 primary: widget.primary,
                 station: station,
-                isLocal: false,
+                isLocal: isLocal,
+                videoUrl: sub.videoUrl,
+                videoSource: sub.videoSource,
               ),
             ),
           );
@@ -1171,13 +1241,30 @@ class _RecSearchScreenState extends State<RecSearchScreen> {
         surahNumber: surahNumber,
         isDark: isDark,
         primary: widget.primary,
-        onPlayOnline: () {
+        onPlayOnline: () async {
           Navigator.pop(sheetContext);
           final coordinator = context.read<AudioCoordinator>();
-          coordinator.playOnlineSurah(
-            station: reciter,
-            surahNumber: surahNumber,
+          final localPath = await RadioDownloadService().getSurahPath(
+            reciter.id,
+            surahNumber,
           );
+          if (!mounted) return;
+          final hasLocal = localPath != null && File(localPath).existsSync();
+          if (hasLocal) {
+            unawaited(
+              coordinator.playOfflineSurah(
+                station: reciter,
+                surahNumber: surahNumber,
+              ),
+            );
+          } else {
+            unawaited(
+              coordinator.playOnlineSurah(
+                station: reciter,
+                surahNumber: surahNumber,
+              ),
+            );
+          }
           Navigator.push(
             context,
             MaterialPageRoute(
@@ -1185,7 +1272,7 @@ class _RecSearchScreenState extends State<RecSearchScreen> {
                 station: reciter,
                 surahNumber: surahNumber,
                 primary: widget.primary,
-                isOnline: true,
+                isOnline: !hasLocal,
               ),
             ),
           );
@@ -1304,7 +1391,7 @@ class _DownloadBadge extends StatelessWidget {
       builder: (_, isDownloaded, __) {
         if (!isDownloaded) return const SizedBox.shrink();
         return const Padding(
-          padding: EdgeInsets.only(right: 6),
+          padding: EdgeInsetsDirectional.only(end: 6),
           child: Icon(
             Icons.download_done_rounded,
             size: 13,
@@ -1347,8 +1434,9 @@ class _DownloadedItemsSection extends StatelessWidget {
             ItemDownloadService.itemIdFromRecitationItem(tempItem);
             if (service.isDownloaded(itemId)) {
               items.add({
-                'title': 'سورة ${surah.name}',
-                'subtitle': station.name,
+                'displayTitle': surah.localizedName(context),
+                'queryTitle': surah.name,
+                'subtitle': station.localizedName(context),
                 'emoji': station.iconEmoji,
               });
               if (items.length >= 10) break; // âœ… ط­ط¯ ط£ظ‚طµظ‰
@@ -1375,7 +1463,7 @@ class _DownloadedItemsSection extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
                 Text(
-                  'محملة على جهازك (${downloadedItems.length})',
+                  context.tr.radioDownloadedOnDeviceCount(downloadedItems.length),
                   style: GoogleFonts.cairo(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
@@ -1395,7 +1483,7 @@ class _DownloadedItemsSection extends StatelessWidget {
                 itemBuilder: (_, i) {
                   final item = downloadedItems[i];
                   return GestureDetector(
-                    onTap: () => onTap(item['title']!),
+                    onTap: () => onTap(item['queryTitle']!),
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 12,
@@ -1418,7 +1506,7 @@ class _DownloadedItemsSection extends StatelessWidget {
                           ),
                           const SizedBox(width: 6),
                           Text(
-                            item['title']!,
+                            item['displayTitle']!,
                             style: GoogleFonts.cairo(
                               fontSize: 11,
                               fontWeight: FontWeight.w600,
@@ -1487,7 +1575,10 @@ class _CategoryTile extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    '${cat.items.length} عنصر • ${cat.description}',
+                    context.tr.radioItemCountMeta(
+                      cat.items.length,
+                      cat.description,
+                    ),
                     style: GoogleFonts.cairo(
                       fontSize: 10,
                       color: isDark ? Colors.white38 : Colors.black38,
@@ -1524,8 +1615,32 @@ class _ResultOptionsSheet extends StatelessWidget {
     required this.onOpen,
   });
 
+  String _localizedType(BuildContext context) {
+    switch (result.type) {
+      case SearchResultType.reciter:
+        return context.tr.radioTypeReciter;
+      case SearchResultType.surah:
+        return context.tr.radioTypeSurah;
+      case SearchResultType.category:
+        return context.tr.radioTypeCategory;
+      case SearchResultType.subItem:
+        return context.tr.radioTypeRecitation;
+      case SearchResultType.subSection:
+        return context.tr.radioTypeGroup;
+      case SearchResultType.radioStation:
+        return context.tr.radioTypeRadio;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final displayTitle = result.type == SearchResultType.surah && result.surah != null
+        ? result.surah!.localizedName(context)
+        : (result.station != null ? result.station!.localizedName(context) : result.title);
+    final displaySubtitle = result.type == SearchResultType.surah && result.surah != null
+        ? context.tr.radioVersesCount(result.surah!.versesCount)
+        : result.subtitle;
+
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
@@ -1545,7 +1660,7 @@ class _ResultOptionsSheet extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           Text(
-            result.title,
+            displayTitle,
             style: GoogleFonts.cairo(
               fontSize: 16,
               fontWeight: FontWeight.w800,
@@ -1553,7 +1668,7 @@ class _ResultOptionsSheet extends StatelessWidget {
             ),
           ),
           Text(
-            result.subtitle,
+            displaySubtitle,
             style: GoogleFonts.cairo(
               fontSize: 12,
               color: isDark ? Colors.white54 : Colors.black45,
@@ -1562,8 +1677,8 @@ class _ResultOptionsSheet extends StatelessWidget {
           const SizedBox(height: 16),
           _OptionTileWidget(
             icon: Icons.open_in_new_rounded,
-            label: 'فتح',
-            subtitle: 'الانتقال إلى ${result.typeLabel}',
+            label: context.tr.radioOpen,
+            subtitle: context.tr.radioGoToType(_localizedType(context)),
             color: primary,
             isDark: isDark,
             onTap: onOpen,
@@ -1571,19 +1686,18 @@ class _ResultOptionsSheet extends StatelessWidget {
           const SizedBox(height: 8),
           _OptionTileWidget(
             icon: Icons.copy_rounded,
-            label: 'نسخ الاسم',
-            subtitle: result.title,
+            label: context.tr.radioCopyName,
+            subtitle: displayTitle,
             color: Colors.blue,
             isDark: isDark,
             onTap: () {
               Navigator.pop(context);
-              Clipboard.setData(ClipboardData(text: result.title));
+              Clipboard.setData(ClipboardData(text: displayTitle));
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
                   content: Text(
-                    'تم نسخ "${result.title}"',
+                    context.tr.radioCopiedQuoted(displayTitle),
                     style: GoogleFonts.cairo(),
-                    textDirection: TextDirection.rtl,
                   ),
                   backgroundColor: primary,
                   behavior: SnackBarBehavior.floating,
@@ -1635,7 +1749,7 @@ class _ReciterPickerSheet extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           Text(
-            result.title,
+            result.surah?.localizedName(context) ?? result.title,
             style: GoogleFonts.cairo(
               fontSize: 18,
               fontWeight: FontWeight.w800,
@@ -1644,7 +1758,15 @@ class _ReciterPickerSheet extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            result.subtitle,
+            result.surah != null
+                ? context.tr.radioSurahMeta(
+                    result.surah!.versesCount,
+                    result.surah!.isMakki
+                        ? context.tr.radioMakki
+                        : context.tr.radioMadani,
+                    result.surah!.juzNumber,
+                  )
+                : result.subtitle,
             style: GoogleFonts.cairo(
               fontSize: 12,
               color: isDark ? Colors.white54 : Colors.black45,
@@ -1652,7 +1774,7 @@ class _ReciterPickerSheet extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            'اختر القارئ',
+            context.tr.radioChooseReciter,
             style: GoogleFonts.cairo(
               fontSize: 13,
               fontWeight: FontWeight.w700,
@@ -1710,7 +1832,7 @@ class _ReciterPickerSheet extends StatelessWidget {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Text(
-                                reciter.name,
+                                reciter.localizedName(context),
                                 style: GoogleFonts.cairo(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w700,
@@ -1722,7 +1844,7 @@ class _ReciterPickerSheet extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                               ),
                               Text(
-                                reciter.description,
+                                reciter.localizedDescription(context),
                                 style: GoogleFonts.cairo(
                                   fontSize: 10,
                                   color: isDark
@@ -1804,7 +1926,7 @@ class _PlayOptionsSheet extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      result.title,
+                      result.surah?.localizedName(context) ?? result.title,
                       style: GoogleFonts.cairo(
                         fontSize: 16,
                         fontWeight: FontWeight.w800,
@@ -1812,7 +1934,7 @@ class _PlayOptionsSheet extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      'بصوت ${reciter.name}',
+                      context.tr.radioByReciterVoice(reciter.localizedName(context)),
                       style: GoogleFonts.cairo(
                         fontSize: 12,
                         color: primary,
@@ -1828,8 +1950,8 @@ class _PlayOptionsSheet extends StatelessWidget {
 
           _OptionTileWidget(
             icon: Icons.play_circle_rounded,
-            label: 'استماع مباشر',
-            subtitle: 'يحتاج اتصال بالإنترنت',
+            label: context.tr.radioLiveListen,
+            subtitle: context.tr.radioRequiresInternet,
             color: primary,
             isDark: isDark,
             onTap: onPlayOnline,
@@ -1838,8 +1960,8 @@ class _PlayOptionsSheet extends StatelessWidget {
 
           _OptionTileWidget(
             icon: Icons.library_music_rounded,
-            label: 'فتح صفحة ${reciter.name}',
-            subtitle: 'عرض كل السور',
+            label: context.tr.radioOpenReciterPage(reciter.localizedName(context)),
+            subtitle: context.tr.radioViewAllSurahs,
             color: Colors.teal,
             isDark: isDark,
             onTap: onOpenReciter,
@@ -1851,6 +1973,7 @@ class _PlayOptionsSheet extends StatelessWidget {
             reciter: reciter,
             surahNumber: surahNumber,
             surahName: result.surah?.name ?? '',
+            surahDisplayName: result.surah?.localizedName(context) ?? '',
             isDark: isDark,
             primary: primary,
           ),
@@ -1867,6 +1990,7 @@ class _DownloadSection extends StatelessWidget {
   final IslamicRadioStation reciter;
   final int surahNumber;
   final String surahName;
+  final String surahDisplayName;
   final bool isDark;
   final Color primary;
 
@@ -1874,6 +1998,7 @@ class _DownloadSection extends StatelessWidget {
     required this.reciter,
     required this.surahNumber,
     required this.surahName,
+    required this.surahDisplayName,
     required this.isDark,
     required this.primary,
   });
@@ -1912,8 +2037,8 @@ class _DownloadSection extends StatelessWidget {
         if (state.isDownloading) {
           return _DownloadingState(
             isDark: isDark,
-            surahName: surahName,
-            reciterName: reciter.name,
+            surahName: surahDisplayName,
+            reciterName: reciter.localizedName(context),
             progress: state.progress,
             onCancel: () =>
                 context.read<ItemDownloadService>().cancelDownload(itemId),
@@ -1922,8 +2047,8 @@ class _DownloadSection extends StatelessWidget {
 
         return _OptionTileWidget(
           icon: Icons.download_rounded,
-          label: 'تحميل السورة',
-          subtitle: 'للاستماع بدون إنترنت',
+          label: context.tr.radioDownloadSurah,
+          subtitle: context.tr.radioForOfflineListening,
           color: Colors.green,
           isDark: isDark,
           onTap: () {
@@ -1973,7 +2098,7 @@ class _DownloadedState extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  'تم التحميل ✓',
+                  context.tr.radioDownloadCompleteCheck,
                   style: GoogleFonts.cairo(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
@@ -1981,7 +2106,7 @@ class _DownloadedState extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  'السورة محفوظة على جهازك',
+                  context.tr.radioSurahSavedOnDevice,
                   style: GoogleFonts.cairo(
                     fontSize: 10,
                     color: Colors.green.withValues(alpha: 0.7),
@@ -1999,7 +2124,7 @@ class _DownloadedState extends StatelessWidget {
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Text(
-                'حذف',
+                context.tr.radioDelete,
                 style: GoogleFonts.cairo(
                   fontSize: 10,
                   color: Colors.red,
@@ -2053,7 +2178,7 @@ class _DownloadingState extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      'جاري التحميل...',
+                      context.tr.radioDownloadingEllipsis,
                       style: GoogleFonts.cairo(
                         fontSize: 14,
                         fontWeight: FontWeight.w700,
@@ -2061,7 +2186,7 @@ class _DownloadingState extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      'سورة $surahName بصوت $reciterName',
+                      context.tr.radioRecordingByTitle(surahName, reciterName),
                       style: GoogleFonts.cairo(
                         fontSize: 10,
                         color: Colors.orange.withValues(alpha: 0.7),

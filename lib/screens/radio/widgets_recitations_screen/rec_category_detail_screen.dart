@@ -79,11 +79,9 @@ class _RecCategoryDetailScreenState extends State<RecCategoryDetailScreen>
     final safePadding = MediaQuery.of(context).padding;
     final isTablet = size.width > 600;
 
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        backgroundColor: RecColors.background(context),
-        body: Stack(
+    return Scaffold(
+      backgroundColor: RecColors.background(context),
+      body: Stack(
           children: [
             // ══ الخلفية ══
             Positioned.fill(
@@ -150,7 +148,6 @@ class _RecCategoryDetailScreenState extends State<RecCategoryDetailScreen>
             ),
           ],
         ),
-      ),
-    );
+      );
   }
 }

@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/theme/rec_shapes.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/theme/rec_colors.dart';
 
@@ -29,14 +30,13 @@ class RecSearchBar extends StatelessWidget {
         decoration: RecShapes.searchBar(context, primary),
         child: TextField(
           controller: controller,
-          textDirection: TextDirection.rtl,
           onChanged: onChanged,
           style: GoogleFonts.cairo(
             fontSize: 13,
             color: RecColors.searchText(context),
           ),
           decoration: InputDecoration(
-            hintText: 'ابحث...',
+            hintText: context.tr.radioSearchShortHint,
             hintStyle: GoogleFonts.cairo(
               color: RecColors.searchHint(context),
               fontSize: 12,

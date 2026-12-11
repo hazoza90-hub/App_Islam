@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/recitations_screen.dart';
 import 'package:islamic_app/screens/radio/search_screen.dart';
 import 'package:islamic_app/screens/radio/services/Radio_Intillegence.dart';
@@ -120,7 +121,7 @@ class _RadioScreenState extends State<RadioScreen>
 
   @override
   void dispose() {
-    VideoCacheManager().pauseAll();
+    VideoCacheManager().disposeAll();
     _equalizerController.dispose();
     _bgController.dispose();
     _headerController.dispose();
@@ -141,13 +142,11 @@ class _RadioScreenState extends State<RadioScreen>
       isDark ? _darkStyle : _lightStyle,
     );
 
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        backgroundColor: RadioColors.background(context),
-        body: Stack(
+    return Scaffold(
+      backgroundColor: RadioColors.background(context),
+      body: Stack(
           children: [
-            // â•گâ•گ ط§ظ„ط®ظ„ظپظٹط© â•گâ•گ
+            // ══ الخلفية ══
             Positioned.fill(
               child: RepaintBoundary(
                 child: NightSkyBackground(
@@ -157,12 +156,12 @@ class _RadioScreenState extends State<RadioScreen>
               ),
             ),
 
-            // â•گâ•گ ط§ظ„ظ…ط­طھظˆظ‰ â•گâ•گ
+            // ══ المحتوى ══
             Column(
               children: [
                 SizedBox(height: safePadding.top + 10),
 
-                // â•گâ•گ ط²ط± ط§ظ„ط±ط¬ظˆط¹ â•گâ•گ
+                // ══ زر الرجوع ══
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: Row(
@@ -170,7 +169,7 @@ class _RadioScreenState extends State<RadioScreen>
                   ),
                 ),
 
-                // â•گâ•گ ط§ظ„ظ‡ظٹط¯ط± â•گâ•گ
+                // ══ الهيدر ══
                 RadioFadeSlideTransition(
                   animation: _headerFadeAnim,
                   child: HeroHeaderWidget(
@@ -179,17 +178,17 @@ class _RadioScreenState extends State<RadioScreen>
                   ),
                 ),
 
-                // â•گâ•گ ط§ظ„طھط¨ظˆظٹط¨ط§طھ â•گâ•گ
+                // ══ التبويبات ══
                 RadioTabBarWidget(
                   tabController: _tabController,
                   primary: _primary,
                   isTablet: isTablet,
                 ),
 
-                // â•گâ•گ ط§ظ„ط¨ط­ط« â•گâ•گ
+                // ══ البحث ══
                 _buildSearchBar(),
 
-                // â•گâ•گ ط§ظ„ظ…ط­طھظˆظ‰ â•گâ•گ
+                // ══ المحتوى ══
                 Expanded(
                   child: AnimatedBuilder(
                     animation: _tabController,
@@ -208,7 +207,7 @@ class _RadioScreenState extends State<RadioScreen>
               ],
             ),
 
-            // â•گâ•گ ط§ظ„ظ…ط´ط؛ظ„ ط§ظ„ط³ظپظ„ظٹ â•گâ•گ
+            // ══ المشغل السفلي ══
             Positioned(
               bottom: 0,
               left: 0,
@@ -235,7 +234,6 @@ class _RadioScreenState extends State<RadioScreen>
               ),
             ),
           ],
-        ),
       ),
     );
   }
@@ -277,7 +275,7 @@ class _RadioScreenState extends State<RadioScreen>
             ),
             const SizedBox(width: 8),
             Text(
-              'ابحث عن قارئ، سورة، حفلة...',
+              context.tr.radioSearchHintHome,
               style: GoogleFonts.cairo(
                 fontSize: 12,
                 color: RadioColors.searchHint(context),

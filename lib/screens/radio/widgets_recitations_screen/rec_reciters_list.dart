@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/data/recitation_categories_data.dart';
 import 'package:islamic_app/screens/radio/download_screen.dart';
 import 'package:islamic_app/screens/radio/models/radio_station.dart';
@@ -307,7 +308,7 @@ class _UnifiedItem extends StatelessWidget {
       children: [
         // ══ العنوان ══
         Text(
-          item.title,
+          item.station?.localizedName(context) ?? item.title,
           style: GoogleFonts.cairo(
             fontSize: isTablet ? 14 : 13,
             fontWeight: FontWeight.w700,
@@ -330,7 +331,7 @@ class _UnifiedItem extends StatelessWidget {
               const SizedBox(width: 3),
               Flexible(
                 child: Text(
-                  '$downloadedCount سورة محملة',
+                  context.tr.radioDownloadedSurahsCount(downloadedCount),
                   style: GoogleFonts.cairo(
                     fontSize: 10,
                     color: RecColors.textGreen,
@@ -343,7 +344,7 @@ class _UnifiedItem extends StatelessWidget {
           )
         else if (_isStation && isDownloading)
           Text(
-            'جاري التحميل...',
+            context.tr.radioDownloadingEllipsis,
             style: GoogleFonts.cairo(
               fontSize: 10,
               color: primary,
@@ -361,7 +362,7 @@ class _UnifiedItem extends StatelessWidget {
                 ),
                 const SizedBox(width: 3),
                 Text(
-                  'بث مباشر متاح',
+                  context.tr.radioLiveStreamAvailable,
                   style: GoogleFonts.cairo(
                     fontSize: 10,
                     color: RecColors.gold,
@@ -437,7 +438,7 @@ class _UnifiedItem extends StatelessWidget {
                     ),
                     const SizedBox(width: 3),
                     Text(
-                      hasDownloads ? 'محمّل' : 'تحميل',
+                      hasDownloads ? context.tr.radioDownloadedTag : context.tr.radioDownloadBtn,
                       style: GoogleFonts.cairo(
                         fontSize: 9,
                         fontWeight: FontWeight.w700,

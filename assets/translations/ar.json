@@ -1,20 +1,12 @@
 {
-
   "__SPLASH_SCREEN__": "═══ شاشة البداية ═══",
-
   "splashTitle": "طريق الإسلام",
   "splashSubtitle": "رفيقك في العبادة اليومية",
   "splashVerse": "﴿ وَاذْكُرُوا اللَّهَ كَثِيرًا لَعَلَّكُمْ تُفْلِحُونَ ﴾",
-
-
   "__AUTH_SCREEN__": "═══ شاشة تسجيل الدخول ═══",
-
   "_comment_quote": "آية قرآنية في أسفل الشاشة",
   "authQuote": "﴿ وَمَن يَتَوَكَّلْ عَلَى اللَّهِ فَهُوَ حَسْبُهُ ﴾",
-
-
   "__VERIFY_EMAIL__": "═══ شاشة التحقق من البريد ═══",
-
   "verifyEmail": "تحقق من بريدك الإلكتروني",
   "verifyEmailDesc": "لقد أرسلنا رابط التحقق إلى بريدك الإلكتروني.\nيرجى فتح الرابط لتفعيل حسابك.",
   "verificationSent": "تم إرسال رابط التحقق بنجاح ✓",
@@ -23,28 +15,20 @@
   "resendIn": "إعادة الإرسال خلال {seconds} ثانية",
   "changeEmailOrMethod": "تغيير البريد أو طريقة الدخول",
   "verifyQuote": "﴿ إِنَّ اللَّهَ مَعَ الصَّابِرِينَ ﴾",
-
-
   "__SOCIAL_LOGIN__": "═══ تسجيل الدخول الاجتماعي ═══",
-
   "orLoginWith": "أو الدخول بواسطة",
   "loginAsGuest": "الدخول كزائر",
   "appleComingSoon": "تسجيل Apple قريباً",
   "error": "حدث خطأ، حاول مرة أخرى",
-
-
   "__SIGNUP_FORM__": "═══ نموذج إنشاء الحساب ═══",
-
   "fullName": "الاسم الكامل",
   "enterYourName": "أدخل اسمك الكامل",
   "nameRequired": "الاسم مطلوب (حرفين على الأقل)",
-
   "_comment_email": "حقول البريد الإلكتروني",
   "email": "البريد الإلكتروني",
   "emailHint": "example@email.com",
   "emailRequired": "البريد الإلكتروني مطلوب",
   "emailInvalid": "البريد الإلكتروني غير صالح",
-
   "_comment_password": "حقول كلمة المرور",
   "password": "كلمة المرور",
   "passwordRequired": "كلمة المرور مطلوبة",
@@ -54,30 +38,18 @@
   "confirmRequired": "تأكيد كلمة المرور مطلوب",
   "passwordsNotMatch": "كلمات المرور غير متطابقة",
   "createAccount": "إنشاء حساب",
-
-
   "__LOGIN_FORM__": "═══ نموذج تسجيل الدخول ═══",
-
   "login": "تسجيل الدخول",
   "forgotPassword": "نسيت كلمة المرور؟",
   "rememberMe": "تذكرني",
-
-
   "__AUTH_HEADER__": "═══ رأس صفحة المصادقة ═══",
-
   "welcomeBack": "مرحباً بعودتك",
   "createNewAccount": "إنشاء حساب جديد",
   "loginTab": "دخول",
   "signupTab": "حساب جديد",
-
-
   "__GENERAL__": "═══ عام ═══",
-
   "chooseLanguage": "اختر اللغة",
-
-
   "__HOME_SCREEN__": "═══ الشاشة الرئيسية ═══",
-
   "_comment_prayers": "أوقات الصلاة",
   "fajr": "الفجر",
   "sunrise": "الشروق",
@@ -94,19 +66,16 @@
   "adhanRescheduled": "تم إعادة جدولة الأذان بنجاح",
   "locationUpdated": "تم تحديث الموقع بنجاح",
   "willStartAt": "ستبدأ في",
-
   "_comment_daily_content": "المحتوى اليومي",
   "verseOfDay": "آية اليوم",
   "readWithReflection": "﴿ اقْرَأْ بِتَدَبُّرٍ ﴾",
   "hadithOfDay": "حديث اليوم",
   "prophetSaid": "قال رسول الله ﷺ",
-
   "_comment_azkar": "الأذكار",
   "morningAzkarShort": "أذكار الصباح",
   "eveningAzkarShort": "أذكار المساء",
   "loadingAzkar": "جارٍ تحميل الأذكار...",
   "read": "اقرأ",
-
   "_comment_sunnah_tracker": "متتبع السنن",
   "sunnahOfTime": "سنن الوقت",
   "completedAllSunnah": "أتممت جميع السنن",
@@ -126,7 +95,6 @@
   "recommended": "مستحبة",
   "undoAction": "تراجع",
   "completeAction": "تمّ",
-
   "_comment_quick_grid": "الشبكة السريعة",
   "quickQuran": "القرآن",
   "quickHadith": "الحديث",
@@ -134,7 +102,6 @@
   "quickQibla": "القبلة",
   "quickAsmaAllah": "أسماء الله",
   "quickTasbih": "التسبيح",
-
   "_comment_features": "قائمة الميزات",
   "feature_quran_title": "القرآن الكريم",
   "feature_quran_subtitle": "تلاوة وحفظ",
@@ -168,11 +135,9 @@
   "feature_great_subtitle": "سير الصحابة والعلماء",
   "feature_settings_title": "الإعدادات",
   "feature_settings_subtitle": "تخصيص التطبيق",
-
   "_comment_great_muslims": "عظماء الإسلام",
   "greatOfIslam": "من عظماء الإسلام",
   "noData": "لا توجد بيانات",
-
   "_comment_sunnah_period": "أوقات السنن",
   "period_fajr": "الفجر",
   "period_duha": "الضحى",
@@ -183,17 +148,11 @@
   "period_tahajjud": "التهجد",
   "period_witr": "الوتر",
   "period_anytime": "في أي وقت",
-
-
   "__SETTINGS_SCREEN__": "═══ شاشة الإعدادات ═══",
-
   "_comment_settings_title": "عنوان الإعدادات",
-
   "settingsTitle": "الإعدادات",
   "settingsSubtitle": "تخصيص تجربتك",
-
   "_comment_theme_settings": "إعدادات المظهر (الفاتح والداكن)",
-
   "darkModeLabel": "الوضع الداكن",
   "lightModeLabel": "الوضع الفاتح",
   "darkModeDesc": "مريح للعيون في الإضاءة المنخفضة",
@@ -201,7 +160,6 @@
   "previewCurrentMode": "معاينة الوضع الحالي",
   "darkLabel": "داكن",
   "lightLabel": "فاتح",
-
   "appearance": "المظهر",
   "language": "اللغة",
   "appColor": "لون التطبيق",
@@ -211,7 +169,6 @@
   "darkMode": "الوضع الداكن",
   "lightMode": "الوضع الفاتح",
   "selectLanguage": "اختر اللغة",
-
   "_comment_color_names": "أسماء الألوان",
   "color_teal": "أخضر مزرق",
   "color_blue": "أزرق",
@@ -227,45 +184,34 @@
   "color_brown": "بني",
   "color_blueGrey": "رمادي مزرق",
   "color_cyan": "سماوي",
-
   "_comment_footer_developer": "تذييل الشاشة وحقوق المطور",
-
   "verseRememberAllah": "﴿ وَاذْكُرُوا اللَّهَ كَثِيرًا لَعَلَّكُمْ تُفْلِحُونَ ﴾",
   "allRightsReserved2026": "جميع الحقوق محفوظة © 2026",
   "developerLabel": "طريق الاسلام",
   "worshipCompanion": "رفيقك في العبادة",
-
   "developerName": "حذيفة محمد عبد الظاهر",
   "developer": "المطور",
   "versionWithNumber": "الإصدار {version}",
   "lastUpdateYear": "آخر تحديث: {year}",
-
   "_comment_color_preview": "معاينة الألوان في الإعدادات",
-
   "currentColorLabel": "اللون الحالي",
   "previewButtons": "الأزرار",
   "previewCards": "البطاقات",
   "previewIcons": "الأيقونات",
   "previewBar": "الشريط",
-
   "_comment_app_actions": "أزرار التقييم والمشاركة والإبلاغ",
-
-
   "rateAppTitle": "قيّم التطبيق",
   "rateAppSub": "ساعدنا في التحسين",
   "shareAppTitle": "شارك التطبيق",
   "shareAppSub": "انشر الخير مع أحبائك",
   "reportBugTitle": "الإبلاغ عن مشكلة",
   "reportBugSub": "ساعدنا في إصلاح الأخطاء",
-
   "__MAIN_SHELL__": "═══ الشاشة الرئيسية (Shell) ═══",
-
   "navHome": "الرئيسية",
   "navKhatma": "ختمة",
   "navPrayer": "الصلاة",
   "navLibrary": "اسلام تيوب",
   "navMore": "المزيد",
-
   "_comment_more_tab": "تبويب المزيد",
   "more": "المزيد",
   "moreQuran": "القرآن الكريم",
@@ -287,69 +233,51 @@
   "moreGreatMuslims": "عظماء الإسلام",
   "moreSunnahTracker": "متتبع السنن",
   "moreradio": "الراديو الاسلامي",
-
   "__PROFILE_SCREEN__": "═══ شاشة الملف الشخصي ═══",
-
   "profile": "الملف الشخصي",
   "account": "الحساب",
   "settings": "الإعدادات",
-
   "editName": "تعديل الاسم",
   "changePhoto": "تغيير الصورة",
   "changePhotoSubtitle": "اضغط لتغيير صورة الملف الشخصي",
   "resetPassword": "إعادة تعيين كلمة المرور",
   "resetPasswordSubtitle": "إرسال رابط إعادة التعيين",
   "accountStatus": "حالة الحساب",
-
   "notifications": "الإشعارات",
   "manageAlerts": "إدارة التنبيهات والإشعارات",
-
   "aboutApp": "عن التطبيق",
   "versionNumber": "الإصدار {version}",
   "rateApp": "تقييم التطبيق",
   "shareApp": "مشاركة التطبيق",
-
   "signOut": "تسجيل الخروج",
   "quoteVerse": "﴿ وَمَن يَتَّقِ اللَّهَ يَجْعَل لَّهُ مَخْرَجًا ﴾",
-
   "enterNewName": "أدخل الاسم الجديد",
   "nameUpdated": "تم تحديث الاسم بنجاح ✓",
   "cancel": "إلغاء",
   "save": "حفظ",
   "send": "إرسال",
   "ok": "حسناً",
-
   "resetPasswordEmailMsg": "سيتم إرسال رابط إعادة التعيين إلى:\n{email}",
   "resetPasswordSent": "تم إرسال رابط إعادة التعيين ✓",
-
   "appTitle": "تطبيق إسلامي",
   "appDescription": "تطبيق شامل للقرآن والأذكار والأدعية والمزيد",
-
   "signOutConfirm": "هل أنت متأكد من تسجيل الخروج؟",
-
   "loggedWithGoogle": "Google",
   "loggedWithApple": "Apple",
   "loggedWithEmail": "البريد الإلكتروني",
   "guest": "زائر",
   "verified": "موثق",
-
-
   "__GUEST_BANNER__": "═══ شاشة الزائر ═══",
-
   "guestProfileTitle": "ملفك الشخصي",
   "guestProfileDesc": "سجّل دخولك أو أنشئ حساباً للاستمتاع بتجربة كاملة\nوحفظ تقدمك على جميع أجهزتك",
   "guestLogin": "تسجيل الدخول",
   "guestQuote": "﴿ وَفِي ذَلِكَ فَلْيَتَنَافَسِ الْمُتَنَافِسُونَ ﴾",
-
   "_comment_guest_features": "مميزات الحساب",
   "guestFeature1": "حفظ تقدمك على جميع الأجهزة",
   "guestFeature2": "استعادة بياناتك بعد حذف التطبيق",
   "guestFeature3": "تتبع إنجازاتك ونقاطك",
   "guestFeature4": "إشعارات مخصصة لك",
-
-
   "__KHATMA_SCREEN__": "═══ شاشة الختمة ═══",
-
   "khatmaSetupTitle": "ابدأ رحلتك مع القرآن",
   "khatmaSetupSubtitle": "اختر خطتك واستمر في الطاعة",
   "khatmaQuickPlans": "خطط سريعة",
@@ -360,7 +288,6 @@
   "khatmaDailyTime": "وقت القراءة اليومي",
   "khatmaTotalPages": "عدد الصفحات الكلي",
   "khatmaStartNow": "ابدأ الختمة الآن",
-
   "_comment_presets": "الخطط السريعة",
   "khatmaPreset1": "شهر",
   "khatmaPreset2": "أسبوعين",
@@ -370,7 +297,6 @@
   "khatmaDays": "{days} يوم",
   "khatmaMinutes": "≈ {min} دقيقة",
   "khatma604Pages": "٦٠٤ صفحة",
-
   "_comment_dashboard": "لوحة التحكم",
   "khatmaTodayWird": "ورد اليوم",
   "khatmaStart": "البداية",
@@ -390,7 +316,6 @@
   "khatmaPagesRemaining": "متبقية",
   "khatmaJuzOf30": "الجزء {current} من ٣٠",
   "khatmaPageOf604": "{current} / ٦٠٤",
-
   "_comment_actions": "الإجراءات",
   "khatmaDailyReminder": "تذكير يومي",
   "khatmaResetKhatma": "إعادة الختمة",
@@ -398,7 +323,6 @@
   "khatmaReminderSet": "تم ضبط التذكير في {time}",
   "khatmaReminderTitle": "وقت قراءة القرآن 📖",
   "khatmaReminderBody": "حان موعد وردك اليومي، لا تفوّت أجر القراءة",
-
   "_comment_dialogs": "الحوارات",
   "khatmaCongratsTitle": "🎉 ختمة مباركة!",
   "khatmaCongratsMsg": "تقبل الله طاعتك وبارك لك في وقتك وعملك\nأتممت قراءة القرآن الكريم كاملاً",
@@ -408,20 +332,14 @@
   "khatmaResetWarning": "هل أنت متأكد من إعادة الختمة؟ سيتم مسح كل التقدم الحالي.",
   "khatmaCancel": "إلغاء",
   "khatmaReset": "إعادة",
-
   "_comment_snackbars": "الرسائل",
   "khatmaWirdDone": "أحسنت! تم إنجاز الورد ✅",
   "khatmaKeepGoing": "استمر في المحافظة على وردك",
   "khatmaUndone": "تم التراجع عن الورد الأخير",
-
   "_comment_save": "الحفظ",
   "khatmaSave": "حفظ",
   "khatmaConfirm": "تأكيد",
-
-
-
   "__prayer__": "═══ شاشة مواقيت الصلاة ═══",
-
   "_comment_prayer_names": "أسماء الصلوات",
   "prayerFajr": "الفجر",
   "prayerSunrise": "الشروق",
@@ -429,7 +347,6 @@
   "prayerAsr": "العصر",
   "prayerMaghrib": "المغرب",
   "prayerIsha": "العشاء",
-
   "_comment_prayer_settings": "إعدادات الصلاة",
   "autoPrayerSettings": "إعدادات الصلاة التلقائية",
   "controlAdhanReminderIqama": "تحكم بالأذان والتنبيه والإقامة",
@@ -441,19 +358,16 @@
   "alert10MinBefore": "تنبيه قبل الأذان بـ 10 دقائق لكل صلاة",
   "autoIqama": "الإقامة التلقائية",
   "playIqama10MinAfter": "تشغيل الإقامة بعد الأذان بـ 10 دقائق",
-
   "_comment_calculation_methods": "طرق الحساب",
   "calculationMethod": "طريقة الحساب",
   "calcUmmAlQura": "أم القرى (مكة المكرمة)",
   "calcEgyptian": "الهيئة العامة المصرية",
   "calcMwl": "رابطة العالم الإسلامي",
-
   "_comment_diagnostics_and_notes": "الفحص والملاحظات",
   "checkPhoneReadiness": "فحص جاهزية الهاتف",
   "discoverWhyAdhanNotWorking": "اكتشف لماذا لا يعمل الأذان",
   "customizeEachPrayerNote": "يمكنك تخصيص كل صلاة على حدة بالضغط عليها من القائمة الرئيسية",
   "customizeMuezzinFor": "تخصيص مؤذن لصلاة {prayerName}",
-
   "_comment_permissions_dialog": "حوار الصلاحيات",
   "missingPermissions": "صلاحيات ناقصة",
   "enableFollowingSettings": "لضمان عمل الأذان، يرجى تفعيل الآتي في الإعدادات:",
@@ -463,7 +377,6 @@
   "xiaomiOppoNote": "ملاحظة: لشاومي وأوبو يُفضل تفعيل (التشغيل التلقائي) و(الظهور على شاشة القفل).",
   "dialogCancel": "إلغاء",
   "goToSettings": "الذهاب للإعدادات",
-
   "_comment_snackbars_messages": "رسائل التنبيهات (السناك بار)",
   "prayerTimesUpdatedAuto": "تم تحديث مواقيت الصلاة تلقائياً",
   "muezzinSoundsNotDownloaded": "بعض أصوات المؤذنين لم تُحمّل، سيتم استخدام الصوت الافتراضي",
@@ -478,10 +391,7 @@
   "customizationSavedFor": "تم حفظ تخصيص {prayerName}",
   "adhanScheduledSuccessfully": "✅ تم تفعيل وجدولة الأذان بنجاح",
   "autoAdhanDisabled": "تم إيقاف الأذان التلقائي",
-
-
   "_comment_prayer_components": "مكونات الشاشات الفرعية للصلاة",
-
   "prayerScheduleTable": "جدول المواقيت",
   "upNextPrayer": "التالية: {prayerName}",
   "prayerNow": "الآن",
@@ -501,8 +411,6 @@
   "customMuezzinBadge": "مخصص",
   "minutesBefore": "دقائق التنبيه قبل الاذان",
   "currentMuezzin": "المؤذن الحالي",
-
-
   "_comment_diagnostic_dialog": "حوار الفحص",
   "adhanDiagnosticTitle": "فحص جاهزية الأذان",
   "notificationPermission": "إذن الإشعارات",
@@ -555,7 +463,6 @@
   "activeIqamaPlayingTitle": "الإقامة تعمل الآن",
   "activeReminderPlayingTitle": "تنبيه الصلاة يعمل الآن",
   "stopActiveAdhanButton": "إيقاف",
-
   "_comment_customize_sheet": "شيت التخصيص والمؤذن",
   "customizePrayerTitle": "تخصيص صلاة {prayerName}",
   "currentMuezzinSettingsTitle": "المؤذن الحالي",
@@ -577,23 +484,17 @@
   "useDefaultMuezzin": "استخدام المؤذن الافتراضي",
   "cancelCustomization": "إلغاء التخصيص لهذه الصلاة",
   "chooseDifferentMuezzin": "اختر مؤذنًا مختلفًا لهذه الصلاة",
-
   "_comment_appbar_and_next_card": "الشريط العلوي وكارت الصلاة القادمة",
   "updateLocationTooltip": "تحديث الموقع",
   "theNextPrayerCardTitle": "الصلاة القادمة",
   "muezzinLabel": "المؤذن: {name}",
   "remainingLabel": "متبقي",
   "listenToAdhan": "استمع للأذان",
-
   "_comment_muezzin_selection": "شاشة اختيار المؤذن والأقسام",
   "chooseMuezzinTitle": "اختيار المؤذن",
   "chooseCategorySubtitle": "اختر القسم",
   "sheikhsBadge": "مشايخ",
-
-
   "_comment_muezzin_list": "شاشة قائمة المؤذنين وحالات التحميل",
-
-
   "downloadSuccess": "تم تحميل {name} بنجاح",
   "downloadFailed": "فشل تحميل {name}",
   "deleteSuccess": "تم حذف {name} من الهاتف",
@@ -604,7 +505,6 @@
   "readyStatus": "جاهز",
   "offlineStatus": "مُحمّل",
   "downloadTooltip": "تحميل",
-
   "_comment_iqama_sounds": "أصوات الإقامة",
   "iqamaName1": "إقامة 1",
   "iqamaDesc1": "إقامة بصوت جميل",
@@ -612,7 +512,6 @@
   "iqamaDesc2": "إقامة بصوت هادئ",
   "iqamaName3": "إقامة 3",
   "iqamaDesc3": "إقامة مكة المكرمة",
-
   "_comment_muezzin_catalogs": "أقسام المؤذنين",
   "catHaramainName": "أذان الحرمين",
   "catHaramainDesc": "مكة والمدينة",
@@ -623,7 +522,6 @@
   "sheikhHamad": "اذان الشيخ حمد الغريري",
   "makkahHaramAdhan": "أذان الحرم المكي",
   "sheikhAbdulmajeed": "اذان الشيخ عبد المجيد السريحي",
-
   "catEgyptName": "أذان مصر",
   "catEgyptDesc": "القاهرة والأزهر",
   "sheikhMenshawy": "الشيخ محمد صديق المنشاوي",
@@ -632,34 +530,23 @@
   "sheikhMustafaIsmail": "الشيخ مصطفى اسماعيل",
   "sheikhAlhosary": "الشيخ محمود خليل الحصري",
   "sheikhNeana": "الشيخ احمد نعينع",
-
   "catSheikhsName": "أذان المشايخ",
   "catSheikhsDesc": "اذان متنوع",
-
   "_comment_sheikhs_data": "بيانات المشايخ",
   "sheikhAlafasy": "الشيخ مشاري راشد العفاسي",
   "sheikhNasser": "الشيخ ناصر القطامي",
-
   "_comment_adhan_player": "مشغل الأذان",
   "playAudioFailed": "فشل تشغيل الصوت.\nتأكد أن الرابط مباشر mp3.",
   "adhanOfPrayer": "أذان {prayerName}",
   "stopAudio": "إيقاف",
-
-
   "_comment_radio_player": "مشغل الإذاعة المصغر",
-
-
   "quranRadioTitle": "إذاعة القرآن الكريم",
   "radioLiveBroadcasting": "جاري البث المباشر...",
   "radioTapToListen": "اضغط للاستماع",
   "radioConnecting": "جارٍ الاتصال بإذاعة القرآن...",
   "radioRetry": "إعادة المحاولة",
   "radioConnectionError": "تعذر الاتصال بمصدر الإذاعة. اضغط للمحاولة مرة أخرى.",
-
-
   "_comment_salawat_reminder": "شاشة التذكير بالصلاة على النبي",
-
-
   "previewSalawatFailed": "تعذر تشغيل المعاينة الصوتية",
   "downloadSalawatFailed": "فشل تحميل صوت التذكير. تأكد من الإنترنت ثم حاول مرة أخرى",
   "salawatReminderActivated": "تم تفعيل التذكير كل {mins} دقيقة",
@@ -667,48 +554,36 @@
   "salawatIntervalUpdated": "تم تحديث التكرار إلى كل {mins} دقيقة",
   "downloadNewSoundFailed": "فشل تحميل الصوت الجديد",
   "salawatSoundChangedSuccess": "تم تغيير صوت التذكير بنجاح",
-
   "enableSalawatReminder": "تفعيل التذكير",
   "salawatReminderActiveLabel": "التذكير مفعّل ✓",
   "tapToEnable": "اضغط للتفعيل",
-
   "reminderIsActive": "التذكير نشط",
   "reminderIsInactive": "التذكير غير مفعّل",
   "willBeRemindedEveryX": "سيتم تذكيرك كل {mins} دقيقة بالصلاة على النبي ﷺ",
   "enableToGetReminded": "فعّل التذكير ليذكرك بالصلاة على النبي ﷺ",
-
   "repeatInterval": "فترة التكرار",
   "every10Mins": "كل 10\nدقائق",
   "every15Mins": "كل 15\nدقيقة",
   "every30Mins": "كل 30\nدقيقة",
   "every1Hour": "كل\nساعة",
-
   "reminderSound": "صوت التذكير",
   "soundSalyOnProphet": "صلِّي على النبي",
   "shortAudioReminder": "تذكير صوتي قصير",
   "soundOhAllahBless": "اللهم صلِّ على نبينا محمد",
   "specialAudioReminder": "تذكير صوتي مميز",
-
   "prayingOnProphetTitle": "الصلاة على النبي ﷺ",
   "ohAllahBlessProphet": "اللهم صلِّ وسلم على نبينا محمد",
-
   "salawatHadithText": "« مَنْ صَلَّى عَلَيَّ صَلَاةً وَاحِدَةً\nصَلَّى اللهُ عَلَيْهِ بِهَا عَشْرًا »",
   "narratedByMuslim": "رواه مسلم",
-
   "downloadingAudio": "جاري تحميل الصوت...",
-
   "_comment_asma_allah_circle": "شاشة حلقة أسماء الله الحسنى",
-
-
   "asmaAllahTitle": "أسماء الله الحسنى",
   "ninetyNineNames": "٩٩ اسماً",
   "showAllNames": "الكل",
   "tapToSeeMeaning": "اضغط على الاسم لعرض المعنى",
   "pinchToZoom": "قرّب / بعّد",
   "allahWord": "الله",
-
   "_comment_asma_all_names": "شاشة قائمة كل أسماء الله الحسنى",
-
   "searchNameOrMeaningHint": "ابحث عن اسم أو معنى...",
   "resultsCount": "{count} نتيجة",
   "namesCount": "{count} اسماً",
@@ -716,54 +591,33 @@
   "loadingNames": "جارٍ تحميل الأسماء...",
   "noMatchingResults": "لا توجد نتائج مطابقة",
   "tryAnotherSearch": "جرب البحث بكلمة أخرى",
-
   "_comment_asma_detail": "شاشة تفاصيل اسم الله",
-
-
   "shareAsmaFormat": "✨ {name} ✨\n\n{meaning}\n\nمن أسماء الله الحسنى",
   "defaultReflection": "تدبر هذا الاسم، وادعُ الله به، واستحضر أثره في حياتك اليومية.",
   "nameOfTotalNames": "الاسم {order} من أسماء الله الحسنى",
   "meaningTitle": "المعنى",
   "reflectOnName": "تدبر هذا الاسم واستحضر أثره في قلبك ودعائك",
   "reflectionAndDua": "تأمل ودعاء",
-
   "_comment_navigation": "أزرار التنقل الأساسية",
-
-
   "btnPrevious": "السابق",
   "btnNext": "التالي",
-
   "_comment_azkar_header": "رأس شاشة الأذكار",
-
-
   "azkarTitle": "الأذكار",
   "azkarQuranVerse": "﴿ وَاذْكُرُوا اللَّهَ كَثِيرًا ﴾",
   "azkarCategoriesCount": "{count} تصنيفات للأذكار",
-
   "_comment_hasanat_screen": "شاشة حصاد الحسنات الرئيسية",
-
-
   "hasanatHarvestTitle": "حصاد الحسنات",
   "resetTooltip": "تصفير",
   "deedsAndRewards": "الأعمال والأجور",
   "azkarCount": "{count} ذكر",
-
   "_comment_hasanat_card": "بطاقة العمل (الذكر) في الحسنات",
-
-
   "progressLabel": "التقدم:",
   "addButton": "إضافة",
-
   "_comment_hasanat_dialogs": "مربعات الحوار في شاشة الحسنات",
-
-
   "resetCountersTitle": "إعادة تعيين",
   "resetCountersMsg": "هل تريد تصفير جميع العدادات؟",
   "resetBtn": "تصفير",
-
   "_comment_hasanat_stats": "عناصر إحصائيات الحسنات",
-
-
   "statPalmTrees": "نخلات",
   "statPalaces": "قصور",
   "statTreasures": "كنوز",
@@ -772,10 +626,7 @@
   "statShields": "دروع",
   "statScales": "موازين",
   "statHasanat": "حسنات",
-
   "_comment_hijri_calendar": "شاشة التقويم الهجري",
-
-
   "didYouKnow": "هل تعلم؟",
   "backToToday": "العودة لليوم",
   "todaysEvent": "مناسبة اليوم",
@@ -784,10 +635,7 @@
   "yearLabel": "السنة",
   "shareFactTitle": "هل تعلم؟\n\n{fact}",
   "shareEventFormat": "{title}\n\n{desc}\n\nالتاريخ: {date}",
-
   "_comment_full_week_days": "أسماء أيام الأسبوع كاملة",
-
-
   "dayMonday": "الاثنين",
   "dayTuesday": "الثلاثاء",
   "dayWednesday": "الأربعاء",
@@ -795,9 +643,7 @@
   "dayFriday": "الجمعة",
   "daySaturday": "السبت",
   "daySunday": "الأحد",
-
   "_comment_inheritance_screen": "══════ شاشة حاسبة المواريث ══════",
-
   "_comment_inheritance_header": "═══ رأس الصفحة ═══",
   "inheritanceCalculatorTitle": "حاسبة المواريث",
   "islamicInheritanceCalc": "حاسبة المواريث الإسلامية",
@@ -805,13 +651,11 @@
   "inheritanceVerse": "﴿ لِلرِّجَالِ نَصِيبٌ مِمَّا تَرَكَ الْوَالِدَانِ وَالْأَقْرَبُونَ وَلِلنِّسَاءِ نَصِيبٌ مِمَّا تَرَكَ الْوَالِدَانِ وَالْأَقْرَبُونَ مِمَّا قَلَّ مِنْهُ أَوْ كَثُرَ ۚ نَصِيبًا مَفْرُوضًا ﴾",
   "inheritanceVerseRef": "سورة النساء - الآية 7",
   "distributionAccordingSharia": "توزيع التركات وفق الشريعة الإسلامية",
-
   "_comment_deceased_gender": "═══ جنس المتوفى ═══",
   "deceasedGender": "جنس المتوفى",
   "selectDeceasedGender": "حدد جنس المتوفى لضبط قائمة الورثة",
   "male": "ذكر",
   "female": "أنثى",
-
   "_comment_estate_type": "═══ نوع التركة ═══",
   "estateType": "نوع التركة",
   "selectEstateType": "اختر نوع التركة المراد توزيعها",
@@ -820,7 +664,6 @@
   "landEstateShort": "أرض",
   "bothEstates": "الاثنان معاً",
   "bothEstatesShort": "الاثنان",
-
   "_comment_estate_input": "═══ إدخال التركة ═══",
   "cashMoney": "المال النقدي",
   "afterDebtsAndWills": "بعد خصم الديون والوصايا والتجهيز",
@@ -838,7 +681,6 @@
   "inSahms": "بالأسهم",
   "inMeters": "بالمتر²",
   "inFeddan": "بالفدان",
-
   "_comment_heirs_selection": "═══ اختيار الورثة ═══",
   "selectHeirs": "اختيار الورثة",
   "clickToSelectHeirs": "اضغط لاختيار الورثة",
@@ -848,7 +690,6 @@
   "childrenCategory": "الفروع (الأبناء والأحفاد)",
   "siblingsCategory": "الإخوة والأخوات",
   "otherRelativesCategory": "بقية العصبات",
-
   "_comment_heir_names": "═══ أسماء الورثة ═══",
   "husband": "الزوج",
   "wife": "الزوجة",
@@ -872,20 +713,17 @@
   "halfUncleFather": "العم لأب",
   "sonOfUncle": "ابن العم الشقيق",
   "sonOfHalfUncleFather": "ابن العم لأب",
-
   "_comment_calculate_button": "═══ زر الحساب ═══",
   "calculateInheritance": "حساب المواريث",
   "pleaseSelectHeirs": "الرجاء اختيار الورثة",
   "pleaseEnterMoneyAmount": "الرجاء إدخال قيمة التركة النقدية",
   "pleaseEnterEstateValue": "الرجاء إدخال قيمة التركة",
-
   "_comment_results_case_type": "═══ نتائج - نوع المسألة ═══",
   "caseType": "نوع المسألة",
   "normalCase": "عادلة",
   "awlCase": "عول",
   "raddCase": "رد",
   "baseDenominator": "أصل المسألة",
-
   "_comment_results_distribution": "═══ نتائج - التوزيع ═══",
   "moneyDistribution": "توزيع المال النقدي",
   "totalAmount": "الإجمالي",
@@ -893,7 +731,6 @@
   "sharePerPerson": "نصيب كل واحد",
   "blockedHeirs": "الورثة المحجوبون",
   "blocked": "محجوب",
-
   "_comment_unit_conversion": "═══ تحويل الوحدات ═══",
   "unitConversionTitle": "جدول تحويل الوحدات الزراعية",
   "unitConversionDesc": "معرفة المقاييس والتحويلات",
@@ -912,41 +749,29 @@
   "exampleHalfResult": "12 قيراط = 288 سهم = 2100.42 م²",
   "exampleQuarterFeddan": "ربع فدان",
   "exampleQuarterResult": "6 قيراط = 144 سهم = 1050.21 م²",
-
   "_comment_sharia_warnings": "═══ التنبيهات الشرعية ═══",
   "shariaWarningsTitle": "تنبيهات شرعية مهمة",
   "shariaWarningsCount": "10 تنبيهات يجب معرفتها",
-
   "warning1Title": "سداد الديون والوصايا أولاً",
   "warning1Content": "التركة لا تُوزع إلا بعد:\n• تجهيز الميت (الغسل والتكفين والدفن)\n• سداد جميع الديون\n• تنفيذ الوصايا (في حدود الثلث لغير وارث)\n\n﴿مِن بَعْدِ وَصِيَّةٍ يُوصِي بِهَا أَوْ دَيْنٍ﴾ [النساء: 11]",
-
   "warning2Title": "القاتل لا يرث",
   "warning2Content": "قال ﷺ: «لَيْسَ لِلْقَاتِلِ مِيرَاثٌ» [رواه النسائي]\nسواء كان القتل عمداً أو خطأً عند الجمهور.",
-
   "warning3Title": "اختلاف الدين مانع",
   "warning3Content": "قال ﷺ: «لَا يَرِثُ الْمُسْلِمُ الْكَافِرَ، وَلَا يَرِثُ الْكَافِرُ الْمُسْلِمَ» [متفق عليه]",
-
   "warning4Title": "الرق مانع من الإرث",
   "warning4Content": "الرقيق لا يرث ولا يُورث (إجماع)\nوقد زال هذا المانع في عصرنا بحمد الله.",
-
   "warning5Title": "ميراث الحمل",
   "warning5Content": "• يُوقف للحمل أكبر النصيبين\n• لا تُقسم التركة نهائياً حتى يُولد\n• يشترط أن يُولد حياً ليرث\n\nقال ﷺ: «إِذَا اسْتَهَلَّ الصَّبِيُّ وُرِّثَ» [رواه أبو داود]",
-
   "warning6Title": "ميراث المفقود",
   "warning6Content": "• يُعتبر حياً بالنسبة لماله\n• يُوقف نصيبه من تركة غيره\n• يحكم القاضي بوفاته بعد مدة معينة",
-
   "warning7Title": "الخنثى المشكل",
   "warning7Content": "• يُعطى أقل النصيبين احتياطاً\n• أو يُوقف الفرق حتى يتبين حاله\n• في عصرنا يمكن تحديد الجنس بالفحوصات",
-
   "warning8Title": "لا وصية لوارث",
   "warning8Content": "قال ﷺ: «إِنَّ اللَّهَ قَدْ أَعْطَى كُلَّ ذِي حَقٍّ حَقَّهُ، فَلَا وَصِيَّةَ لِوَارِثٍ» [رواه أبو داود والترمذي]\n\nإلا بإذن بقية الورثة. والوصية لغير الوارث في حدود الثلث.",
-
   "warning9Title": "تحريم تغيير الفرائض",
   "warning9Content": "﴿تِلْكَ حُدُودُ اللَّهِ ۚ وَمَن يُطِعِ اللَّهَ وَرَسُولَهُ يُدْخِلْهُ جَنَّاتٍ﴾\n﴿وَمَن يَعْصِ اللَّهَ وَرَسُولَهُ وَيَتَعَدَّ حُدُودَهُ يُدْخِلْهُ نَارًا﴾ [النساء: 13-14]",
-
   "warning10Title": "وجوب مراجعة عالم متخصص",
   "warning10Content": "• هذا البرنامج للاستئناس والتعلم فقط\n• لا يُغني عن مراجعة عالم شرعي متخصص\n• يُنصح بعرض كل حالة على المحكمة الشرعية\n\n﴿فَاسْأَلُوا أَهْلَ الذِّكْرِ إِن كُنتُمْ لَا تَعْلَمُونَ﴾ [النحل: 43]",
-
   "inheritanceBlockersTitle": "موانع الإرث الثلاثة",
   "blocker1": "القتل",
   "blocker1Desc": "القاتل لا يرث",
@@ -955,7 +780,6 @@
   "blocker3": "الرق",
   "blocker3Desc": "الرقيق لا يرث (زال في عصرنا)",
   "blockersPoem": "«ويمنعُ الشخصَ من الميراثِ\nواحدةٌ من علل ثلاثِ\nرقٌّ وقتلٌ واختلافُ دينِ\nفافهمْ فليس الشكُّ كاليقينِ»",
-
   "inheritanceConditionsTitle": "شروط الإرث",
   "condition1": "تحقق وفاة المورث",
   "condition1Desc": "حقيقةً أو حكماً",
@@ -969,24 +793,20 @@
   "cause1": "❶ النسب (القرابة)",
   "cause2": "❷ النكاح (الزوجية)",
   "cause3": "❸ الولاء (العتق)",
-
   "_comment_references": "═══ المصادر والمراجع ═══",
   "referencesTitle": "المصادر والأدلة الشرعية",
   "referencesSubtitle": "القرآن والسنة والمراجع الفقهية",
-
   "quranReferencesTitle": "القرآن الكريم",
   "quranRef1": "سورة النساء - الآية 11: أنصبة الأولاد والوالدين",
   "quranRef2": "سورة النساء - الآية 12: أنصبة الزوجين والإخوة لأم",
   "quranRef3": "سورة النساء - الآية 176: الكلالة",
   "quranRef4": "سورة النساء - الآيتان 13-14: حدود الله",
-
   "sunnahReferencesTitle": "السنة النبوية",
   "sunnahRef1": "«أَلْحِقُوا الفَرَائِضَ بِأَهْلِهَا فَمَا بَقِيَ فَهُوَ لِأَوْلَى رَجُلٍ ذَكَرٍ» [متفق عليه]",
   "sunnahRef2": "«لَا يَرِثُ الْمُسْلِمُ الْكَافِرَ» [متفق عليه]",
   "sunnahRef3": "«لَيْسَ لِلْقَاتِلِ مِيرَاثٌ» [النسائي]",
   "sunnahRef4": "«فَلَا وَصِيَّةَ لِوَارِثٍ» [أبو داود والترمذي]",
   "sunnahRef5": "«تَعَلَّمُوا الفَرَائِضَ فَإِنَّهُ نِصْفُ العِلْمِ» [ابن ماجه]",
-
   "fiqhReferencesTitle": "المراجع الفقهية",
   "fiqhRef1": "الرحبية في علم الفرائض - الإمام الرحبي",
   "fiqhRef2": "السراجية في المواريث - السجاوندي",
@@ -994,12 +814,10 @@
   "fiqhRef4": "الفقه الإسلامي وأدلته - د. وهبة الزحيلي",
   "fiqhRef5": "التحقيقات المرضية - صالح الفوزان",
   "fiqhRef6": "تسهيل الفرائض - د. محمد العثيمين",
-
   "madhabAsrTitle": "المذهب الفقهي (وقت العصر)",
   "madhabMajority": "الجمهور (الشافعي والمالكي والحنبلي)",
   "madhabHanafi": "المذهب الحنفي",
   "noValidLocationNotice": "لم يتم تحديد موقع صالح بعد. فعّل إذن الموقع أو اضغط تحديث الموقع لعرض المواقيت الدقيقة.",
-
   "sheikhNasrEldinTobar": "الشيخ نصر الدين طوبار",
   "sheikhAbdalbaset2": "الشيخ عبد الباسط 2",
   "sheikhAboEleninSheasha": "الشيخ أبو العينين شعيشع",
@@ -1015,5 +833,236 @@
   "adhanPakistan": "أذان باكستان",
   "adhanWaleedMehsas": "أذان وليد مهساس",
   "adhanWaleedMehsas2": "أذان وليد مهساس 2",
-  "sheikhYasserAldosari": "الشيخ ياسر الدوسري"
+  "sheikhYasserAldosari": "الشيخ ياسر الدوسري",
+  "radioTabRadio": "الراديو",
+  "radioTabRecitations": "تلاوات",
+  "radioTabVideos": "مرئيات",
+  "radioHeroPrefix": "الراديو ",
+  "radioHeroAccent": "الإسلامي",
+  "radioHeroTagline": "تلاوات خاشعة • أذكار • بث مباشر",
+  "radioStationsLiveCount": "{count} محطة • بث مباشر",
+  "radioSearchHintHome": "ابحث عن قارئ، سورة، حفلة...",
+  "radioFavoritesTitle": "❤️ المفضلة",
+  "radioFavoritesCategory": "المفضلة",
+  "radioStationsCount": "{count} محطة",
+  "radioSearchShortHint": "ابحث...",
+  "radioNoResults": "لا توجد نتائج",
+  "radioRecentTitle": "آخر ما استمعت إليه",
+  "radioItemsCount": "{count} عنصر",
+  "radioClear": "مسح",
+  "radioPlayAction": "تشغيل",
+  "radioRemoveFromHistory": "حذف من السجل",
+  "radioClearHistoryTitle": "مسح سجل الاستماع",
+  "radioClearHistoryConfirm": "هل تريد مسح كل سجل الاستماع؟",
+  "radioPlaybackUnavailable": "تعذر العثور على مصدر السورة",
+  "radioDownloadedFileMissing": "الملف المحمّل غير موجود",
+  "radioFileMissingRedownload": "الملف غير موجود، أعد تحميله",
+  "radioLinkUnavailable": "الرابط غير متاح حالياً",
+  "radioTimeJustNow": "الآن",
+  "radioTimeMinutesAgo": "منذ {count} دقيقة",
+  "radioTimeHoursAgo": "منذ {count} ساعة",
+  "radioTimeDaysAgo": "منذ {count} يوم",
+  "radioTimeWeeksAgo": "منذ {count} أسبوع",
+  "radioTypeRadio": "راديو",
+  "radioTypeSurah": "سورة",
+  "radioTypeRecitation": "تلاوة",
+  "radioTypeOffline": "أوفلاين",
+  "radioTypeCategory": "قسم",
+  "radioTypeGroup": "مجموعة",
+  "radioTypeReciter": "قارئ",
+  "radioPlayingNow": "يعمل الآن",
+  "radioPlayerTools": "أدوات المشغل",
+  "radioPlaybackSpeed": "سرعة التشغيل",
+  "radioSleepTimer": "مؤقت النوم",
+  "radioMinutesCount": "{minutes} دقيقة",
+  "radioCancelTimer": "إلغاء المؤقت",
+  "radioPlaylistLabel": "قائمة التشغيل: {name}",
+  "radioLiveBadge": "● LIVE",
+  "radioOfflineBadge": "◉ أوفلاين",
+  "radioWorksOffline": "يعمل بدون إنترنت",
+  "radioWorksOnline": "يعمل عبر الإنترنت",
+  "radioDownloadRecitations": "تحميل التلاوات",
+  "radioSurahsCount": "{count} سورة",
+  "radioTabSurahs": "📖  السور",
+  "radioTabJuz": "📚  الأجزاء",
+  "radioDownloadedSurahsCount": "{count} سورة محملة",
+  "radioNoDownloads": "لا توجد تحميلات",
+  "radioSelectAll": "تحديد الكل",
+  "radioDeselectAll": "إلغاء الكل",
+  "radioJuzAmma": "جزء عمّ",
+  "radioMakki": "مكية",
+  "radioMadani": "مدنية",
+  "radioSurahMeta": "{verses} آية • {type} • الجزء {juz}",
+  "radioDownloadedFraction": "{done}/{total} محمّل",
+  "radioCancelDownload": "إلغاء التحميل",
+  "radioDownloadNSurahs": "تحميل {count} سورة",
+  "radioDownloadName": "تحميل {name}",
+  "radioChooseSurahsToDownload": "اختر سوراً للتحميل",
+  "radioChooseJuzToDownload": "اختر جزءاً للتحميل",
+  "radioDownloadingSurahsProgress": "جاري تحميل {done} من {total} سورة",
+  "radioDownloadingProgressShort": "جاري تحميل {done} من {total}",
+  "radioWillDownload": "سيُحمَّل",
+  "radioAlreadyDownloaded": "موجود",
+  "radioSizeLabel": "الحجم",
+  "radioJuzLabel": "الجزء",
+  "radioJuzTitle": "الجزء {num}",
+  "radioDownloadedStat": "محملة",
+  "radioRemainingStat": "متبقية",
+  "radioStorageStat": "مساحة",
+  "radioPause": "إيقاف مؤقت",
+  "radioPlayAsRadioCount": "تشغيل كراديو ({count} سورة)",
+  "radioSearchSurahHint": "ابحث عن سورة...",
+  "radioChooseSurahPrompt": "اختر سورة للاستماع",
+  "radioLiveStreamNotSupported": "هذا القارئ لا يدعم الاستماع المباشر",
+  "radioSurahUrlUnavailable": "رابط السورة غير متاح",
+  "radioDownloadingSurah": "جاري تحميل سورة {name}...",
+  "radioLiveStreamAvailable": "بث مباشر متاح",
+  "radioDownloadedTag": "محمّل",
+  "radioDownloadBtn": "تحميل",
+  "radioDownloadingEllipsis": "جاري التحميل...",
+  "radioDownloadingSurahCheck": "جاري تحميل سورة {name}... ✓",
+  "radioDownloadSurahOfflineHint": "حمّل سورة {name} للاستماع بدون إنترنت",
+  "radioSavedInAppFolder": "سيُحفظ داخل مجلد التلاوات بالتطبيق ({name})",
+  "radioSavedOnDevice": "محفوظ في الجهاز",
+  "radioDelete": "حذف",
+  "radioDeleteDownload": "حذف التحميل",
+  "radioDeleteSurahConfirm": "هل تريد حذف سورة {name} من الجهاز؟",
+  "radioListenLiveIcon": "🌐 استماع مباشر",
+  "radioPlayLocalIcon": "📱 تشغيل محلي",
+  "radioDownloadSurah": "تحميل السورة",
+  "radioInfo": "معلومات",
+  "radioRadioMode": "وضع الراديو",
+  "radioStreamWithoutDownload": "استماع بدون تحميل",
+  "radioPlayingFromDevice": "تشغيل من الجهاز",
+  "radioDownloadedSurahsTitle": "السور المحملة",
+  "radioOnlineInfoHint": "تستمع للسورة بدون تحميل. اضغط \"تحميل\" للاستماع بدون إنترنت لاحقاً.",
+  "radioSurahTitle": "سورة {name}",
+  "radioSurahInfoTitle": "معلومات السورة",
+  "radioRestartFromBeginning": "إعادة من البداية",
+  "radioDownloadSurahName": "تحميل سورة {name}",
+  "radioLiveText": "مباشر",
+  "radioSurahMetaAlt": "{type} • {verses} آية • الجزء {juz}",
+  "radioSurahNumberLabel": "رقم السورة",
+  "radioVersesCountLabel": "عدد الآيات",
+  "radioTypeLabel": "النوع",
+  "radioPlaybackModeLabel": "وضع التشغيل",
+  "radioModeOnline": "أونلاين",
+  "radioModeOffline": "أوفلاين",
+  "radioClose": "إغلاق",
+  "radioVersesCount": "{count} آية",
+  "radioSearchAllHint": "ابحث عن قارئ، سورة، حفلة، تلاوة...",
+  "radioResultsCount": "{count} نتيجة",
+  "radioAfterFilterCount": "بعد الفلترة: {count}",
+  "radioNoResultsForFilter": "لا توجد نتائج لهذا الفلتر",
+  "radioTryAnotherFilter": "جرّب اختيار فلتر آخر",
+  "radioFilterAll": "الكل",
+  "radioFilterReciters": "قراء",
+  "radioFilterSurahs": "سور",
+  "radioFilterCategories": "أقسام",
+  "radioFilterRecitations": "تلاوات",
+  "radioFilterGroups": "مجموعات",
+  "radioFilterStations": "محطات",
+  "radioRecentSearches": "بحث سابق",
+  "radioSuggestions": "اقتراحات",
+  "radioAvailableCategories": "الأقسام المتاحة",
+  "radioNoResultsForQuery": "لا توجد نتائج لـ \"{query}\"",
+  "radioTryDifferentKeyword": "جرّب البحث بكلمة مختلفة",
+  "radioDownloadedOnDeviceCount": "محملة على جهازك ({count})",
+  "radioOpen": "فتح",
+  "radioGoToType": "الانتقال إلى {type}",
+  "radioCopyName": "نسخ الاسم",
+  "radioCopiedQuoted": "تم نسخ \"{name}\"",
+  "radioChooseReciter": "اختر القارئ",
+  "radioByReciterVoice": "بصوت {name}",
+  "radioLiveListen": "استماع مباشر",
+  "radioRequiresInternet": "يحتاج اتصال بالإنترنت",
+  "radioOpenReciterPage": "فتح صفحة {name}",
+  "radioViewAllSurahs": "عرض كل السور",
+  "radioForOfflineListening": "للاستماع بدون إنترنت",
+  "radioDownloadCompleteCheck": "تم التحميل ✓",
+  "radioSurahSavedOnDevice": "السورة محفوظة على جهازك",
+  "radioSearchStatReciter": "قارئ",
+  "radioSearchStatSurah": "سورة",
+  "radioSearchStatCategory": "قسم",
+  "radioSearchStatStation": "محطة",
+  "radioReciterCountLabel": "{count} قارئ",
+  "radioSurahCountLabel": "{count} سورة",
+  "radioRecitationCountLabel": "{count} تلاوة",
+  "radioStationCountLabel": "{count} محطة",
+  "radioFromSurahToSurah": "من سورة {from} إلى {to}",
+  "radioItemCountMeta": "{count} عنصر • {desc}",
+  "radioOtherRecitations": "تلاوات أخرى",
+  "radioSearchRecitationsHint": "ابحث في التلاوات...",
+  "radioRecitationsCount": "{count} تلاوة",
+  "radioAvailableRecitationsCount": "{count} تلاوة متاحة",
+  "radioDownloadedOutOfTotal": "{done}/{total} محملة",
+  "radioDownloadNRecitations": "تحميل {count} تلاوة",
+  "radioSelectRecitationsToDownload": "اختر تلاوات للتحميل",
+  "radioDownloadForOffline": "تحميل للاستماع أوفلاين",
+  "radioOfflineDialogPoints": "• سيتم تحميل الملف الصوتي\n• يمكنك الاستماع بدون إنترنت\n• يمكن حذفه لاحقاً",
+  "radioSizeColon": "الحجم: {size}",
+  "radioDownloadItemOfflineHint": "حمّل للاستماع بدون إنترنت",
+  "radioChecking": "جاري التحقق...",
+  "radioPercentComplete": "{percent}% مكتمل",
+  "radioRemainingDuration": "متبقي {duration}",
+  "radioLiveBroadcastLabel": "بث مباشر",
+  "radioRadioCheck": "راديو ✓",
+  "radioPlaylistCount": "القائمة ({count})",
+  "radioAutoNextCheck": "تالي تلقائي ✓",
+  "radioAutoNext": "تالي تلقائي",
+  "radioAutoPlayEnabled": "التشغيل التلقائي: مفعّل ▶",
+  "radioAutoPlayStopped": "التشغيل التلقائي: متوقف ■",
+  "radioTimerShort": "مؤقت",
+  "radioFromStart": "من البداية",
+  "radioForward30s": "+30 ث",
+  "radioShare": "مشاركة",
+  "radioNoDownloadedForRadio": "لا توجد ملفات محمّلة لتشغيلها كراديو",
+  "radioNoItemsAvailable": "لا توجد عناصر متاحة",
+  "radioSelectRadioRecitations": "اختيار تلاوات وضع الراديو",
+  "radioShowingDownloadedOnly": "يتم عرض التلاوات المحمّلة فقط",
+  "radioShowingAllAvailable": "يتم عرض كل التلاوات المتاحة",
+  "radioRadioModeActivated": "تم تفعيل وضع الراديو ({count} تلاوة) 🔄",
+  "radioPlaySelectedAsRadio": "تشغيل {count} كراديو",
+  "radioSelectRecitationsFirst": "اختر تلاوات أولاً",
+  "radioRadioModeStopped": "تم إيقاف وضع الراديو",
+  "radioStopRadioMode": "إيقاف وضع الراديو",
+  "radioShowAll": "عرض الكل",
+  "radioPlaylistItemsCount": "{name} • {count} تلاوة",
+  "radioRadioBadgeEmoji": "🔄 راديو",
+  "radioSpeedLabel": "سرعة",
+  "radioMinutesShort": "{count} د",
+  "radioAutoStopTimer": "مؤقت الإيقاف التلقائي",
+  "radioAutoStopDesc": "سيتوقف التشغيل تلقائياً بعد المدة المحددة",
+  "radioTimerCancelled": "تم إلغاء المؤقت",
+  "radioCancelCurrentTimer": "إلغاء المؤقت الحالي",
+  "radioWillStopAfterMinutes": "سيتوقف التشغيل بعد {minutes} دقيقة ⏰",
+  "radioListeningNowShareHeader": "🎧 أستمع الآن إلى:",
+  "radioInfoCopied": "تم نسخ المعلومات",
+  "radioCopyInfo": "نسخ المعلومات",
+  "radioDeleteItemConfirm": "هل تريد حذف \"{title}\" من الجهاز؟",
+  "radioRecordingByTitle": "سورة {surah} بصوت {reciter}",
+  "radioVideoLoading": "جاري تحميل الفيديو...",
+  "radioVideoLoadFailed": "فشل تحميل الفيديو",
+  "radioYoutubeInvalidUrl": "رابط فيديو يوتيوب غير صالح",
+  "radioYoutubePlayerTitle": "مشغل يوتيوب",
+  "radioRecommendedForYou": "مقترحة لك",
+  "radioBasedOnInterests": "بناءً على اهتماماتك",
+  "radioSeeAllCount": "شاهد الكل ({count})",
+  "radioSeeAll": "شاهد الكل",
+  "radioVideosCount": "{count} مقطع مرئي",
+  "radioNoVideosAvailable": "لا توجد مقاطع مرئية حالياً",
+  "radioVideosComingSoon": "سيتم إضافة تلاوات مرئية قريباً",
+  "radioVideoTypeLabel": "مرئي",
+  "radioAudioTabPill": "🎵 صوت",
+  "radioVideoPreparingPill": "🎬 تحضير...",
+  "radioVideoTabPill": "🎬 فيديو",
+  "radioNoVideoAvailable": "لا يوجد فيديو",
+  "radioSwipeBackToAudio": "← اسحب للعودة للصوت",
+  "radioMinimize": "تصغير",
+  "radioFullscreen": "تكبير",
+  "radioCleanMode": "خالية",
+  "radioSoundOn": "صوت",
+  "radioMuted": "كتم",
+  "radioDownloadVideo": "تحميل الفيديو",
+  "radioUnknown": "غير معروف"
 }

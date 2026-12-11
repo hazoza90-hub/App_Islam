@@ -271,6 +271,7 @@ class VideoDownloadService extends ChangeNotifier {
   }
 
   Future<void> deleteDownload(String videoId) async {
+    cancelDownload(videoId);
     final path = _downloads[videoId]?.localPath;
     if (path != null) {
       final file = File(path);

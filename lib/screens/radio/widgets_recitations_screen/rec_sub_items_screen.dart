@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/data/recitation_categories_data.dart';
 import 'package:islamic_app/screens/radio/models/radio_station.dart';
 import 'package:islamic_app/screens/radio/services/Radio_Intillegence.dart';
@@ -116,7 +117,7 @@ class _RecSubItemsScreenState extends State<RecSubItemsScreen>
         // â•گâ•گ ط§ظ„ط¹ظ†ط§طµط± ط§ظ„ظ…ظپط±ط¯ط© (subItems ط¨ط¯ظˆظ† ظ‚ط³ظ…) â•گâ•گ
         if (hasLooseItems && hasSections) ...[
           const SizedBox(height: 16),
-          _buildSectionHeader('تلاوات أخرى', '🎵'),
+          _buildSectionHeader(context.tr.radioOtherRecitations, '🎵'),
         ],
 
         if (hasLooseItems)
@@ -239,11 +240,9 @@ class _RecSubItemsScreenState extends State<RecSubItemsScreen>
     final safePadding = MediaQuery.of(context).padding;
     final isTablet = size.width > 600;
 
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        backgroundColor: RecColors.background(context),
-        body: Stack(
+    return Scaffold(
+      backgroundColor: RecColors.background(context),
+      body: Stack(
           children: [
             // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ ط§ظ„ط®ظ„ظپظٹط© â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
             Positioned.fill(
@@ -373,7 +372,7 @@ class _RecSubItemsScreenState extends State<RecSubItemsScreen>
                           ),
                           const SizedBox(width: 8),
                           Text(
-                            'تحميل التلاوات',
+                            context.tr.radioDownloadRecitations,
                             style: GoogleFonts.cairo(
                               fontSize: 14,
                               fontWeight: FontWeight.w700,
@@ -389,8 +388,7 @@ class _RecSubItemsScreenState extends State<RecSubItemsScreen>
             ),
           ],
         ),
-      ),
-    );
+      );
   }
 
   Widget _buildSearchBar() {
@@ -405,7 +403,6 @@ class _RecSubItemsScreenState extends State<RecSubItemsScreen>
       ),
       child: TextField(
         controller: _searchController,
-        textDirection: TextDirection.rtl,
         textInputAction: TextInputAction.search,
         onChanged: _onSearchChanged,
         style: GoogleFonts.cairo(
@@ -413,7 +410,7 @@ class _RecSubItemsScreenState extends State<RecSubItemsScreen>
           color: RecColors.searchText(context),
         ),
         decoration: InputDecoration(
-          hintText: 'ابحث في التلاوات...',
+          hintText: context.tr.radioSearchRecitationsHint,
           hintStyle: GoogleFonts.cairo(
             color: RecColors.searchHint(context),
             fontSize: 12,
@@ -462,7 +459,7 @@ class _RecSubItemsScreenState extends State<RecSubItemsScreen>
           const Text('🔍', style: TextStyle(fontSize: 44)),
           const SizedBox(height: 12),
           Text(
-            'لا توجد نتائج لـ "$_searchQuery"',
+            context.tr.radioNoResultsForQuery(_searchQuery),
             style: GoogleFonts.cairo(
               fontSize: 14,
               fontWeight: FontWeight.w700,
@@ -519,7 +516,7 @@ class _RecSubItemsScreenState extends State<RecSubItemsScreen>
                   overflow: TextOverflow.ellipsis,
                 ),
                 Text(
-                  '${widget.parentItem.subItemsCount} تلاوة',
+                  context.tr.radioRecitationsCount(widget.parentItem.subItemsCount),
                   style: GoogleFonts.cairo(
                     fontSize: 11,
                     color: RecColors.textSecondary(context),
@@ -601,13 +598,13 @@ class _RecSubItemsScreenState extends State<RecSubItemsScreen>
                   children: [
                     _statBadge(
                       '${widget.parentItem.subItemsCount}',
-                      'تلاوة',
+                      context.tr.radioTypeRecitation,
                       widget.primary,
                     ),
                     const SizedBox(width: 8),
                     _statBadge(
                       '📂',
-                      'مجموعة',
+                      context.tr.radioTypeGroup,
                       RecColors.gold,
                     ),
                   ],

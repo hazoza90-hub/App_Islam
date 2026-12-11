@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/models/surah_model.dart';
 import 'package:islamic_app/screens/radio/widgets_surah_player_screen/theme/sp_colors.dart';
 
@@ -48,43 +49,46 @@ class SpSurahInfoDialog extends StatelessWidget {
       ),
       backgroundColor: isDark ? SpColors.darkSheet : Colors.white,
       title: Text(
-        'سورة ${surah.name}',
+        context.tr.radioSurahTitle(surah.localizedName(context)),
         style: GoogleFonts.cairo(
           fontWeight: FontWeight.w800,
           color: SpColors.textPrimary(isDark),
         ),
-        textDirection: TextDirection.rtl,
       ),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           _InfoRow(
-            label: 'رقم السورة',
+            label: context.tr.radioSurahNumberLabel,
             value: '${surah.number}',
             isDark: isDark,
             primary: primary,
           ),
           _InfoRow(
-            label: 'عدد الآيات',
+            label: context.tr.radioVersesCountLabel,
             value: '${surah.versesCount}',
             isDark: isDark,
             primary: primary,
           ),
           _InfoRow(
-            label: 'الجزء',
+            label: context.tr.radioJuzLabel,
             value: '${surah.juzNumber}',
             isDark: isDark,
             primary: primary,
           ),
           _InfoRow(
-            label: 'النوع',
-            value: surah.isMakki ? 'مكية' : 'مدنية',
+            label: context.tr.radioTypeLabel,
+            value: surah.isMakki
+                ? context.tr.radioMakki
+                : context.tr.radioMadani,
             isDark: isDark,
             primary: primary,
           ),
           _InfoRow(
-            label: 'وضع التشغيل',
-            value: isOnline ? 'أونلاين' : 'أوفلاين',
+            label: context.tr.radioPlaybackModeLabel,
+            value: isOnline
+                ? context.tr.radioModeOnline
+                : context.tr.radioModeOffline,
             isDark: isDark,
             primary: primary,
           ),
@@ -94,7 +98,7 @@ class SpSurahInfoDialog extends StatelessWidget {
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: Text(
-            'إغلاق',
+            context.tr.radioClose,
             style: GoogleFonts.cairo(color: primary),
           ),
         ),
@@ -123,16 +127,16 @@ class _InfoRow extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(
+            label,
+            style: GoogleFonts.cairo(
+              color: SpColors.textSecondary(isDark),
+            ),
+          ),
+          Text(
             value,
             style: GoogleFonts.cairo(
               fontWeight: FontWeight.w700,
               color: primary,
-            ),
-          ),
-          Text(
-            label,
-            style: GoogleFonts.cairo(
-              color: SpColors.textSecondary(isDark),
             ),
           ),
         ],

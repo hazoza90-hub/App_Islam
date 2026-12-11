@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/widgets_recitation_surahs_screen/theme/rs_colors.dart';
 import 'package:islamic_app/screens/radio/widgets_recitation_surahs_screen/theme/rs_shapes.dart';
 
@@ -27,14 +28,13 @@ class RsSearchBar extends StatelessWidget {
       decoration: RsShapes.searchBar(primary,context),
       child: TextField(
         controller: controller,
-        textDirection: TextDirection.rtl,
         onChanged: onChanged,
         style: GoogleFonts.cairo(
           fontSize: 13,
           color: RsColors.searchText(context), // ✅ من RsColors
         ),
         decoration: InputDecoration(
-          hintText: 'ابحث عن سورة...',
+          hintText: context.tr.radioSearchSurahHint,
           hintStyle: GoogleFonts.cairo(
             color: RsColors.searchHint(context), // ✅ من RsColors
             fontSize: RsSizes.searchHintSize,

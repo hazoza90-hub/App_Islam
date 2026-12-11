@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/data/radio_data.dart';
 import 'package:islamic_app/screens/radio/widgets_radio_screen/theme/radio_colors.dart';
 import 'package:islamic_app/screens/radio/widgets_radio_screen/theme/radio_shapes.dart';
@@ -43,7 +44,7 @@ class HeroHeaderWidget extends StatelessWidget {
       text: TextSpan(
         children: [
           TextSpan(
-            text: 'الراديو ',
+            text: context.tr.radioHeroPrefix,
             style: GoogleFonts.cairo(
               fontSize: fontSize,
               fontWeight: FontWeight.w900,
@@ -52,7 +53,7 @@ class HeroHeaderWidget extends StatelessWidget {
             ),
           ),
           TextSpan(
-            text: 'الإسلامي',
+            text: context.tr.radioHeroAccent,
             style: GoogleFonts.cairo(
               fontSize: fontSize,
               fontWeight: FontWeight.w900,
@@ -67,7 +68,7 @@ class HeroHeaderWidget extends StatelessWidget {
 
   Widget _buildSubtitle(BuildContext context) {
     return Text(
-      'تلاوات خاشعة • أذكار • بث مباشر',
+      context.tr.radioHeroTagline,
       textAlign: TextAlign.center,
       style: GoogleFonts.cairo(
         fontSize: RadioSizes.subtitleFontSize(isTablet),
@@ -94,7 +95,7 @@ class HeroHeaderWidget extends StatelessWidget {
           const SizedBox(width: 6),
           Flexible(
             child: Text(
-              '${RadioStationsData.all.length} محطة • بث مباشر',
+              context.tr.radioStationsLiveCount(RadioStationsData.all.length),
               style: GoogleFonts.cairo(
                 fontSize: 11,
                 color: RadioColors.gold,

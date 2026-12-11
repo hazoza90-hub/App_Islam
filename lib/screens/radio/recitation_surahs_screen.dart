@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/services/Radio_Intillegence.dart';
 import 'package:islamic_app/screens/radio/services/audio_coordinator.dart';
 import 'package:islamic_app/screens/radio/services/offline_radio_service.dart';
@@ -99,9 +100,8 @@ class _RecitationSurahsScreenState extends State<RecitationSurahsScreen>
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'هذا القارئ لا يدعم الاستماع المباشر',
+            context.tr.radioLiveStreamNotSupported,
             style: GoogleFonts.cairo(),
-            textDirection: TextDirection.rtl,
           ),
           backgroundColor: Colors.red,
           behavior: SnackBarBehavior.floating,
@@ -151,11 +151,9 @@ class _RecitationSurahsScreenState extends State<RecitationSurahsScreen>
     final safePadding = mediaQuery.padding;
     final isTablet = size.width > 600;
 
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        backgroundColor: RadioColors.background(context),
-        body: Stack(
+    return Scaffold(
+      backgroundColor: RadioColors.background(context),
+      body: Stack(
           children: [
             Positioned.fill(
               child: RepaintBoundary(
@@ -168,7 +166,7 @@ class _RecitationSurahsScreenState extends State<RecitationSurahsScreen>
                 SizedBox(height: safePadding.top),
 
                 RsAppBar(
-                  stationName: widget.station.name,
+                  stationName: widget.station.localizedName(context),
                   onBack: () => Navigator.pop(context),
                 ),
 
@@ -314,7 +312,6 @@ class _RecitationSurahsScreenState extends State<RecitationSurahsScreen>
               },
             ),
           ],
-        ),
       ),
     );
   }

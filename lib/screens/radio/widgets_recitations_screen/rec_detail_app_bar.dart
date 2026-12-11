@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/data/recitation_categories_data.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/theme/rec_colors.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/theme/rec_shapes.dart';
@@ -67,7 +68,7 @@ class RecDetailAppBar extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
         ),
         Text(
-          '${category.items.length} عنصر',
+          context.tr.radioItemsCount(category.items.length),
           style: GoogleFonts.cairo(
             fontSize: 11,
             color: RecColors.textSecondary(context),
