@@ -95,8 +95,10 @@ class _YoutubeVideoScreenState extends State<YoutubeVideoScreen>
 
   String? _videoId;
   bool _isPageLoading = true;
+  bool _playerReady = false;
   bool _hasError = false;
   bool _isFullscreen = false;
+  Timer? _readyTimeoutTimer;
 
   // حالة المشغل من YT.Player عبر PlayerBridge
   int _ytState = 3; // -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued
@@ -228,6 +230,7 @@ class _YoutubeVideoScreenState extends State<YoutubeVideoScreen>
 <html>
 <head>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     html, body { width: 100%; height: 100%; background: #000000; overflow: hidden; }
@@ -348,12 +351,23 @@ class _YoutubeVideoScreenState extends State<YoutubeVideoScreen>
       setState(() {
         _controller = controller;
         _isPageLoading = true;
+        _playerReady = false;
         _hasError = false;
         _ytState = 3;
         _currentTime = 0;
         _duration = 0;
       });
     }
+    _readyTimeoutTimer?.cancel();
+    _readyTimeoutTimer = Timer(const Duration(seconds: 12), () {
+      if (!mounted || _playerReady || _hasError) return;
+      unawaited(WakelockPlus.disable());
+      setState(() {
+        _hasError = true;
+        _isPageLoading = false;
+        _ytState = -1;
+      });
+    });
     _resetAutoHideTimer();
   }
 
@@ -364,13 +378,20 @@ class _YoutubeVideoScreenState extends State<YoutubeVideoScreen>
       if (data is! Map) return;
       final type = data['type']?.toString() ?? '';
       if (type == 'error') {
+        _readyTimeoutTimer?.cancel();
         unawaited(WakelockPlus.disable());
         setState(() {
+          _playerReady = false;
           _hasError = true;
           _isPageLoading = false;
           _ytState = -1;
         });
         return;
+      }
+
+      if (type == 'ready' || data['state'] is num) {
+        _playerReady = true;
+        _readyTimeoutTimer?.cancel();
       }
 
       final newState = (data['state'] as num?)?.toInt() ?? _ytState;
@@ -508,6 +529,7 @@ class _YoutubeVideoScreenState extends State<YoutubeVideoScreen>
   void _playAtIndex(int index) {
     if (index < 0 || index >= _playlist.length) return;
     HapticFeedback.lightImpact();
+    final bool hadError = _hasError;
     final nextItem = _playlist[index];
     final nextId = YoutubeVideoScreen.extractYouTubeVideoId(
       nextItem.videoUrl ?? '',
@@ -529,7 +551,7 @@ class _YoutubeVideoScreenState extends State<YoutubeVideoScreen>
     }
 
     _videoId = nextId;
-    if (_controller == null || _hasError) {
+    if (_controller == null || hadError || !_playerReady) {
       _setupWebView(nextId);
     } else {
       setState(() => _ytState = 3);
@@ -704,6 +726,7 @@ class _YoutubeVideoScreenState extends State<YoutubeVideoScreen>
   void dispose() {
     RadioOverlayController.exitRadioScreen();
     WidgetsBinding.instance.removeObserver(this);
+    _readyTimeoutTimer?.cancel();
     _hideControlsTimer?.cancel();
     _seekBadgeTimer?.cancel();
     unawaited(_controller?.runJavaScript('window.ytPause && window.ytPause();'));
@@ -945,253 +968,257 @@ class _YoutubeVideoScreenState extends State<YoutubeVideoScreen>
             ? _dragSliderValue.clamp(0.0, maxVal)
             : _currentTime.clamp(0.0, maxVal);
 
-    return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Colors.black.withValues(alpha: 0.72),
-            Colors.black.withValues(alpha: 0.16),
-            Colors.black.withValues(alpha: 0.24),
-            Colors.black.withValues(alpha: 0.80),
-          ],
-          stops: const [0.0, 0.28, 0.65, 1.0],
-        ),
-      ),
-      child: Column(
-        children: [
-          // الشريط العلوي فوق الفيديو
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 6, 8, 4),
-            child: Row(
-              children: [
-                IconButton(
-                  onPressed: () {
-                    if (_isFullscreen) {
-                      _toggleFullscreen();
-                    } else {
-                      Navigator.pop(context);
-                    }
-                  },
-                  icon: const Icon(
-                    Icons.arrow_back_ios_new_rounded,
-                    color: Colors.white,
-                    size: 18,
-                  ),
-                ),
-                Expanded(
-                  child: Text(
-                    _currentItem.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.cairo(
-                      color: Colors.white,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                IconButton(
-                  onPressed: _toggleFullscreen,
-                  tooltip: context.tr.radioFullscreen,
-                  icon: Icon(
-                    _isFullscreen
-                        ? Icons.fullscreen_exit_rounded
-                        : Icons.fullscreen_rounded,
-                    color: Colors.white,
-                    size: 22,
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          const Spacer(),
-
-          // أزرار المنتصف: السابق / تشغيل-إيقاف / التالي
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (_playlist.length > 1)
-                IconButton(
-                  onPressed:
-                      _hasPrevious
-                          ? () => _playAtIndex(_currentIndex - 1)
-                          : null,
-                  icon: Icon(
-                    Icons.skip_previous_rounded,
-                    color:
-                        _hasPrevious
-                            ? Colors.white
-                            : Colors.white.withValues(alpha: 0.35),
-                    size: 32,
-                  ),
-                ),
-              if (_playlist.length > 1) const SizedBox(width: 18),
-              GestureDetector(
-                onTap: _togglePlayPause,
-                child: Container(
-                  width: 56,
-                  height: 56,
-                  decoration: BoxDecoration(
-                    color: widget.primary.withValues(alpha: 0.92),
-                    shape: BoxShape.circle,
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.35),
-                        blurRadius: 12,
-                      ),
-                    ],
-                  ),
-                  child:
-                      _isBuffering
-                          ? const Padding(
-                            padding: EdgeInsets.all(15),
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2.5,
-                              color: Colors.white,
-                            ),
-                          )
-                          : Icon(
-                            _isPlaying
-                                ? Icons.pause_rounded
-                                : Icons.play_arrow_rounded,
-                            color: Colors.white,
-                            size: 32,
-                          ),
-                ),
-              ),
-              if (_playlist.length > 1) const SizedBox(width: 18),
-              if (_playlist.length > 1)
-                IconButton(
-                  onPressed:
-                      _hasNext ? () => _playAtIndex(_currentIndex + 1) : null,
-                  icon: Icon(
-                    Icons.skip_next_rounded,
-                    color:
-                        _hasNext
-                            ? Colors.white
-                            : Colors.white.withValues(alpha: 0.35),
-                    size: 32,
-                  ),
-                ),
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTap: _toggleControls,
+      child: Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Colors.black.withValues(alpha: 0.72),
+              Colors.black.withValues(alpha: 0.16),
+              Colors.black.withValues(alpha: 0.24),
+              Colors.black.withValues(alpha: 0.80),
             ],
+            stops: const [0.0, 0.28, 0.65, 1.0],
           ),
-
-          const Spacer(),
-
-          // الشريط السفلي: Slider + الوقت + الصوت + السرعة + ملء الشاشة
-          Directionality(
-            textDirection: TextDirection.ltr,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 8, 4),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
+        ),
+        child: Column(
+          children: [
+            // الشريط العلوي فوق الفيديو
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 6, 8, 4),
+              child: Row(
                 children: [
-                  SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      trackHeight: 3,
-                      thumbShape: const RoundSliderThumbShape(
-                        enabledThumbRadius: 6,
-                      ),
-                      overlayShape: const RoundSliderOverlayShape(
-                        overlayRadius: 12,
-                      ),
-                      activeTrackColor: widget.primary,
-                      inactiveTrackColor: Colors.white30,
-                      thumbColor: Colors.white,
-                    ),
-                    child: Slider(
-                      value: sliderVal,
-                      min: 0.0,
-                      max: maxVal,
-                      onChangeStart: (v) {
-                        _hideControlsTimer?.cancel();
-                        setState(() {
-                          _isDraggingSlider = true;
-                          _dragSliderValue = v;
-                        });
-                      },
-                      onChanged: (v) {
-                        setState(() => _dragSliderValue = v);
-                      },
-                      onChangeEnd: (v) {
-                        setState(() => _isDraggingSlider = false);
-                        _seekTo(v);
-                      },
+                  IconButton(
+                    onPressed: () {
+                      if (_isFullscreen) {
+                        _toggleFullscreen();
+                      } else {
+                        Navigator.pop(context);
+                      }
+                    },
+                    icon: const Icon(
+                      Icons.arrow_back_ios_new_rounded,
+                      color: Colors.white,
+                      size: 18,
                     ),
                   ),
-                  Row(
-                    children: [
-                      Text(
-                        '${_formatSeconds(sliderVal)} / ${_formatSeconds(_duration)}',
-                        style: GoogleFonts.poppins(
-                          color: Colors.white,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w500,
-                        ),
+                  Expanded(
+                    child: Text(
+                      _currentItem.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.cairo(
+                        color: Colors.white,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
                       ),
-                      const Spacer(),
-                      InkWell(
-                        onTap: _toggleMute,
-                        borderRadius: BorderRadius.circular(16),
-                        child: Padding(
-                          padding: const EdgeInsets.all(6),
-                          child: Icon(
-                            _isMuted
-                                ? Icons.volume_off_rounded
-                                : Icons.volume_up_rounded,
-                            color: Colors.white,
-                            size: 19,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      InkWell(
-                        onTap: _showSpeedSheet,
-                        borderRadius: BorderRadius.circular(12),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.16),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            '${_playbackRate == 1.0 ? '1' : _playbackRate}x',
-                            style: GoogleFonts.poppins(
-                              color: Colors.white,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      InkWell(
-                        onTap: _toggleFullscreen,
-                        borderRadius: BorderRadius.circular(16),
-                        child: Padding(
-                          padding: const EdgeInsets.all(6),
-                          child: Icon(
-                            _isFullscreen
-                                ? Icons.fullscreen_exit_rounded
-                                : Icons.fullscreen_rounded,
-                            color: Colors.white,
-                            size: 20,
-                          ),
-                        ),
-                      ),
-                    ],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: _toggleFullscreen,
+                    tooltip: context.tr.radioFullscreen,
+                    icon: Icon(
+                      _isFullscreen
+                          ? Icons.fullscreen_exit_rounded
+                          : Icons.fullscreen_rounded,
+                      color: Colors.white,
+                      size: 22,
+                    ),
                   ),
                 ],
               ),
             ),
-          ),
-        ],
+
+            const Spacer(),
+
+            // أزرار المنتصف: السابق / تشغيل-إيقاف / التالي
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (_playlist.length > 1)
+                  IconButton(
+                    onPressed:
+                        _hasPrevious
+                            ? () => _playAtIndex(_currentIndex - 1)
+                            : null,
+                    icon: Icon(
+                      Icons.skip_previous_rounded,
+                      color:
+                          _hasPrevious
+                              ? Colors.white
+                              : Colors.white.withValues(alpha: 0.35),
+                      size: 32,
+                    ),
+                  ),
+                if (_playlist.length > 1) const SizedBox(width: 18),
+                GestureDetector(
+                  onTap: _togglePlayPause,
+                  child: Container(
+                    width: 56,
+                    height: 56,
+                    decoration: BoxDecoration(
+                      color: widget.primary.withValues(alpha: 0.92),
+                      shape: BoxShape.circle,
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.35),
+                          blurRadius: 12,
+                        ),
+                      ],
+                    ),
+                    child:
+                        _isBuffering
+                            ? const Padding(
+                              padding: EdgeInsets.all(15),
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.5,
+                                color: Colors.white,
+                              ),
+                            )
+                            : Icon(
+                              _isPlaying
+                                  ? Icons.pause_rounded
+                                  : Icons.play_arrow_rounded,
+                              color: Colors.white,
+                              size: 32,
+                            ),
+                  ),
+                ),
+                if (_playlist.length > 1) const SizedBox(width: 18),
+                if (_playlist.length > 1)
+                  IconButton(
+                    onPressed:
+                        _hasNext ? () => _playAtIndex(_currentIndex + 1) : null,
+                    icon: Icon(
+                      Icons.skip_next_rounded,
+                      color:
+                          _hasNext
+                              ? Colors.white
+                              : Colors.white.withValues(alpha: 0.35),
+                      size: 32,
+                    ),
+                  ),
+              ],
+            ),
+
+            const Spacer(),
+
+            // الشريط السفلي: Slider + الوقت + الصوت + السرعة + ملء الشاشة
+            Directionality(
+              textDirection: TextDirection.ltr,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 8, 4),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SliderTheme(
+                      data: SliderTheme.of(context).copyWith(
+                        trackHeight: 3,
+                        thumbShape: const RoundSliderThumbShape(
+                          enabledThumbRadius: 6,
+                        ),
+                        overlayShape: const RoundSliderOverlayShape(
+                          overlayRadius: 12,
+                        ),
+                        activeTrackColor: widget.primary,
+                        inactiveTrackColor: Colors.white30,
+                        thumbColor: Colors.white,
+                      ),
+                      child: Slider(
+                        value: sliderVal,
+                        min: 0.0,
+                        max: maxVal,
+                        onChangeStart: (v) {
+                          _hideControlsTimer?.cancel();
+                          setState(() {
+                            _isDraggingSlider = true;
+                            _dragSliderValue = v;
+                          });
+                        },
+                        onChanged: (v) {
+                          setState(() => _dragSliderValue = v);
+                        },
+                        onChangeEnd: (v) {
+                          setState(() => _isDraggingSlider = false);
+                          _seekTo(v);
+                        },
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        Text(
+                          '${_formatSeconds(sliderVal)} / ${_formatSeconds(_duration)}',
+                          style: GoogleFonts.poppins(
+                            color: Colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        const Spacer(),
+                        InkWell(
+                          onTap: _toggleMute,
+                          borderRadius: BorderRadius.circular(16),
+                          child: Padding(
+                            padding: const EdgeInsets.all(6),
+                            child: Icon(
+                              _isMuted
+                                  ? Icons.volume_off_rounded
+                                  : Icons.volume_up_rounded,
+                              color: Colors.white,
+                              size: 19,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        InkWell(
+                          onTap: _showSpeedSheet,
+                          borderRadius: BorderRadius.circular(12),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              '${_playbackRate == 1.0 ? '1' : _playbackRate}x',
+                              style: GoogleFonts.poppins(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        InkWell(
+                          onTap: _toggleFullscreen,
+                          borderRadius: BorderRadius.circular(16),
+                          child: Padding(
+                            padding: const EdgeInsets.all(6),
+                            child: Icon(
+                              _isFullscreen
+                                  ? Icons.fullscreen_exit_rounded
+                                  : Icons.fullscreen_rounded,
+                              color: Colors.white,
+                              size: 20,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -1,5 +1,7 @@
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:islamic_app/screens/radio/data/recitation_categories_data.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -470,6 +472,68 @@ void main() {
         ]),
       );
       expect(videosGroup.subItems!.first.publishedAt, '2026-12-10T18:30:00Z');
+    },
+  );
+
+  test(
+    'migrateCacheSchemaForTest clears stale YouTube/etag cache on older schema version and keeps audio cache',
+    () async {
+      final tempDir = await Directory.systemTemp.createTemp('recitations_schema_test_');
+      try {
+        final staleFiles = [
+          'etags.json',
+          'hf_yt_merged_files.json',
+          'youtube_zein_khaira_allah.json',
+          'youtube_iyad_alqunebi.json',
+          'youtube_haythem_talaat.json',
+          'hf_yt_zein.videos.json',
+        ];
+        for (final name in staleFiles) {
+          await File('${tempDir.path}${Platform.pathSeparator}$name')
+              .writeAsString('{}');
+        }
+        final audioCacheFile = File(
+          '${tempDir.path}${Platform.pathSeparator}recitations_audio.json',
+        );
+        await audioCacheFile.writeAsString('[]');
+
+        SharedPreferences.setMockInitialValues({
+          'recitations_cache_schema_version': 1,
+        });
+
+        final migrated = await RecitationCategoriesData.migrateCacheSchemaForTest(
+          cacheDir: tempDir,
+        );
+        expect(migrated, isTrue);
+
+        for (final name in staleFiles) {
+          expect(
+            File('${tempDir.path}${Platform.pathSeparator}$name').existsSync(),
+            isFalse,
+            reason: '$name should be deleted during migration',
+          );
+        }
+        expect(audioCacheFile.existsSync(), isTrue);
+
+        final prefs = await SharedPreferences.getInstance();
+        expect(prefs.getInt('recitations_cache_schema_version'), 2);
+
+        // Fresh file saved after migration must not be deleted on second launch
+        final freshYt = File(
+          '${tempDir.path}${Platform.pathSeparator}youtube_zein_khair_allah.json',
+        );
+        await freshYt.writeAsString('{}');
+
+        final secondRun = await RecitationCategoriesData.migrateCacheSchemaForTest(
+          cacheDir: tempDir,
+        );
+        expect(secondRun, isFalse);
+        expect(freshYt.existsSync(), isTrue);
+      } finally {
+        if (await tempDir.exists()) {
+          await tempDir.delete(recursive: true);
+        }
+      }
     },
   );
 }

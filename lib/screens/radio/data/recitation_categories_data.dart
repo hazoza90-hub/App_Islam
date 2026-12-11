@@ -8,6 +8,7 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/recitation_models.dart';
 export '../models/recitation_models.dart';
@@ -35,6 +36,9 @@ class RecitationCategoriesData {
     _hfYouTubeManifestCacheFileName,
     _hfYouTubeMergedFilesCacheName,
   };
+  static const int _cacheSchemaVersion = 2;
+  static const String _cacheSchemaPrefsKey =
+      'recitations_cache_schema_version';
   static const int _maxConcurrentRequests = 4;
 
   static const int _maxCategories = 500;
@@ -121,6 +125,7 @@ class RecitationCategoriesData {
     _addCategory(_buildRecitersCategory());
 
     try {
+      await _migrateCacheSchemaIfNeeded();
       await _loadCachedCategoriesStreaming();
       await _loadCachedYouTubeCategories();
 
@@ -132,6 +137,51 @@ class RecitationCategoriesData {
     }
     debugPrint('Total (Local): ${_liveList.length} categories');
   }
+
+  /// تنظيف كاش يوتيوب القديم مرة واحدة عند ترقية التطبيق لضمان جلب التواريخ وترتيب الأحدث أولاً
+  static Future<bool> _migrateCacheSchemaIfNeeded({
+    Directory? cacheDirOverride,
+  }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedVersion = prefs.getInt(_cacheSchemaPrefsKey) ?? 0;
+      if (savedVersion >= _cacheSchemaVersion) return false;
+
+      final dir = cacheDirOverride ?? await _getCacheDir();
+      if (await dir.exists()) {
+        final entities = await dir.list().toList();
+        for (final file in entities.whereType<File>()) {
+          final name = file.path.split(Platform.pathSeparator).last;
+          if (name == _etagsFileName ||
+              name == _hfYouTubeMergedFilesCacheName ||
+              name.startsWith('youtube_') ||
+              name.startsWith('hf_yt_')) {
+            try {
+              await file.delete();
+            } catch (_) {}
+          }
+        }
+      }
+
+      _mergedYouTubeFiles.clear();
+      _mergedYouTubeFilesLoaded = false;
+      _loadedYouTubeCategoryIds.clear();
+
+      await prefs.setInt(_cacheSchemaPrefsKey, _cacheSchemaVersion);
+      debugPrint(
+        '🧹 Recitations cache migrated from v$savedVersion to v$_cacheSchemaVersion',
+      );
+      return true;
+    } catch (e) {
+      debugPrint('⚠️ Cache schema migration skipped: $e');
+      return false;
+    }
+  }
+
+  @visibleForTesting
+  static Future<bool> migrateCacheSchemaForTest({
+    required Directory cacheDir,
+  }) => _migrateCacheSchemaIfNeeded(cacheDirOverride: cacheDir);
 
   // ══════════════════════════════════════════════════════
   // المزامنة في الخلفية
