@@ -24,6 +24,29 @@ class VideoPlayerScreen extends StatefulWidget {
     required this.primary,
   });
 
+  /// التحقق مما إذا كان رابط الفيديو يشير لملف محلي مباشر أو له نسخة محمّلة محلياً
+  @visibleForTesting
+  static String? resolveLocalVideoPath(
+    String url, {
+    String? downloadedLocalPath,
+    bool Function(String path)? fileExists,
+  }) {
+    final exists = fileExists ?? (p) => File(p).existsSync();
+    final trimmed = url.trim();
+    if (trimmed.isEmpty) return null;
+    final isHttp =
+        trimmed.startsWith('http://') || trimmed.startsWith('https://');
+    if (!isHttp && exists(trimmed)) {
+      return trimmed;
+    }
+    if (downloadedLocalPath != null &&
+        downloadedLocalPath.isNotEmpty &&
+        exists(downloadedLocalPath)) {
+      return downloadedLocalPath;
+    }
+    return null;
+  }
+
   @override
   State<VideoPlayerScreen> createState() => _VideoPlayerScreenState();
 }
@@ -68,22 +91,35 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
 
     VideoPlayerController? controller;
     try {
-      final videoId = VideoDownloadService.videoIdFromUrl(url);
-      final localPath = VideoDownloadService().getLocalPath(videoId);
-
-      if (localPath != null && File(localPath).existsSync()) {
-        controller = VideoPlayerController.file(File(localPath));
+      final isHttp = url.startsWith('http://') || url.startsWith('https://');
+      if (!isHttp) {
+        final directLocalPath = VideoPlayerScreen.resolveLocalVideoPath(url);
+        if (directLocalPath == null) {
+          throw FileSystemException('Local video file not found', url);
+        }
+        controller = VideoPlayerController.file(File(directLocalPath));
       } else {
-        controller = VideoPlayerController.networkUrl(
-          Uri.parse(url),
-          httpHeaders: {
-            'User-Agent':
-                'Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/91.0.4472.120 Mobile Safari/537.36',
-            'Accept': '*/*',
-            'Accept-Encoding': 'identity',
-            'Connection': 'keep-alive',
-          },
+        final videoId = VideoDownloadService.videoIdFromUrl(url);
+        final downloadedPath = VideoDownloadService().getLocalPath(videoId);
+        final resolvedLocalPath = VideoPlayerScreen.resolveLocalVideoPath(
+          url,
+          downloadedLocalPath: downloadedPath,
         );
+
+        if (resolvedLocalPath != null) {
+          controller = VideoPlayerController.file(File(resolvedLocalPath));
+        } else {
+          controller = VideoPlayerController.networkUrl(
+            Uri.parse(url),
+            httpHeaders: {
+              'User-Agent':
+                  'Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/91.0.4472.120 Mobile Safari/537.36',
+              'Accept': '*/*',
+              'Accept-Encoding': 'identity',
+              'Connection': 'keep-alive',
+            },
+          );
+        }
       }
 
       _videoController = controller;

@@ -13,6 +13,7 @@ import 'package:islamic_app/screens/channels/services/share_service.dart';
 import 'package:islamic_app/screens/channels/services/video_history_service.dart';
 import 'package:islamic_app/screens/channels/services/video_suggestions_service.dart';
 import 'package:islamic_app/screens/channels/services/youtube_service.dart';
+import 'package:islamic_app/screens/radio/widgets/global_radio_mini_bar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:youtube_player_flutter/youtube_player_flutter.dart';
@@ -135,6 +136,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   @override
   void initState() {
     super.initState();
+    RadioOverlayController.enterRadioScreen();
     _initializeScreen();
   }
 
@@ -388,6 +390,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
 
   @override
   void dispose() {
+    RadioOverlayController.exitRadioScreen();
     _persistBeforeExit();
     _progressTimer?.cancel();
     _autoplayCountdownTimer?.cancel();

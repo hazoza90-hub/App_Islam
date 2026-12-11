@@ -3,6 +3,7 @@ import 'package:islamic_app/screens/radio/data/radio_data.dart';
 import 'package:islamic_app/screens/radio/models/player_snapshot.dart';
 import 'package:islamic_app/screens/radio/models/recitation_models.dart';
 import 'package:islamic_app/screens/radio/services/Radio_Intillegence.dart';
+import 'package:islamic_app/screens/radio/video/video_player_screen.dart';
 import 'package:islamic_app/screens/radio/video/youtube_video_screen.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/item_download_service.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/playlist_service.dart';
@@ -158,5 +159,42 @@ void main() {
       expect(a, isNot(equals(b)));
       expect(PlayerSnapshot.empty.isLiveStream, isFalse);
     });
+
+    test(
+      'VideoPlayerScreen.resolveLocalVideoPath uses direct file path without treating it as network URL',
+      () {
+        const localFile = '/data/user/0/com.example.app/app_flutter/videos/vid_1.mp4';
+        expect(
+          VideoPlayerScreen.resolveLocalVideoPath(
+            localFile,
+            fileExists: (p) => p == localFile,
+          ),
+          localFile,
+        );
+        expect(
+          VideoPlayerScreen.resolveLocalVideoPath(
+            localFile,
+            fileExists: (_) => false,
+          ),
+          isNull,
+        );
+        expect(
+          VideoPlayerScreen.resolveLocalVideoPath(
+            'https://cdn.example.com/v.mp4',
+            downloadedLocalPath: localFile,
+            fileExists: (p) => p == localFile,
+          ),
+          localFile,
+        );
+        expect(
+          VideoPlayerScreen.resolveLocalVideoPath(
+            'https://cdn.example.com/v.mp4',
+            downloadedLocalPath: localFile,
+            fileExists: (_) => false,
+          ),
+          isNull,
+        );
+      },
+    );
   });
 }

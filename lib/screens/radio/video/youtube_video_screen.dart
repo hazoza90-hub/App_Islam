@@ -143,7 +143,7 @@ class _YoutubeVideoScreenState extends State<YoutubeVideoScreen>
 
     final embedUrl =
         'https://www.youtube-nocookie.com/embed/$videoId'
-        '?autoplay=1&playsinline=1&rel=0&modestbranding=1&fs=1&enablejsapi=1';
+        '?autoplay=1&playsinline=1&rel=0&modestbranding=1&fs=0&enablejsapi=1&origin=https://www.youtube-nocookie.com';
 
     final html = '''
 <!DOCTYPE html>
@@ -159,6 +159,7 @@ class _YoutubeVideoScreenState extends State<YoutubeVideoScreen>
 <body>
   <iframe
     src="$embedUrl"
+    referrerpolicy="strict-origin-when-cross-origin"
     allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
     allowfullscreen>
   </iframe>
@@ -190,7 +191,9 @@ class _YoutubeVideoScreenState extends State<YoutubeVideoScreen>
       ));
       unawaited(WakelockPlus.disable());
     } else if (state == AppLifecycleState.resumed) {
-      unawaited(WakelockPlus.enable());
+      if (!_hasError && _videoId != null) {
+        unawaited(WakelockPlus.enable());
+      }
     }
   }
 
@@ -219,7 +222,16 @@ class _YoutubeVideoScreenState extends State<YoutubeVideoScreen>
             : widget.url;
     final uri = Uri.tryParse(watchUrl);
     if (uri == null) return;
-    await launchUrl(uri, mode: LaunchMode.externalApplication);
+    try {
+      final launched = await launchUrl(
+        uri,
+        mode: LaunchMode.externalApplication,
+      );
+      if (launched) return;
+    } catch (_) {}
+    try {
+      await launchUrl(uri, mode: LaunchMode.platformDefault);
+    } catch (_) {}
   }
 
   @override

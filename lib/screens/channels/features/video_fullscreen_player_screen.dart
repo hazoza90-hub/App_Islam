@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:islamic_app/screens/channels/features/favorites_manager.dart';
 import 'package:islamic_app/screens/channels/services/share_service.dart';
 import 'package:islamic_app/screens/channels/services/youtube_service.dart';
+import 'package:islamic_app/screens/radio/widgets/global_radio_mini_bar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:youtube_player_flutter/youtube_player_flutter.dart';
@@ -87,6 +88,7 @@ class _VideoFullscreenPlayerScreenState
   @override
   void initState() {
     super.initState();
+    RadioOverlayController.enterRadioScreen();
     _initializeFullscreen();
   }
 
@@ -511,6 +513,7 @@ class _VideoFullscreenPlayerScreenState
 
   @override
   void dispose() {
+    RadioOverlayController.exitRadioScreen();
     _hideControlsTimer?.cancel();
     _seekIndicatorTimer?.cancel();
 

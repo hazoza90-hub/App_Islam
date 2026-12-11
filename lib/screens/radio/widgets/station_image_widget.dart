@@ -15,6 +15,7 @@ class StationImageWidget extends StatelessWidget {
   final Color goldColor;
   final bool isActive;
   final BoxFit fit;
+  final AlignmentGeometry alignment;
 
   const StationImageWidget({
     super.key,
@@ -28,6 +29,7 @@ class StationImageWidget extends StatelessWidget {
     required this.goldColor,
     this.isActive = false,
     this.fit = BoxFit.cover,
+    this.alignment = const Alignment(0, -0.55),
   });
 
   bool get _hasNetworkImage =>
@@ -73,7 +75,8 @@ class StationImageWidget extends StatelessWidget {
     if (_hasNetworkImage) {
       return CachedImageWidget(
           imageUrl: imageUrl,
-          fit: BoxFit.cover,
+          fit: fit,
+          alignment: alignment,
           errorWidget: _buildFallback(),
       );
     }
@@ -82,6 +85,7 @@ class StationImageWidget extends StatelessWidget {
       return Image.asset(
         imageAsset!,
         fit: fit,
+        alignment: alignment,
         filterQuality: FilterQuality.low,
         errorBuilder: (_, __, ___) => _buildFallback(),
       );

@@ -7,6 +7,7 @@ import 'package:islamic_app/screens/channels/services/channel_usage_service.dart
 import 'package:islamic_app/screens/channels/services/share_service.dart';
 import 'package:islamic_app/screens/channels/services/video_history_service.dart';
 import 'package:islamic_app/screens/channels/services/youtube_service.dart';
+import 'package:islamic_app/screens/radio/widgets/global_radio_mini_bar.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:youtube_player_flutter/youtube_player_flutter.dart';
 
@@ -40,6 +41,7 @@ class _ShortsPlayerScreenState extends State<ShortsPlayerScreen> {
   @override
   void initState() {
     super.initState();
+    RadioOverlayController.enterRadioScreen();
     _currentIndex = widget.initialIndex;
     _pageController = PageController(initialPage: widget.initialIndex);
 
@@ -375,6 +377,7 @@ class _ShortsPlayerScreenState extends State<ShortsPlayerScreen> {
 
   @override
   void dispose() {
+    RadioOverlayController.exitRadioScreen();
     _persistCurrentShortProgress();
     _progressTimer?.cancel();
     _overlayTimer?.cancel();

@@ -191,9 +191,9 @@ class GlobalRadioMiniBarOverlay extends StatelessWidget {
                                                             ),
                                                       ),
                                                       child: Text(
-                                                        'LIVE',
-                                                        style: GoogleFonts.poppins(
-                                                          fontSize: 8.5,
+                                                        context.tr.radioLiveBadge,
+                                                        style: GoogleFonts.cairo(
+                                                          fontSize: 9,
                                                           fontWeight:
                                                               FontWeight.w700,
                                                           color:

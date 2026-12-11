@@ -242,6 +242,9 @@ class _RecSubItemsScreenState extends State<RecSubItemsScreen>
     final size = MediaQuery.of(context).size;
     final safePadding = MediaQuery.of(context).padding;
     final isTablet = size.width > 600;
+    final hasAnyPlayableAudio = widget.parentItem.allSubItems.any(
+      (s) => s.hasPlayableAudio,
+    );
 
     return Scaffold(
       backgroundColor: RecColors.background(context),
@@ -320,7 +323,8 @@ class _RecSubItemsScreenState extends State<RecSubItemsScreen>
             ),
 
             // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ FAB طھط­ظ…ظٹظ„ ط§ظ„طھظ„ط§ظˆط§طھ â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-            Consumer<AudioCoordinator>(
+            if (hasAnyPlayableAudio)
+              Consumer<AudioCoordinator>(
               builder: (_, coordinator, __) {
                 final hasPlayer = coordinator.hasActivePlayer;
                 final playerHeight = hasPlayer ? 80.0 : 0.0;

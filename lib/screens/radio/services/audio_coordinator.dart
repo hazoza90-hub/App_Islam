@@ -171,7 +171,7 @@ class AudioCoordinator extends ChangeNotifier {
           imageAsset: station.imageAsset,
           isPlaying: _onlineRadio.isPlaying,
           isBuffering: _onlineRadio.isBuffering,
-          isOnline: true,
+          isOnline: !_onlineRadio.isCurrentSourceLocal,
           isLiveStream: isLive,
           sourceKey: 'online',
           error: _onlineRadio.error,

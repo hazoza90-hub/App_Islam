@@ -254,4 +254,64 @@ void main() {
       }
     },
   );
+
+  test(
+    'normalizeLoadedCategoryForTest folds legacy cached flat YouTube items and canonicalizes haythem_talaat',
+    () {
+      final legacyCached = RecitationCategory.fromJson({
+        'id': 'haythem_talaat',
+        'title': 'هيثم طلعت',
+        'emoji': '🎥',
+        'description': 'كاش قديم قبل التحديث',
+        'gradientColors': ['#8B0000', '#FF6347'],
+        'items': [
+          {
+            'title': 'فيديو طويل 1',
+            'subtitle': 'يوتيوب',
+            'emoji': '',
+            'videoUrl': 'https://www.youtube.com/watch?v=legacyVid1',
+            'videoSource': 'youtube',
+            'mediaType': 'video',
+          },
+          {
+            'title': 'مقطع قصير #shorts',
+            'subtitle': 'يوتيوب',
+            'emoji': '',
+            'videoUrl': 'https://www.youtube.com/shorts/legacyShort1',
+            'videoSource': 'youtube',
+            'mediaType': 'video',
+          },
+          {
+            'title': 'بث مباشر قديم',
+            'subtitle': 'يوتيوب',
+            'emoji': '',
+            'videoUrl': 'https://www.youtube.com/watch?v=legacyLive1',
+            'videoSource': 'youtube',
+            'mediaType': 'video',
+          },
+          {
+            'title': 'فيديو طويل 1 مكرر',
+            'subtitle': 'يوتيوب',
+            'emoji': '',
+            'videoUrl': 'https://www.youtube.com/watch?v=legacyVid1',
+            'videoSource': 'youtube',
+            'mediaType': 'video',
+          },
+        ],
+      });
+
+      final normalized = RecitationCategoriesData.normalizeLoadedCategoryForTest(
+        legacyCached,
+      );
+
+      expect(normalized.id, 'haytham_talaat');
+      expect(normalized.items.every((i) => i.hasSubItems), isTrue);
+      expect(normalized.items.map((e) => e.emoji).toList(), equals(['🎙️', '📱', '🔴']));
+
+      final totalSubs =
+          normalized.items.expand((g) => g.subItems ?? const []).toList();
+      expect(totalSubs.length, 3);
+      expect(totalSubs.every((s) => s.hasPlayableAudio == false), isTrue);
+    },
+  );
 }

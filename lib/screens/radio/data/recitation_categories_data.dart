@@ -253,8 +253,25 @@ class RecitationCategoriesData {
           final decoded = jsonDecode(raw);
           final cats = _parseJson(decoded);
           if (cats.isNotEmpty) {
-            _addCategories(cats);
+            final normalizedCats = <RecitationCategory>[];
+            bool changed = false;
+            for (final orig in cats) {
+              final norm = _normalizeLoadedCategory(orig);
+              if (orig.id != norm.id ||
+                  orig.items.any((i) => !i.hasSubItems && _isYouTubeGroupItem(i))) {
+                changed = true;
+              }
+              normalizedCats.add(norm);
+            }
+            _addCategories(normalizedCats);
             _loadedCacheFiles.add(name);
+            if (changed) {
+              final payload =
+                  decoded is Map && normalizedCats.length == 1
+                      ? normalizedCats.first.toJson()
+                      : normalizedCats.map((e) => e.toJson()).toList();
+              await _cacheFile(name, jsonEncode(payload));
+            }
             await Future.delayed(const Duration(milliseconds: 16));
           }
         } catch (e) {
@@ -288,10 +305,29 @@ class RecitationCategoriesData {
           final decoded = jsonDecode(raw);
           final cats = _parseJson(decoded);
           if (cats.isNotEmpty) {
-            _addCategories(cats);
-            for (final c in cats) {
-              if (c.id.isNotEmpty) {
-                _loadedYouTubeCategoryIds.add(c.id);
+            for (final orig in cats) {
+              final norm = _normalizeLoadedCategory(orig);
+              final changed =
+                  orig.id != norm.id ||
+                  orig.items.any(
+                    (i) => !i.hasSubItems && _isYouTubeGroupItem(i),
+                  );
+              if (_liveList.any((c) => c.id == norm.id)) {
+                await _mergeYouTubeCategory(norm);
+              } else {
+                _addCategories([norm]);
+              }
+              if (norm.id.isNotEmpty) {
+                _loadedYouTubeCategoryIds.add(norm.id);
+              }
+              final expectedFileName = 'youtube_${norm.id}.json';
+              if (changed || name != expectedFileName) {
+                await _cacheYouTubeCategory(norm.id);
+                if (name != expectedFileName) {
+                  try {
+                    if (await file.exists()) await file.delete();
+                  } catch (_) {}
+                }
               }
             }
           }
@@ -347,6 +383,38 @@ class RecitationCategoriesData {
       items: cat.items,
     );
   }
+
+  /// تنظيف وطيّ كاتيجوري محمّلة من كاش قديم (توحيد المعرّف + طيّ عناصر يوتيوب المسطحة)
+  static RecitationCategory _normalizeLoadedCategory(RecitationCategory cat) {
+    final canonical = _withCanonicalId(cat);
+    final hasFlatYouTube = canonical.items.any(
+      (i) => !i.hasSubItems && _isYouTubeGroupItem(i),
+    );
+    if (!hasFlatYouTube) return canonical;
+
+    final nonYouTubeItems =
+        canonical.items.where((i) => !_isYouTubeGroupItem(i)).toList();
+    final youTubeRaw = canonical.items.where(_isYouTubeGroupItem).toList();
+    final folded = _foldFlatYouTubeItemsIntoGroups(
+      youTubeRaw,
+      channelTitle: canonical.title,
+    );
+    final orderedGroups = _orderAndDedupeYouTubeGroups(folded);
+    return RecitationCategory(
+      id: canonical.id,
+      title: canonical.title,
+      emoji: canonical.emoji,
+      description: canonical.description,
+      gradientColors: canonical.gradientColors,
+      imageUrl: canonical.imageUrl,
+      items: <RecitationItem>[...orderedGroups, ...nonYouTubeItems],
+    );
+  }
+
+  @visibleForTesting
+  static RecitationCategory normalizeLoadedCategoryForTest(
+    RecitationCategory cat,
+  ) => _normalizeLoadedCategory(cat);
 
   static bool _isYouTubeJsonFile(String fileName) {
     return fileName.endsWith('.youtube.json') ||
