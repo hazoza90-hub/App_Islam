@@ -4,16 +4,19 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:islamic_app/languages/app_localizations.dart';
+import 'package:islamic_app/screens/radio/downloads_hub_screen.dart';
 import 'package:islamic_app/screens/radio/recitations_screen.dart';
 import 'package:islamic_app/screens/radio/search_screen.dart';
 import 'package:islamic_app/screens/radio/services/Radio_Intillegence.dart';
-import 'package:islamic_app/screens/radio/services/audio_coordinator.dart';
 import 'package:islamic_app/screens/radio/services/offline_radio_service.dart';
 import 'package:islamic_app/screens/radio/services/online_surah_service.dart';
+import 'package:islamic_app/screens/radio/services/radio_download_service.dart';
 import 'package:islamic_app/screens/radio/video/services/video_cache_manager.dart';
+import 'package:islamic_app/screens/radio/video/services/video_download_service.dart';
 import 'package:islamic_app/screens/radio/video/video_feed_tab.dart';
-import 'package:islamic_app/screens/radio/video/widgets/smart_video_thumbnail.dart';
+import 'package:islamic_app/screens/radio/widgets/global_radio_mini_bar.dart';
 import 'package:islamic_app/screens/radio/widgets/modern_bottom_player.dart';
+import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/item_download_service.dart';
 import 'package:islamic_app/screens/radio/widgets_radio_screen/recent_listening_widget.dart';
 import 'package:islamic_app/screens/radio/widgets_radio_screen/back_button_widget.dart';
 import 'package:islamic_app/screens/radio/widgets_radio_screen/category_section_widge.dart';
@@ -79,6 +82,7 @@ class _RadioScreenState extends State<RadioScreen>
   @override
   void initState() {
     super.initState();
+    RadioOverlayController.enterRadioScreen();
 
     _categories = RecitationCategoriesData.build();
     _stationCategories = RadioStationsData.categories;
@@ -121,6 +125,7 @@ class _RadioScreenState extends State<RadioScreen>
 
   @override
   void dispose() {
+    RadioOverlayController.exitRadioScreen();
     VideoCacheManager().disposeAll();
     _equalizerController.dispose();
     _bgController.dispose();
@@ -161,11 +166,26 @@ class _RadioScreenState extends State<RadioScreen>
               children: [
                 SizedBox(height: safePadding.top + 10),
 
-                // ══ زر الرجوع ══
+                // ══ شريط الرجوع والتحميلات ══
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: Row(
-                    children: [RadioBackButton(primary: _primary)],
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      RadioBackButton(primary: _primary),
+                      _DownloadsHubButton(
+                        primary: _primary,
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder:
+                                  (_) => DownloadsHubScreen(primary: _primary),
+                            ),
+                          );
+                        },
+                      ),
+                    ],
                   ),
                 ),
 
@@ -402,6 +422,89 @@ class _RadioTab extends StatelessWidget {
           onStationPlayed: onStationPlayed,
         ),
       ],
+    );
+  }
+}
+
+class _DownloadsHubButton extends StatelessWidget {
+  final Color primary;
+  final VoidCallback onTap;
+
+  const _DownloadsHubButton({required this.primary, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Consumer3<
+      RadioDownloadService,
+      ItemDownloadService,
+      VideoDownloadService
+    >(
+      builder: (context, radioDl, itemDl, videoDl, _) {
+        final otherCount =
+            itemDl.downloadedItems
+                .where((i) => !itemDl.isSurahMirroredUrl(i.audioUrl))
+                .length;
+        final totalCount =
+            radioDl.totalDownloadedSurahsCount +
+            otherCount +
+            videoDl.downloadedVideos.length;
+
+        return Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(22),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              decoration: BoxDecoration(
+                color:
+                    isDark
+                        ? primary.withValues(alpha: 0.16)
+                        : primary.withValues(alpha: 0.11),
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(color: primary.withValues(alpha: 0.32)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.download_done_rounded, size: 17, color: primary),
+                  const SizedBox(width: 6),
+                  Text(
+                    context.tr.radioDownloadsHubTitle,
+                    style: GoogleFonts.cairo(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: RadioColors.textPrimary(context),
+                    ),
+                  ),
+                  if (totalCount > 0) ...[
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: primary,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        '$totalCount',
+                        style: GoogleFonts.poppins(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

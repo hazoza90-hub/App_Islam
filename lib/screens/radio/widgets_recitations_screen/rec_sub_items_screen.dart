@@ -19,6 +19,7 @@ import 'package:provider/provider.dart';
 
 import '../services/offline_radio_service.dart';
 import '../services/online_surah_service.dart';
+import '../widgets/global_radio_mini_bar.dart';
 import '../widgets_radio_screen/theme/radio_colors.dart';
 import 'duration_text.dart';
 import 'models/downloadable_item.dart';
@@ -63,6 +64,7 @@ class _RecSubItemsScreenState extends State<RecSubItemsScreen>
   @override
   void initState() {
     super.initState();
+    RadioOverlayController.enterRadioScreen();
     _bgController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 12),
@@ -76,6 +78,7 @@ class _RecSubItemsScreenState extends State<RecSubItemsScreen>
 
   @override
   void dispose() {
+    RadioOverlayController.exitRadioScreen();
     _debounce?.cancel();
     _bgController.dispose();
     _equalizerController.dispose();
@@ -760,7 +763,7 @@ class _SubItemTile extends StatelessWidget {
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                   ),
-                                  if (subItem.audioUrl.isNotEmpty) ...[
+                                  if (subItem.hasPlayableAudio) ...[
                                     Text(
                                       ' • ',
                                       style: TextStyle(
@@ -775,7 +778,8 @@ class _SubItemTile extends StatelessWidget {
                                       color: RecColors.textHint(context),
                                     ),
                                   ],
-                                  if (downloadState.isDownloaded) ...[
+                                  if (downloadState.isDownloaded &&
+                                      subItem.hasPlayableAudio) ...[
                                     const SizedBox(width: 6),
                                     const Icon(
                                       Icons.download_done_rounded,
@@ -791,11 +795,13 @@ class _SubItemTile extends StatelessWidget {
                         Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            _buildDownloadBtn(
-                              context,
-                              downloadState,
-                            ),
-                            const SizedBox(width: 6),
+                            if (subItem.hasPlayableAudio) ...[
+                              _buildDownloadBtn(
+                                context,
+                                downloadState,
+                              ),
+                              const SizedBox(width: 6),
+                            ],
                             GestureDetector(
                               onTap: () => _handleTap(
                                 context,
@@ -817,7 +823,10 @@ class _SubItemTile extends StatelessWidget {
                                       : null,
                                   color: playbackState.isCurrent
                                       ? null
-                                      : RecColors.primary(primary, 0.1),
+                                      : (subItem.isYouTube || subItem.isVideoOnly
+                                          ? Colors.redAccent
+                                              .withValues(alpha: 0.14)
+                                          : RecColors.primary(primary, 0.1)),
                                   shape: BoxShape.circle,
                                   boxShadow: playbackState.isCurrent
                                       ? [
@@ -845,7 +854,9 @@ class _SubItemTile extends StatelessWidget {
                                   size: 20,
                                   color: playbackState.isCurrent
                                       ? Colors.white
-                                      : primary,
+                                      : (subItem.isYouTube || subItem.isVideoOnly
+                                          ? Colors.redAccent
+                                          : primary),
                                 ),
                               ),
                             ),
@@ -882,8 +893,8 @@ class _SubItemTile extends StatelessWidget {
       bool isDownloaded,
       String? localPath,
       ) {
-    // رابط يوتيوب هو فيديو وليس stream صوت. لا ترسله إلى just_audio.
-    if (subItem.isYouTube && subItem.hasVideo) {
+    // رابط يوتيوب أو الفيديو فقط لا يُرسل إلى just_audio أبداً.
+    if ((subItem.isYouTube || subItem.isVideoOnly) && subItem.hasVideo) {
       VideoLauncher.openSingle(
         context: context,
         item: subItem,
@@ -935,6 +946,7 @@ class _SubItemTile extends StatelessWidget {
           isLocal: isDownloaded && localPath != null,
           videoUrl: subItem.videoUrl,
           videoSource: subItem.videoSource,
+          fromPlaylist: true,
         ),
       ),
     );

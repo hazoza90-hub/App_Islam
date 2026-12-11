@@ -47,7 +47,7 @@ class RadioStationsData {
       description: 'التلاوة المجوّدة للشيخ عبدالباسط عبدالصمد',
       descriptionEn: 'Mujawwad by Sheikh Abdul Basit',
       iconEmoji: '📖',
-      imageUrl: 'https://ar.assabile.com/media/portraits/2-200.webp',
+      imageUrl: 'https://static.qurancdn.com/images/reciters/1/abdelbasset-profile.jpeg',
       downloadBaseUrl: '$_base/abdulbaset_mujawwad',
       streamBaseUrl: '$_base/abdulbaset_mujawwad',
     ),

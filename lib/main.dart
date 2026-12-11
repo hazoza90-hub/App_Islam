@@ -27,6 +27,7 @@ import 'package:islamic_app/screens/radio/video/services/video_download_service.
 import 'package:islamic_app/screens/radio/video/services/video_watch_history_service.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/item_download_service.dart';
 import 'package:islamic_app/screens/radio/services/radio_download_service.dart';
+import 'package:islamic_app/screens/radio/widgets/global_radio_mini_bar.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/playlist_service.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -475,11 +476,8 @@ class _AppBootstrapState extends State<AppBootstrap> {
         final textDirection =
             _startupData?.localeProvider.textDirection ?? TextDirection.rtl;
 
-        Widget wrappedChild = Directionality(
-          textDirection: textDirection,
-          child: ActiveAdhanStopOverlay(
-            child: child ?? const SizedBox.shrink(),
-          ),
+        Widget wrappedChild = ActiveAdhanStopOverlay(
+          child: child ?? const SizedBox.shrink(),
         );
 
         if (_startupData != null) {
@@ -515,9 +513,18 @@ class _AppBootstrapState extends State<AppBootstrap> {
               ),
               ChangeNotifierProvider.value(value: _startupData!.localeProvider),
             ],
-            child: wrappedChild,
+            child: GlobalRadioMiniBarOverlay(
+              navigatorKey: navigatorKey,
+              primaryColor: appColors[_selectedColorIndex],
+              child: wrappedChild,
+            ),
           );
         }
+
+        wrappedChild = Directionality(
+          textDirection: textDirection,
+          child: wrappedChild,
+        );
 
         return ColoredBox(
           color: _isDarkMode ? bgDark : bgLight,

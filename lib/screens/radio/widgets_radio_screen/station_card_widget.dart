@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/models/radio_station.dart';
 import 'package:islamic_app/screens/radio/services/Radio_Intillegence.dart';
 import 'package:islamic_app/screens/radio/services/audio_coordinator.dart';
@@ -45,8 +46,8 @@ class StationCardWidget extends StatelessWidget {
         );
       },
       builder: (_, state, __) {
-        // âœ… ط­ط³ط§ط¨ ط§ظ„ط¹ط±ط¶ ظ…ظ† ط§ظ„طµظˆط±ط© ط¨ط´ظƒظ„ ط«ط§ط¨طھ
-        final contentW = imgH * (16 / 9);
+        // نسبة متوازنة مع صور البورتريه بدون قصّ
+        final contentW = imgH * 1.28;
 
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
@@ -92,14 +93,20 @@ class StationCardWidget extends StatelessWidget {
     required double imgH,
     required _StationCardState state,
   }) {
-    final contentW = imgH * (16 / 9);
+    final contentW = imgH * 1.28;
+    final styleLabel =
+        station.name.contains('مجوّد') || station.name.contains('مجود')
+            ? context.tr.radioStyleMujawwad
+            : (station.name.contains('مرتل')
+                ? context.tr.radioStyleMurattal
+                : null);
 
     return SizedBox(
       width: contentW,
       height: imgH,
       child: Stack(
         children: [
-          // âœ… ط§ط³طھط®ط¯ط§ظ… RadioImageWidget
+          // ✅ استخدام RadioImageWidget مع محاذاة الوجه
           Positioned.fill(
             child: ClipRRect(
               borderRadius: RadioShapes.borderRadiusMedium,
@@ -110,12 +117,13 @@ class StationCardWidget extends StatelessWidget {
                 primary: primary,
                 size: imgH,
                 fit: BoxFit.cover,
+                alignment: const Alignment(0, -0.55),
                 isActive: state.isPlaying,
               ),
             ),
           ),
 
-          // طھط¯ط±ط¬ ط³ظپظ„ظٹ
+          // تدرج سفلي
           Positioned(
             bottom: 0,
             left: 0,
@@ -136,6 +144,32 @@ class StationCardWidget extends StatelessWidget {
               ),
             ),
           ),
+
+          // شارة أسلوب التلاوة (مرتل / مجوّد) إن وُجدت
+          if (styleLabel != null && !state.isPlaying)
+            Positioned(
+              bottom: 7,
+              left: 7,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.58),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.22),
+                    width: 0.5,
+                  ),
+                ),
+                child: Text(
+                  styleLabel,
+                  style: GoogleFonts.cairo(
+                    fontSize: 9,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ),
 
           // ط²ط± ط§ظ„طھط´ط؛ظٹظ„
           Positioned(

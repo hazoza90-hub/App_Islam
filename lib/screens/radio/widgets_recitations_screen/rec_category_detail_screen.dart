@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:islamic_app/screens/radio/data/recitation_categories_data.dart';
+import 'package:islamic_app/screens/radio/widgets/global_radio_mini_bar.dart';
 import 'package:islamic_app/screens/radio/widgets/modern_bottom_player.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/theme/rec_animations.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/theme/rec_colors.dart';
@@ -63,11 +64,13 @@ class _RecCategoryDetailScreenState extends State<RecCategoryDetailScreen>
   @override
   void initState() {
     super.initState();
+    RadioOverlayController.enterRadioScreen();
     _animHelper.init(this);
   }
 
   @override
   void dispose() {
+    RadioOverlayController.exitRadioScreen();
     _animHelper.dispose();
     _searchController.dispose();
     super.dispose();

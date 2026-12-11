@@ -3,6 +3,9 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:islamic_app/languages/app_localizations.dart';
+import 'package:islamic_app/screens/radio/data/radio_data.dart';
+import 'package:islamic_app/screens/radio/recitation_surahs_screen.dart';
+import 'package:islamic_app/screens/radio/services/Radio_Intillegence.dart';
 import 'package:islamic_app/screens/radio/services/audio_coordinator.dart';
 import 'package:islamic_app/screens/radio/models/player_snapshot.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/playlist_service.dart';
@@ -64,6 +67,7 @@ class ModernBottomPlayer extends StatelessWidget {
                           primary: primary,
                           isPlaying: snapshot.isPlaying,
                           equalizerController: equalizerController,
+                          alignment: const Alignment(0, -0.55),
                         ),
                       ),
                     ),
@@ -138,7 +142,15 @@ class ModernBottomPlayer extends StatelessWidget {
                     ),
                   ],
                 ),
-                if (state.duration.inMilliseconds > 0) ...[
+                if (snapshot.isLiveStream) ...[
+                  const SizedBox(height: 6),
+                  _LiveStreamBar(
+                    controller: equalizerController,
+                    position: state.position,
+                    isPlaying: snapshot.isPlaying,
+                    primary: primary,
+                  ),
+                ] else if (state.duration.inMilliseconds > 0) ...[
                   const SizedBox(height: 8),
                   _SeekBar(
                     position: state.position,
@@ -179,18 +191,23 @@ class ModernBottomPlayer extends StatelessWidget {
                 context.tr.radioPlayerTools,
                 style: Theme.of(context).textTheme.titleLarge,
               ),
-              const SizedBox(height: 12),
-              Text(context.tr.radioPlaybackSpeed),
-              Wrap(
-                spacing: 8,
-                children: [0.75, 1.0, 1.25, 1.5, 2.0]
-                    .map((speed) => ChoiceChip(
-                          label: Text('${speed}x'),
-                          selected: speed == 1.0,
-                          onSelected: (_) => coordinator.setSpeed(speed),
-                        ))
-                    .toList(),
-              ),
+              if (!coordinator.snapshot.isLiveStream) ...[
+                const SizedBox(height: 12),
+                Text(context.tr.radioPlaybackSpeed),
+                Wrap(
+                  spacing: 8,
+                  children: [0.75, 1.0, 1.25, 1.5, 2.0]
+                      .map((speed) => ChoiceChip(
+                            label: Text('${speed}x'),
+                            selected: speed == coordinator.playbackSpeed,
+                            onSelected: (_) {
+                              coordinator.setSpeed(speed);
+                              Navigator.pop(sheetContext);
+                            },
+                          ))
+                      .toList(),
+                ),
+              ],
               const SizedBox(height: 14),
               Text(context.tr.radioSleepTimer),
               Wrap(
@@ -238,70 +255,380 @@ class ModernBottomPlayer extends StatelessWidget {
   }
 
   void _showNowPlaying(BuildContext context) {
+    final parentNavigator = Navigator.of(context);
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      showDragHandle: true,
-      builder: (_) => FractionallySizedBox(
-        heightFactor: .88,
-        child: Consumer<AudioCoordinator>(
-          builder: (context, coordinator, __) {
-            final snapshot = coordinator.snapshot;
-            return Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(26),
-                    child: SizedBox(
-                      width: 230,
-                      height: 230,
-                      child: PlayerImageWidget(
-                        imageUrl: snapshot.imageUrl,
-                        imageAsset: snapshot.imageAsset,
-                        emoji: snapshot.emoji,
-                        primary: primary,
-                        isPlaying: snapshot.isPlaying,
-                        equalizerController: equalizerController,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) => FractionallySizedBox(
+        heightFactor: .90,
+        child: Container(
+          decoration: BoxDecoration(
+            color: RadioColors.background(context),
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+          ),
+          child: SafeArea(
+            top: false,
+            child: Consumer<AudioCoordinator>(
+              builder: (context, coordinator, __) {
+                final snapshot = coordinator.snapshot;
+                final activeStation = coordinator.activeStation;
+                final isKnownRadio =
+                    activeStation != null &&
+                    RadioStationsData.byId(activeStation.id) != null;
+                final displayName =
+                    activeStation?.localizedName(context) ?? snapshot.name;
+                final displaySubtitle =
+                    snapshot.error ??
+                    (isKnownRadio
+                        ? activeStation.localizedDescription(context)
+                        : snapshot.subtitle);
+                final sleepEndsAt = coordinator.sleepEndsAt;
+                final remainingMinutes =
+                    sleepEndsAt == null
+                        ? null
+                        : sleepEndsAt.difference(DateTime.now()).inMinutes.clamp(1, 999);
+
+                return Column(
+                  children: [
+                    const SizedBox(height: 10),
+                    Container(
+                      width: 42,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: RadioColors.playerSubText(context)
+                            .withValues(alpha: 0.35),
+                        borderRadius: BorderRadius.circular(2),
                       ),
+                    ),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        physics: const BouncingScrollPhysics(),
+                        padding: const EdgeInsets.fromLTRB(24, 18, 24, 20),
+                        child: Column(
+                          children: [
+                            // إطار صورة أنيق ومتناسق مع محاذاة الوجه
+                            Container(
+                              width: 236,
+                              height: 236,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(28),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: primary.withValues(alpha: 0.28),
+                                    blurRadius: 26,
+                                    offset: const Offset(0, 12),
+                                  ),
+                                ],
+                                border: Border.all(
+                                  color: primary.withValues(alpha: 0.25),
+                                  width: 1.5,
+                                ),
+                              ),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(26),
+                                child: PlayerImageWidget(
+                                  imageUrl: snapshot.imageUrl,
+                                  imageAsset: snapshot.imageAsset,
+                                  emoji: snapshot.emoji,
+                                  primary: primary,
+                                  isPlaying: snapshot.isPlaying,
+                                  equalizerController: equalizerController,
+                                  alignment: const Alignment(0, -0.5),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 18),
+                            // شارة الحالة
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: (snapshot.isLiveStream
+                                        ? Colors.redAccent
+                                        : (snapshot.isOnline
+                                            ? RadioColors.gold
+                                            : Colors.green))
+                                    .withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: _LiveIndicator(
+                                controller: equalizerController,
+                                isOnline: snapshot.isOnline,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              displayName,
+                              textAlign: TextAlign.center,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.cairo(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w800,
+                                color: RadioColors.playerText(context),
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              displaySubtitle,
+                              textAlign: TextAlign.center,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.cairo(
+                                fontSize: 13,
+                                color:
+                                    snapshot.error == null
+                                        ? RadioColors.playerSubText(context)
+                                        : Colors.red.shade300,
+                              ),
+                            ),
+                            const SizedBox(height: 20),
+                            // شريط التقدم أو مؤشر البث المباشر بدون مدة وهمية
+                            if (snapshot.isLiveStream)
+                              _NowPlayingLivePanel(
+                                controller: equalizerController,
+                                position: coordinator.position,
+                                isPlaying: snapshot.isPlaying,
+                                primary: primary,
+                              )
+                            else if (coordinator.duration.inMilliseconds > 0)
+                              _SeekBar(
+                                position: coordinator.position,
+                                duration: coordinator.duration,
+                                primary: primary,
+                                onSeek: coordinator.seek,
+                              ),
+                            const SizedBox(height: 22),
+                            // أزرار التحكم الرئيسية
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                if (snapshot.canGoPrevious)
+                                  _ControlButton(
+                                    icon: Icons.skip_previous_rounded,
+                                    size: 46,
+                                    onTap: coordinator.playPrevious,
+                                  ),
+                                const SizedBox(width: 14),
+                                _PlayButton(
+                                  isPlaying: snapshot.isPlaying,
+                                  isBuffering: snapshot.isBuffering,
+                                  primary: primary,
+                                  size: 68,
+                                  onTap:
+                                      snapshot.isBuffering
+                                          ? null
+                                          : (snapshot.error == null
+                                              ? coordinator.togglePlayPause
+                                              : coordinator.retryCurrent),
+                                ),
+                                const SizedBox(width: 14),
+                                if (snapshot.canGoNext)
+                                  _ControlButton(
+                                    icon: Icons.skip_next_rounded,
+                                    size: 46,
+                                    onTap: coordinator.playNext,
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 24),
+                            // شريط الأدوات السفلي
+                            Wrap(
+                              alignment: WrapAlignment.center,
+                              spacing: 10,
+                              runSpacing: 10,
+                              children: [
+                                if (isKnownRadio)
+                                  Consumer<RadioIntillegence>(
+                                    builder: (_, radio, __) {
+                                      final isFav = radio.isFavorite(
+                                        activeStation.id,
+                                      );
+                                      return _SheetToolButton(
+                                        icon:
+                                            isFav
+                                                ? Icons.favorite_rounded
+                                                : Icons.favorite_border_rounded,
+                                        label: context.tr.radioFavorite,
+                                        color: isFav ? Colors.redAccent : primary,
+                                        isActive: isFav,
+                                        onTap:
+                                            () => radio.toggleFavorite(
+                                              activeStation.id,
+                                            ),
+                                      );
+                                    },
+                                  ),
+                                _SheetToolButton(
+                                  icon: Icons.timer_rounded,
+                                  label:
+                                      remainingMinutes != null
+                                          ? context.tr.radioMinutesShort(
+                                            remainingMinutes,
+                                          )
+                                          : context.tr.radioTimerShort,
+                                  color: primary,
+                                  isActive: remainingMinutes != null,
+                                  onTap:
+                                      () => _openSleepTimerPicker(
+                                        sheetCtx,
+                                        coordinator,
+                                      ),
+                                ),
+                                if (activeStation != null &&
+                                    activeStation.supportsDownload)
+                                  _SheetToolButton(
+                                    icon: Icons.menu_book_rounded,
+                                    label: context.tr.radioSurahsAndDownloads,
+                                    color: primary,
+                                    isActive: false,
+                                    onTap: () {
+                                      Navigator.pop(sheetCtx);
+                                      parentNavigator.push(
+                                        MaterialPageRoute(
+                                          builder:
+                                              (_) => RecitationSurahsScreen(
+                                                station: activeStation,
+                                                primary: primary,
+                                              ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                if (!snapshot.isLiveStream)
+                                  _SheetToolButton(
+                                    icon: Icons.speed_rounded,
+                                    label:
+                                        coordinator.playbackSpeed == 1.0
+                                            ? context.tr.radioSpeedLabel
+                                            : '${coordinator.playbackSpeed}x',
+                                    color: primary,
+                                    isActive: coordinator.playbackSpeed != 1.0,
+                                    onTap:
+                                        () => _openSpeedPicker(
+                                          sheetCtx,
+                                          coordinator,
+                                        ),
+                                  ),
+                                _SheetToolButton(
+                                  icon: Icons.stop_circle_outlined,
+                                  label: context.tr.radioStopAll,
+                                  color: Colors.redAccent,
+                                  isActive: false,
+                                  onTap: () async {
+                                    await coordinator.stopAll();
+                                    if (sheetCtx.mounted) {
+                                      Navigator.pop(sheetCtx);
+                                    }
+                                  },
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openSleepTimerPicker(
+    BuildContext context,
+    AudioCoordinator coordinator,
+  ) {
+    showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                context.tr.radioSleepTimer,
+                style: GoogleFonts.cairo(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  ...[15, 30, 45, 60].map(
+                    (minutes) => ActionChip(
+                      label: Text(context.tr.radioMinutesCount(minutes)),
+                      onPressed: () {
+                        coordinator.setSleepTimer(Duration(minutes: minutes));
+                        Navigator.pop(ctx);
+                      },
                     ),
                   ),
-                  const SizedBox(height: 24),
-                  Text(snapshot.name,
-                      textAlign: TextAlign.center,
-                      style: GoogleFonts.cairo(fontSize: 20, fontWeight: FontWeight.w800)),
-                  Text(snapshot.error ?? snapshot.subtitle,
-                      textAlign: TextAlign.center,
-                      style: GoogleFonts.cairo(color: snapshot.error == null ? null : Colors.red)),
-                  const SizedBox(height: 16),
-                  if (coordinator.duration.inMilliseconds > 0)
-                    _SeekBar(
-                      position: coordinator.position,
-                      duration: coordinator.duration,
-                      primary: primary,
-                      onSeek: coordinator.seek,
-                    ),
-                  const Spacer(),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      if (snapshot.canGoPrevious)
-                        _ControlButton(icon: Icons.skip_previous_rounded, size: 42, onTap: coordinator.playPrevious),
-                      _PlayButton(
-                        isPlaying: snapshot.isPlaying,
-                        isBuffering: snapshot.isBuffering,
-                        primary: primary,
-                        size: 62,
-                        onTap: snapshot.error == null ? coordinator.togglePlayPause : coordinator.retryCurrent,
-                      ),
-                      if (snapshot.canGoNext)
-                        _ControlButton(icon: Icons.skip_next_rounded, size: 42, onTap: coordinator.playNext),
-                    ],
+                  ActionChip(
+                    label: Text(context.tr.radioCancelTimer),
+                    onPressed: () {
+                      coordinator.setSleepTimer(null);
+                      Navigator.pop(ctx);
+                    },
                   ),
                 ],
               ),
-            );
-          },
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openSpeedPicker(BuildContext context, AudioCoordinator coordinator) {
+    showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                context.tr.radioPlaybackSpeed,
+                style: GoogleFonts.cairo(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [0.75, 1.0, 1.25, 1.5, 2.0]
+                    .map(
+                      (speed) => ChoiceChip(
+                        label: Text('${speed}x'),
+                        selected: speed == coordinator.playbackSpeed,
+                        onSelected: (_) {
+                          coordinator.setSpeed(speed);
+                          Navigator.pop(ctx);
+                        },
+                      ),
+                    )
+                    .toList(),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -420,8 +747,271 @@ class _SeekBar extends StatelessWidget {
     );
   }
 
-  String _format(Duration value) =>
-      '${value.inMinutes.remainder(60).toString().padLeft(2, '0')}:${value.inSeconds.remainder(60).toString().padLeft(2, '0')}';
+  String _format(Duration value) {
+    final m = value.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final s = value.inSeconds.remainder(60).toString().padLeft(2, '0');
+    if (value.inHours > 0) {
+      return '${value.inHours}:$m:$s';
+    }
+    return '$m:$s';
+  }
+}
+
+class _LiveStreamBar extends StatelessWidget {
+  final AnimationController controller;
+  final Duration position;
+  final bool isPlaying;
+  final Color primary;
+
+  const _LiveStreamBar({
+    required this.controller,
+    required this.position,
+    required this.isPlaying,
+    required this.primary,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: primary.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        children: [
+          AnimatedBuilder(
+            animation: controller,
+            builder: (_, __) {
+              final opacity =
+                  isPlaying ? 0.45 + 0.55 * sin(controller.value * 2 * pi) : 0.7;
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: Colors.redAccent.withValues(alpha: opacity),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    context.tr.radioLiveBroadcastLabel,
+                    style: GoogleFonts.cairo(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color: RadioColors.playerText(context),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: _LiveWave(
+              controller: controller,
+              isPlaying: isPlaying,
+              color: primary,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Text(
+            _formatElapsed(position),
+            style: GoogleFonts.poppins(
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              color: RadioColors.playerSubText(context),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _NowPlayingLivePanel extends StatelessWidget {
+  final AnimationController controller;
+  final Duration position;
+  final bool isPlaying;
+  final Color primary;
+
+  const _NowPlayingLivePanel({
+    required this.controller,
+    required this.position,
+    required this.isPlaying,
+    required this.primary,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: primary.withValues(alpha: 0.09),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: primary.withValues(alpha: 0.2)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: Colors.redAccent.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.fiber_manual_record,
+                  color: Colors.redAccent,
+                  size: 10,
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  context.tr.radioLiveBroadcastLabel,
+                  style: GoogleFonts.cairo(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.redAccent,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: _LiveWave(
+              controller: controller,
+              isPlaying: isPlaying,
+              color: primary,
+              barCount: 14,
+              maxHeight: 18,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Text(
+            _formatElapsed(position),
+            style: GoogleFonts.poppins(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: RadioColors.playerText(context),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LiveWave extends StatelessWidget {
+  final AnimationController controller;
+  final bool isPlaying;
+  final Color color;
+  final int barCount;
+  final double maxHeight;
+
+  const _LiveWave({
+    required this.controller,
+    required this.isPlaying,
+    required this.color,
+    this.barCount = 10,
+    this.maxHeight = 12,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: controller,
+      builder: (_, __) {
+        return SizedBox(
+          height: maxHeight,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: List.generate(barCount, (i) {
+              final factor =
+                  isPlaying
+                      ? (0.25 +
+                          0.75 *
+                              ((sin(controller.value * 2 * pi + i * 0.7) + 1) /
+                                  2))
+                      : 0.25;
+              return Container(
+                width: 2.5,
+                height: (maxHeight * factor).clamp(3.0, maxHeight),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: isPlaying ? 0.75 : 0.35),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              );
+            }),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _SheetToolButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color color;
+  final bool isActive;
+  final VoidCallback onTap;
+
+  const _SheetToolButton({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.isActive,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: isActive ? 0.18 : 0.10),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: color.withValues(alpha: isActive ? 0.45 : 0.2),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 17, color: color),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: GoogleFonts.cairo(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: color,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+String _formatElapsed(Duration value) {
+  final m = value.inMinutes.remainder(60).toString().padLeft(2, '0');
+  final s = value.inSeconds.remainder(60).toString().padLeft(2, '0');
+  if (value.inHours > 0) {
+    return '${value.inHours}:$m:$s';
+  }
+  return '$m:$s';
 }
 
 class _LiveIndicator extends StatelessWidget {

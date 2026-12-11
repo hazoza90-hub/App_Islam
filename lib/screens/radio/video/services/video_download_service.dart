@@ -36,6 +36,7 @@ class VideoDownloadService extends ChangeNotifier {
   static const int _minValidVideoBytes = 1000;
 
   final Map<String, VideoDownloadInfo> _downloads = {};
+  final Map<String, String> _videoTitles = {};
   final Map<String, bool> _cancelFlags = {};
   final Map<String, double> _lastNotifiedProgress = {};
   final Map<String, http.Client> _activeClients = {};
@@ -74,6 +75,7 @@ class VideoDownloadService extends ChangeNotifier {
 
       for (final key in keys) {
         final path = prefs.getString('video_path_$key');
+        final savedTitle = prefs.getString('video_title_$key');
         if (path != null) {
           final file = File(path);
           if (await file.exists() &&
@@ -84,9 +86,13 @@ class VideoDownloadService extends ChangeNotifier {
               progress: 1.0,
               localPath: path,
             );
+            if (savedTitle != null && savedTitle.isNotEmpty) {
+              _videoTitles[key] = savedTitle;
+            }
           } else {
             pruned = true;
             await prefs.remove('video_path_$key');
+            await prefs.remove('video_title_$key');
           }
         } else {
           pruned = true;
@@ -233,10 +239,11 @@ class VideoDownloadService extends ChangeNotifier {
         progress: 1.0,
         localPath: file.path,
       );
+      _videoTitles[videoId] = title;
 
       _cancelFlags.remove(videoId);
       _lastNotifiedProgress.remove(videoId);
-      await _saveDownload(videoId, file.path);
+      await _saveDownload(videoId, file.path, title: title);
       notifyListeners();
     } on _VideoDownloadCancelledException {
       _downloads[videoId] = VideoDownloadInfo(
@@ -304,7 +311,11 @@ class VideoDownloadService extends ChangeNotifier {
     return Directory('${base.path}/videos_offline');
   }
 
-  Future<void> _saveDownload(String videoId, String path) async {
+  Future<void> _saveDownload(
+    String videoId,
+    String path, {
+    String? title,
+  }) async {
     final prefs = await SharedPreferences.getInstance();
     final keys = prefs.getStringList('video_downloads_keys') ?? [];
     if (!keys.contains(videoId)) {
@@ -312,13 +323,41 @@ class VideoDownloadService extends ChangeNotifier {
       await prefs.setStringList('video_downloads_keys', keys);
     }
     await prefs.setString('video_path_$videoId', path);
+    if (title != null && title.isNotEmpty) {
+      await prefs.setString('video_title_$videoId', title);
+    }
   }
 
   Future<void> _removeDownload(String videoId) async {
+    _videoTitles.remove(videoId);
     final prefs = await SharedPreferences.getInstance();
     final keys = prefs.getStringList('video_downloads_keys') ?? [];
     keys.remove(videoId);
     await prefs.setStringList('video_downloads_keys', keys);
     await prefs.remove('video_path_$videoId');
+    await prefs.remove('video_title_$videoId');
+  }
+
+  List<({String videoId, String localPath, String title})>
+  get downloadedVideos {
+    final items = <({String videoId, String localPath, String title})>[];
+    for (final entry in _downloads.entries) {
+      final info = entry.value;
+      if (info.status != VideoDownloadStatus.downloaded ||
+          info.localPath == null) {
+        continue;
+      }
+      final rawFile = info.localPath!.split(Platform.pathSeparator).last.split('/').last;
+      final fallback = rawFile
+          .replaceAll(RegExp(r'\.mp4$', caseSensitive: false), '')
+          .replaceAll('_', ' ')
+          .trim();
+      items.add((
+        videoId: entry.key,
+        localPath: info.localPath!,
+        title: _videoTitles[entry.key] ?? (fallback.isNotEmpty ? fallback : entry.key),
+      ));
+    }
+    return items;
   }
 }

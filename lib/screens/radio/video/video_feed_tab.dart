@@ -536,19 +536,28 @@ class _VideoCard extends StatelessWidget {
           );
         } else if (allVideos.length > 1) {
           final directVideos = allVideos
-              .where((v) => v.hasVideo && !v.isYouTube)
+              .where((v) => v.hasVideo && v.isDirectVideo && !v.isYouTube)
               .toList();
 
-          final adjustedIndex = indexInList.clamp(
-            0,
-            directVideos.isEmpty ? 0 : directVideos.length - 1,
+          if (directVideos.isEmpty) {
+            VideoLauncher.openSingle(
+              context: context,
+              item: subItem,
+              primary: primary,
+            );
+            return;
+          }
+
+          final idx = directVideos.indexWhere(
+            (v) => v.videoUrl == subItem.videoUrl,
           );
+          final adjustedIndex = idx >= 0 ? idx : 0;
 
           Navigator.push(
             context,
             MaterialPageRoute(
               builder: (_) => VideoFeedScreen(
-                videos: directVideos.isNotEmpty ? directVideos : [subItem],
+                videos: directVideos,
                 initialIndex: adjustedIndex,
                 primary: primary,
                 categoryTitle: sectionTitle,

@@ -47,17 +47,17 @@ class VideoLauncher {
     required String categoryTitle,
     int initialIndex = 0,
   }) {
-    // ✅ فلتر العناصر المرئية فقط
-    final videoItems = videos.where((v) => v.hasVideo).toList();
+    // ✅ فلتر صارم للعناصر المرئية المباشرة فقط (لا يمر أي رابط يوتيوب إلى VideoFeedScreen)
+    final directVideos =
+        videos
+            .where((v) => v.hasVideo && v.isDirectVideo && !v.isYouTube)
+            .toList();
 
-    if (videoItems.isEmpty) return;
-
-    // ✅ YouTube يفتح خارجياً
-    // ✅ Direct videos تفتح في الـ Feed
-    final directVideos = videoItems.where((v) => v.isDirectVideo).toList();
-
-    if (directVideos.isEmpty && videoItems.first.isYouTube) {
-      openSingle(context: context, item: videoItems.first, primary: primary);
+    if (directVideos.isEmpty) {
+      final ytFallback = videos.where((v) => v.hasVideo && v.isYouTube).toList();
+      if (ytFallback.isNotEmpty) {
+        openSingle(context: context, item: ytFallback.first, primary: primary);
+      }
       return;
     }
 
@@ -66,12 +66,8 @@ class VideoLauncher {
       MaterialPageRoute(
         builder:
             (_) => VideoFeedScreen(
-              videos: directVideos.isNotEmpty ? directVideos : videoItems,
-              initialIndex: initialIndex.clamp(
-                0,
-                (directVideos.isNotEmpty ? directVideos : videoItems).length -
-                    1,
-              ),
+              videos: directVideos,
+              initialIndex: initialIndex.clamp(0, directVideos.length - 1),
               primary: primary,
               categoryTitle: categoryTitle,
             ),

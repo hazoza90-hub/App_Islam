@@ -136,6 +136,8 @@ class RecitationItem {
 
   bool get hasVideo => videoUrl != null && videoUrl!.isNotEmpty;
   bool get hasAudio => audioUrl != null && audioUrl!.isNotEmpty;
+  bool get hasPlayableAudio =>
+      hasAudio && !isYouTube && !isVideoOnly;
 
   bool get isVideoOnly => mediaType == MediaType.video;
   bool get isAudioOnly => mediaType == MediaType.audio;
@@ -202,7 +204,7 @@ class RecitationItem {
           youtubeThumbnailUrl(effectiveVideoUrl),
       imageAsset: _strOrNull(json['imageAsset']),
       station: null, // JSON لا يحمل station — يُضاف برمجيًا إذا لزم
-      audioUrl: audioUrl,
+      audioUrl: isYt ? null : audioUrl,
       playlistUrl: _strOrNull(json['playlistUrl']),
       videoUrl: effectiveVideoUrl,
       videoSource: videoSource,
@@ -271,6 +273,8 @@ class RecitationSubItem {
 
   bool get hasVideo => videoUrl != null && videoUrl!.isNotEmpty;
   bool get hasAudio => audioUrl.isNotEmpty;
+  bool get hasPlayableAudio =>
+      hasAudio && !isYouTube && !isVideoOnly;
 
   bool get isVideoOnly => mediaType == MediaType.video;
   bool get isYouTube => videoSource == VideoSource.youtube;
@@ -308,7 +312,7 @@ class RecitationSubItem {
       title: _str(json['title']),
       subtitle: _str(json['subtitle']),
       emoji: _str(json['emoji']),
-      audioUrl: audioUrl,
+      audioUrl: isYt ? '' : audioUrl,
       imageUrl:
           sanitizeImageUrl(_strOrNull(json['imageUrl'])) ??
           youtubeThumbnailUrl(effectiveVideoUrl),

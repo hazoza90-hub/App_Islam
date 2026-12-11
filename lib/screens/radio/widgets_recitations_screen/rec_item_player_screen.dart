@@ -23,6 +23,7 @@ import '../video/services/playback_position_service.dart';
 import '../video/services/video_cache_manager.dart';
 import '../video/services/video_size_service.dart';
 import '../widgets/cached_image_widget.dart';
+import '../widgets/global_radio_mini_bar.dart';
 import 'models/playlist_model.dart';
 
 class RecItemPlayerScreen extends StatefulWidget {
@@ -32,6 +33,7 @@ class RecItemPlayerScreen extends StatefulWidget {
   final bool isLocal;
   final String? videoUrl;
   final VideoSource? videoSource;
+  final bool fromPlaylist;
 
   const RecItemPlayerScreen({
     super.key,
@@ -39,7 +41,9 @@ class RecItemPlayerScreen extends StatefulWidget {
     required this.primary,
     required this.station,
     this.isLocal = false,
-    this.videoUrl, this.videoSource,
+    this.videoUrl,
+    this.videoSource,
+    this.fromPlaylist = false,
   });
 
   @override
@@ -70,6 +74,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
   @override
   void initState() {
     super.initState();
+    RadioOverlayController.enterRadioScreen();
 
     _bgController = AnimationController(
       vsync: this,
@@ -99,6 +104,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
 
   @override
   void dispose() {
+    RadioOverlayController.exitRadioScreen();
     final key = widget.item.audioUrl ?? widget.station.url;
     final pos = _positionNotifier.value;
     if (pos.inSeconds > 0) {
@@ -334,7 +340,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
   Widget _buildReactiveAlbumArt(Size size, bool isTablet) {
     return Consumer<PlaylistService>(
       builder: (_, playlist, __) {
-        final currentItem = playlist.currentItem;
+        final currentItem = widget.fromPlaylist ? playlist.currentItem : null;
 
         final displayTitle = currentItem?.title ?? widget.item.title;
         final displayEmoji = currentItem?.emoji ?? widget.item.emoji;
@@ -744,8 +750,8 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
   Widget _buildInfo(bool isTablet) {
     return Consumer<PlaylistService>(
       builder: (_, playlist, __) {
-        final hasPlaylist = playlist.hasPlaylist;
-        final currentItem = playlist.currentItem;
+        final hasPlaylist = widget.fromPlaylist && playlist.hasPlaylist;
+        final currentItem = hasPlaylist ? playlist.currentItem : null;
 
         final title = hasPlaylist && currentItem != null
             ? currentItem.title
@@ -1014,6 +1020,9 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
     return Consumer<PlaylistService>(
       builder: (_, playlist, __) {
         final coordinator = context.read<AudioCoordinator>();
+        final hasPlaylist = widget.fromPlaylist && playlist.hasPlaylist;
+        final canPrev = hasPlaylist && playlist.hasPrevious;
+        final canNext = hasPlaylist && playlist.hasNext;
 
         return Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -1044,7 +1053,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                   _ctrlBtn(
                     icon: Icons.skip_previous_rounded,
                     size: isTablet ? 42.0 : 36.0,
-                    onTap: playlist.hasPrevious
+                    onTap: canPrev
                         ? () async {
                       final prev = playlist.previous();
                       if (prev != null) {
@@ -1052,7 +1061,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                       }
                     }
                         : null,
-                    isDisabled: !playlist.hasPrevious,
+                    isDisabled: !canPrev,
                   ),
 
                   GestureDetector(
@@ -1102,7 +1111,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                   _ctrlBtn(
                     icon: Icons.skip_next_rounded,
                     size: isTablet ? 42.0 : 36.0,
-                    onTap: playlist.hasNext
+                    onTap: canNext
                         ? () async {
                       final next = playlist.next();
                       if (next != null) {
@@ -1110,7 +1119,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                       }
                     }
                         : null,
-                    isDisabled: !playlist.hasNext,
+                    isDisabled: !canNext,
                   ),
 
                   _ctrlBtn(
@@ -1136,7 +1145,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
               _buildToolsRow(playlist, isTablet),
 
               // â•گâ•گ ظ‚ط§ط¦ظ…ط© ط§ظ„طھظ„ط§ظˆط§طھ (ط¥ظ† ظˆط¬ط¯طھ) â•گâ•گ
-              if (playlist.hasPlaylist && playlist.totalItems > 1) ...[
+              if (hasPlaylist && playlist.totalItems > 1) ...[
                 const SizedBox(height: 16),
                 _buildPlaylistPreview(playlist, coordinator),
               ],
@@ -1185,26 +1194,27 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
   // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
 
   Widget _buildToolsRow(PlaylistService playlist, bool isTablet) {
+    final hasPlaylist = widget.fromPlaylist && playlist.hasPlaylist;
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       physics: const BouncingScrollPhysics(),
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Row(
         children: [
-          // ط±ط§ط¯ظٹظˆ
-          _toolBtn(
-            icon: Icons.radio_rounded,
-            label: playlist.isRadioMode
-                ? context.tr.radioRadioCheck
-                : context.tr.radioTypeRadio,
-            isActive: playlist.isRadioMode,
-            onTap: () => _openRadioModeSelector(),
-          ),
-
-          const SizedBox(width: 8),
+          if (hasPlaylist) ...[
+            _toolBtn(
+              icon: Icons.radio_rounded,
+              label: playlist.isRadioMode
+                  ? context.tr.radioRadioCheck
+                  : context.tr.radioTypeRadio,
+              isActive: playlist.isRadioMode,
+              onTap: () => _openRadioModeSelector(),
+            ),
+            const SizedBox(width: 8),
+          ],
 
           // ظ‚ط§ط¦ظ…ط© ط§ظ„طھط´ط؛ظٹظ„
-          if (playlist.hasPlaylist && playlist.totalItems > 1)
+          if (hasPlaylist && playlist.totalItems > 1)
             _toolBtn(
               icon: Icons.queue_music_rounded,
               label: context.tr.radioPlaylistCount(playlist.totalItems),
@@ -1212,7 +1222,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
               onTap: () => _openFullPlaylist(),
             ),
 
-          if (playlist.hasPlaylist && playlist.totalItems > 1)
+          if (hasPlaylist && playlist.totalItems > 1)
             const SizedBox(width: 8),
 
           // ط§ظ„ط³ط±ط¹ط©
@@ -2314,7 +2324,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
 
   void _shareCurrentTrack() {
     final playlist = context.read<PlaylistService>();
-    final current = playlist.currentItem;
+    final current = widget.fromPlaylist ? playlist.currentItem : null;
     final title = current?.title ?? widget.item.title;
     final subtitle = current?.subtitle ?? widget.item.subtitle;
 

@@ -1021,6 +1021,28 @@ Future<void> load() async {
   String get radioMuted => t('radioMuted');
   String get radioDownloadVideo => t('radioDownloadVideo');
   String get radioUnknown => t('radioUnknown');
+  String get radioStyleMurattal => t('radioStyleMurattal');
+  String get radioStyleMujawwad => t('radioStyleMujawwad');
+  String get radioYoutubeBadge => t('radioYoutubeBadge');
+  String get radioVideoBadge => t('radioVideoBadge');
+  String get radioAudioOnlyTab => t('radioAudioOnlyTab');
+  String get radioAudioVideoTab => t('radioAudioVideoTab');
+  String get radioOpenInYoutube => t('radioOpenInYoutube');
+  String get radioSurahsAndDownloads => t('radioSurahsAndDownloads');
+  String get radioStopAll => t('radioStopAll');
+  String get radioFavorite => t('radioFavorite');
+  String get radioDownloadsHubTitle => t('radioDownloadsHubTitle');
+  String get radioDownloadsSurahsTab => t('radioDownloadsSurahsTab');
+  String get radioDownloadsRecitationsTab => t('radioDownloadsRecitationsTab');
+  String get radioDownloadsVideosTab => t('radioDownloadsVideosTab');
+  String radioDownloadsTotalSummary(int count, String size) =>
+      t('radioDownloadsTotalSummary')
+          .replaceAll('{count}', '$count')
+          .replaceAll('{size}', size);
+  String get radioNoDownloadedSurahs => t('radioNoDownloadedSurahs');
+  String get radioNoDownloadedRecitations => t('radioNoDownloadedRecitations');
+  String get radioNoDownloadedVideos => t('radioNoDownloadedVideos');
+  String get radioDeleteVideoConfirm => t('radioDeleteVideoConfirm');
 
   // ═══ Salawat Reminder ═══
   String get previewSalawatFailed => t('previewSalawatFailed');

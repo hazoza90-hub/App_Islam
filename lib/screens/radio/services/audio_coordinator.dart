@@ -156,8 +156,12 @@ class AudioCoordinator extends ChangeNotifier {
       case ActivePlayer.online:
         final station = _onlineRadio.currentStation;
         if (station == null) return PlayerSnapshot.empty;
-        final canNavigate =
-            _usesPlaylist || RadioStationsData.byId(station.id) != null;
+        final isKnownRadio = RadioStationsData.byId(station.id) != null;
+        final canNavigate = _usesPlaylist || isKnownRadio;
+        final isLive =
+            !_usesPlaylist &&
+            !_onlineRadio.isCurrentSourceLocal &&
+            isKnownRadio;
         return PlayerSnapshot(
           hasActivePlayer: true,
           name: station.name,
@@ -168,6 +172,7 @@ class AudioCoordinator extends ChangeNotifier {
           isPlaying: _onlineRadio.isPlaying,
           isBuffering: _onlineRadio.isBuffering,
           isOnline: true,
+          isLiveStream: isLive,
           sourceKey: 'online',
           error: _onlineRadio.error,
           canGoNext: canNavigate,
@@ -230,6 +235,12 @@ class AudioCoordinator extends ChangeNotifier {
   bool get isCurrentlyPlaying => snapshot.isPlaying;
   bool get isCurrentlyBuffering => snapshot.isBuffering;
   DateTime? get sleepEndsAt => _sleepEndsAt;
+  IslamicRadioStation? get activeStation => switch (_activePlayer) {
+    ActivePlayer.online => _onlineRadio.currentStation,
+    ActivePlayer.offlineRadio => _offlineRadio.currentStation,
+    ActivePlayer.onlineSurah => _onlineSurah.currentStation,
+    ActivePlayer.none => null,
+  };
   Duration get position => switch (_activePlayer) {
     ActivePlayer.online => _onlineRadio.position,
     ActivePlayer.offlineRadio => _offlineRadio.position,
@@ -237,7 +248,8 @@ class AudioCoordinator extends ChangeNotifier {
     ActivePlayer.none => Duration.zero,
   };
   Duration get duration => switch (_activePlayer) {
-    ActivePlayer.online => _onlineRadio.duration,
+    ActivePlayer.online =>
+      snapshot.isLiveStream ? Duration.zero : _onlineRadio.duration,
     ActivePlayer.offlineRadio => _offlineRadio.duration,
     ActivePlayer.onlineSurah => _onlineSurah.duration,
     ActivePlayer.none => Duration.zero,

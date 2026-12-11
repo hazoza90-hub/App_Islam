@@ -10,6 +10,7 @@ class PlayerSnapshot {
   final bool isPlaying;
   final bool isBuffering;
   final bool isOnline;
+  final bool isLiveStream;
   final String sourceKey;
   final String? error;
   final bool canGoNext;
@@ -25,6 +26,7 @@ class PlayerSnapshot {
     required this.isPlaying,
     required this.isBuffering,
     required this.isOnline,
+    this.isLiveStream = false,
     required this.sourceKey,
     this.error,
     this.canGoNext = false,
@@ -41,6 +43,7 @@ class PlayerSnapshot {
     isPlaying: false,
     isBuffering: false,
     isOnline: false,
+    isLiveStream: false,
     sourceKey: 'none',
     error: null,
   );
@@ -57,6 +60,7 @@ class PlayerSnapshot {
         other.isPlaying == isPlaying &&
         other.isBuffering == isBuffering &&
         other.isOnline == isOnline &&
+        other.isLiveStream == isLiveStream &&
         other.sourceKey == sourceKey &&
         other.error == error &&
         other.canGoNext == canGoNext &&
@@ -74,6 +78,7 @@ class PlayerSnapshot {
     isPlaying,
     isBuffering,
     isOnline,
+    isLiveStream,
     sourceKey,
     error,
     canGoNext,

@@ -316,10 +316,36 @@ class RecitationCategoriesData {
       '.shorts.json',
     ]) {
       if (baseName.endsWith(suffix)) {
-        return baseName.substring(0, baseName.length - suffix.length);
+        return canonicalCategoryId(
+          baseName.substring(0, baseName.length - suffix.length),
+        );
       }
     }
-    return baseName.replaceAll('.json', '');
+    return canonicalCategoryId(baseName.replaceAll('.json', ''));
+  }
+
+  static const Map<String, String> _categoryIdAliases = {
+    'haythem_talaat': 'haytham_talaat',
+  };
+
+  @visibleForTesting
+  static String canonicalCategoryId(String rawId) {
+    final trimmed = rawId.trim();
+    return _categoryIdAliases[trimmed] ?? trimmed;
+  }
+
+  static RecitationCategory _withCanonicalId(RecitationCategory cat) {
+    final canonical = canonicalCategoryId(cat.id);
+    if (canonical == cat.id) return cat;
+    return RecitationCategory(
+      id: canonical,
+      title: cat.title,
+      emoji: cat.emoji,
+      description: cat.description,
+      gradientColors: cat.gradientColors,
+      imageUrl: cat.imageUrl,
+      items: cat.items,
+    );
   }
 
   static bool _isYouTubeJsonFile(String fileName) {
@@ -473,12 +499,14 @@ class RecitationCategoriesData {
     final cats = <RecitationCategory>[];
     try {
       if (decoded is Map<String, dynamic>) {
-        cats.add(RecitationCategory.fromJson(decoded));
+        cats.add(_withCanonicalId(RecitationCategory.fromJson(decoded)));
       } else if (decoded is List) {
         for (final item in decoded) {
           if (item is Map) {
             cats.add(
-              RecitationCategory.fromJson(Map<String, dynamic>.from(item)),
+              _withCanonicalId(
+                RecitationCategory.fromJson(Map<String, dynamic>.from(item)),
+              ),
             );
           }
         }
@@ -979,10 +1007,12 @@ class RecitationCategoriesData {
     return m?.group(1) ?? '';
   }
 
-  static String _flatYouTubeItemKey(RecitationItem item) {
-    final id = _videoIdFromUrl(item.videoUrl ?? item.audioUrl ?? '');
-    if (id.isNotEmpty) return 'yt:$id';
-    return 'title:${item.title}';
+  static String _subItemDedupeKey(RecitationSubItem item) {
+    final id = _videoIdFromUrl(item.bestPlayUrl);
+    if (id.isNotEmpty) return 'id:$id';
+    final url = item.bestPlayUrl.trim();
+    if (url.isNotEmpty) return 'url:$url';
+    return 'title:${item.title.trim()}';
   }
 
   /// يدمج subItems من group قديم مع group جديد (للحفاظ على التراكم)
@@ -991,37 +1021,12 @@ class RecitationCategoriesData {
     required List<RecitationSubItem> oldSubItems,
     required List<RecitationSubItem> newSubItems,
   }) {
-    final oldIds =
-        oldSubItems
-            .map((s) => _videoIdFromUrl(s.bestPlayUrl))
-            .where((id) => id.isNotEmpty)
-            .toList();
-    final newIds =
-        newSubItems
-            .map((s) => _videoIdFromUrl(s.bestPlayUrl))
-            .where((id) => id.isNotEmpty)
-            .toList();
-    final mergedIds = mergeYouTubeItems(
-      oldVideoIds: oldIds,
-      newVideoIds: newIds,
-    );
-    final newIdsSet = newIds.toSet();
+    final seen = <String>{};
     final result = <RecitationSubItem>[];
-    for (final id in mergedIds) {
-      if (newIdsSet.contains(id)) {
-        result.add(
-          newSubItems.firstWhere(
-            (s) => _videoIdFromUrl(s.bestPlayUrl) == id,
-            orElse: () => newSubItems.first,
-          ),
-        );
-      } else {
-        result.add(
-          oldSubItems.firstWhere(
-            (s) => _videoIdFromUrl(s.bestPlayUrl) == id,
-            orElse: () => oldSubItems.first,
-          ),
-        );
+    for (final s in [...newSubItems, ...oldSubItems]) {
+      final key = _subItemDedupeKey(s);
+      if (seen.add(key)) {
+        result.add(s);
       }
     }
     return result;
@@ -1050,6 +1055,115 @@ class RecitationCategoriesData {
     return result;
   }
 
+  static String _bucketForYouTubeFlatItem(
+    RecitationItem item, {
+    String? sourceCacheFileName,
+  }) {
+    final src = (sourceCacheFileName ?? '').toLowerCase();
+    if (src.endsWith('.live.json')) return 'live';
+    if (src.endsWith('.shorts.json')) return 'shorts';
+    if (src.endsWith('.videos.json')) return 'videos';
+    return classifyBucketByMetadata(title: item.title);
+  }
+
+  static List<RecitationItem> _foldFlatYouTubeItemsIntoGroups(
+    List<RecitationItem> items, {
+    required String channelTitle,
+    String? sourceCacheFileName,
+  }) {
+    final groups = <RecitationItem>[];
+    final liveSubs = <RecitationSubItem>[];
+    final videoSubs = <RecitationSubItem>[];
+    final shortsSubs = <RecitationSubItem>[];
+
+    for (final item in items) {
+      if (item.hasSubItems) {
+        groups.add(item);
+        continue;
+      }
+      if (!_isYouTubeGroupItem(item)) continue;
+
+      final bucket = _bucketForYouTubeFlatItem(
+        item,
+        sourceCacheFileName: sourceCacheFileName,
+      );
+      final emoji = switch (bucket) {
+        'live' => '🔴',
+        'shorts' => '📱',
+        _ => '🎙️',
+      };
+      final rawUrl = item.videoUrl ?? item.audioUrl ?? '';
+      final sub = RecitationSubItem(
+        title: item.title,
+        subtitle: item.subtitle.isNotEmpty ? item.subtitle : 'يوتيوب',
+        emoji: emoji,
+        audioUrl: '',
+        imageUrl: item.imageUrl,
+        isLive: bucket == 'live',
+        videoUrl: rawUrl,
+        videoSource: VideoSource.youtube,
+        mediaType: MediaType.video,
+      );
+      switch (bucket) {
+        case 'live':
+          liveSubs.add(sub);
+          break;
+        case 'shorts':
+          shortsSubs.add(sub);
+          break;
+        default:
+          videoSubs.add(sub);
+          break;
+      }
+    }
+
+    void mergeOrAddBucket(String emoji, String title, List<RecitationSubItem> subs) {
+      if (subs.isEmpty) return;
+      final existingIdx = groups.indexWhere((g) => g.emoji == emoji);
+      if (existingIdx >= 0) {
+        final existingGroup = groups[existingIdx];
+        groups[existingIdx] = RecitationItem(
+          title: existingGroup.title,
+          subtitle: existingGroup.subtitle,
+          emoji: existingGroup.emoji,
+          imageUrl: existingGroup.imageUrl,
+          imageAsset: existingGroup.imageAsset,
+          station: existingGroup.station,
+          audioUrl: '',
+          playlistUrl: existingGroup.playlistUrl,
+          videoUrl: existingGroup.videoUrl,
+          videoSource: existingGroup.videoSource,
+          mediaType: MediaType.video,
+          subItems: _mergeGroupSubItems(
+            oldSubItems: existingGroup.subItems ?? const [],
+            newSubItems: subs,
+          ),
+          subSections: existingGroup.subSections,
+        );
+      } else {
+        groups.add(
+          RecitationItem(
+            title: title,
+            subtitle: 'يوتيوب',
+            emoji: emoji,
+            imageUrl: '',
+            audioUrl: '',
+            mediaType: MediaType.video,
+            subItems: _mergeGroupSubItems(
+              oldSubItems: const [],
+              newSubItems: subs,
+            ),
+          ),
+        );
+      }
+    }
+
+    mergeOrAddBucket('🎙️', 'فيديوهات $channelTitle', videoSubs);
+    mergeOrAddBucket('📱', 'شورتس — $channelTitle', shortsSubs);
+    mergeOrAddBucket('🔴', 'بثوث مباشرة — $channelTitle', liveSubs);
+    return groups;
+  }
+
   // ══════════════════════════════════════════════════════
   // YouTube sync — يقرأ ملفات YouTube من Hugging Face مع دعم ETag 304
   // ويدمجها مع الكاتيغوري الموجودة (نفس الـ id) بدلاً من استبدالها
@@ -1058,76 +1172,70 @@ class RecitationCategoriesData {
     RecitationCategory youTubeCat, {
     String? sourceCacheFileName,
   }) async {
-    final idx = _liveList.indexWhere((c) => c.id == youTubeCat.id);
+    final normalizedCat = _withCanonicalId(youTubeCat);
+    final incomingGroups = _foldFlatYouTubeItemsIntoGroups(
+      normalizedCat.items,
+      channelTitle: normalizedCat.title,
+      sourceCacheFileName: sourceCacheFileName,
+    );
+
+    final idx = _liveList.indexWhere((c) => c.id == normalizedCat.id);
     if (idx < 0) {
-      _liveList.add(youTubeCat);
+      final preparedCat = RecitationCategory(
+        id: normalizedCat.id,
+        title: normalizedCat.title,
+        emoji: normalizedCat.emoji,
+        description: normalizedCat.description,
+        gradientColors: normalizedCat.gradientColors,
+        imageUrl: normalizedCat.imageUrl,
+        items: _orderAndDedupeYouTubeGroups(incomingGroups),
+      );
+      _liveList.add(preparedCat);
       _trimIfNeeded();
-      await _cacheYouTubeCategory(youTubeCat.id);
+      await _cacheYouTubeCategory(preparedCat.id);
     } else {
       final existing = _liveList[idx];
       final nonYouTubeItems =
           existing.items.where((i) => !_isYouTubeGroupItem(i)).toList();
-      final existingYouTubeItems =
+      final existingYouTubeRaw =
           existing.items.where((i) => _isYouTubeGroupItem(i)).toList();
+      final existingGroups = _foldFlatYouTubeItemsIntoGroups(
+        existingYouTubeRaw,
+        channelTitle: existing.title,
+      );
 
-      final existingGroups =
-          existingYouTubeItems.where((i) => i.hasSubItems).toList();
-      final existingFlatItems =
-          existingYouTubeItems.where((i) => !i.hasSubItems).toList();
+      final mergedByEmoji = <String, RecitationItem>{};
+      for (final oldGroup in existingGroups) {
+        mergedByEmoji[oldGroup.emoji] = oldGroup;
+      }
 
-      final incomingGroups =
-          youTubeCat.items.where((i) => i.hasSubItems).toList();
-      final incomingFlatItems =
-          youTubeCat.items.where((i) => !i.hasSubItems).toList();
-
-      final mergedGroups = <RecitationItem>[];
       for (final newGroup in incomingGroups) {
-        final matchedOldIndex = existingGroups.indexWhere(
-          (g) => g.emoji == newGroup.emoji,
-        );
-        final oldGroup =
-            matchedOldIndex >= 0 ? existingGroups[matchedOldIndex] : null;
+        final oldGroup = mergedByEmoji[newGroup.emoji];
         final mergedSubs = _mergeGroupSubItems(
           oldSubItems: oldGroup?.subItems ?? const [],
           newSubItems: newGroup.subItems ?? const [],
         );
-        mergedGroups.add(
-          RecitationItem(
-            title: newGroup.title,
-            subtitle: newGroup.subtitle,
-            emoji: newGroup.emoji,
-            imageUrl: newGroup.imageUrl ?? oldGroup?.imageUrl,
-            imageAsset: newGroup.imageAsset ?? oldGroup?.imageAsset,
-            station: newGroup.station ?? oldGroup?.station,
-            audioUrl: newGroup.audioUrl ?? oldGroup?.audioUrl,
-            playlistUrl: newGroup.playlistUrl ?? oldGroup?.playlistUrl,
-            videoUrl: newGroup.videoUrl ?? oldGroup?.videoUrl,
-            videoSource: newGroup.videoSource ?? oldGroup?.videoSource,
-            mediaType: newGroup.mediaType,
-            subItems: mergedSubs,
-            subSections: newGroup.subSections ?? oldGroup?.subSections,
-          ),
+        mergedByEmoji[newGroup.emoji] = RecitationItem(
+          title: newGroup.title,
+          subtitle: newGroup.subtitle,
+          emoji: newGroup.emoji,
+          imageUrl: newGroup.imageUrl ?? oldGroup?.imageUrl,
+          imageAsset: newGroup.imageAsset ?? oldGroup?.imageAsset,
+          station: newGroup.station ?? oldGroup?.station,
+          audioUrl: null,
+          playlistUrl: newGroup.playlistUrl ?? oldGroup?.playlistUrl,
+          videoUrl: newGroup.videoUrl ?? oldGroup?.videoUrl,
+          videoSource: newGroup.videoSource ?? oldGroup?.videoSource,
+          mediaType: newGroup.mediaType,
+          subItems: mergedSubs,
+          subSections: newGroup.subSections ?? oldGroup?.subSections,
         );
       }
-      // احتفظ بمجموعات يوتيوب القديمة التي ليس لها نظير في الجديد
-      for (final oldGroup in existingGroups) {
-        final hasMatch = incomingGroups.any((g) => g.emoji == oldGroup.emoji);
-        if (!hasMatch) mergedGroups.add(oldGroup);
-      }
 
-      // دمج العناصر المسطّحة بدون تكرار وبكامل حقولها (حتى لا تمسح .videos.json عناصر .live.json/.shorts.json)
-      final seenFlatKeys = <String>{};
-      final mergedFlatItems = <RecitationItem>[];
-      for (final flatItem in [...incomingFlatItems, ...existingFlatItems]) {
-        final key = _flatYouTubeItemKey(flatItem);
-        if (seenFlatKeys.add(key)) {
-          mergedFlatItems.add(flatItem);
-        }
-      }
+      final orderedGroups = _orderAndDedupeYouTubeGroups(mergedByEmoji.values);
 
       final combined = <RecitationItem>[
-        ...mergedGroups,
-        ...mergedFlatItems,
+        ...orderedGroups,
         ...nonYouTubeItems,
       ];
       _liveList[idx] = RecitationCategory(
@@ -1136,7 +1244,7 @@ class RecitationCategoriesData {
         emoji: existing.emoji,
         description: existing.description,
         gradientColors: existing.gradientColors,
-        imageUrl: existing.imageUrl,
+        imageUrl: existing.imageUrl ?? normalizedCat.imageUrl,
         items: combined,
       );
       await _cacheYouTubeCategory(existing.id);
@@ -1152,6 +1260,67 @@ class RecitationCategoriesData {
     if (!_streamController.isClosed) {
       _streamController.add(List.unmodifiable(_liveList));
     }
+  }
+
+  /// إزالة التكرار عبر المجلدات القياسية (مع أولوية البث المباشر والشورتس) ثم ترتيب العرض
+  static List<RecitationItem> _orderAndDedupeYouTubeGroups(
+    Iterable<RecitationItem> groups,
+  ) {
+    final byEmoji = <String, RecitationItem>{};
+    for (final g in groups) {
+      byEmoji[g.emoji] = g;
+    }
+
+    const dedupePriority = ['🔴', '📱', '🎙️'];
+    final seenAcrossChannel = <String>{};
+    final dedupedByEmoji = <String, RecitationItem>{};
+
+    void processGroup(RecitationItem group) {
+      final subs = group.subItems;
+      if (subs == null) {
+        dedupedByEmoji[group.emoji] = group;
+        return;
+      }
+      final filteredSubs = <RecitationSubItem>[];
+      for (final s in subs) {
+        if (seenAcrossChannel.add(_subItemDedupeKey(s))) {
+          filteredSubs.add(s);
+        }
+      }
+      if (filteredSubs.isEmpty && subs.isNotEmpty) return;
+      dedupedByEmoji[group.emoji] = RecitationItem(
+        title: group.title,
+        subtitle: group.subtitle,
+        emoji: group.emoji,
+        imageUrl: group.imageUrl,
+        imageAsset: group.imageAsset,
+        station: group.station,
+        audioUrl: group.audioUrl,
+        playlistUrl: group.playlistUrl,
+        videoUrl: group.videoUrl,
+        videoSource: group.videoSource,
+        mediaType: group.mediaType,
+        subItems: filteredSubs,
+        subSections: group.subSections,
+      );
+    }
+
+    for (final emoji in dedupePriority) {
+      final g = byEmoji.remove(emoji);
+      if (g != null) processGroup(g);
+    }
+    for (final g in byEmoji.values) {
+      processGroup(g);
+    }
+
+    const canonicalOrder = ['🎙️', '📱', '🔴'];
+    final ordered = <RecitationItem>[];
+    for (final emoji in canonicalOrder) {
+      final g = dedupedByEmoji.remove(emoji);
+      if (g != null) ordered.add(g);
+    }
+    ordered.addAll(dedupedByEmoji.values);
+    return ordered;
   }
 
   @visibleForTesting
@@ -1338,7 +1507,9 @@ class RecitationCategoriesData {
       for (final raw in channels) {
         if (raw is! Map) continue;
         final ch = Map<String, dynamic>.from(raw);
-        final categoryId = ch['categoryId']?.toString() ?? '';
+        final categoryId = canonicalCategoryId(
+          ch['categoryId']?.toString() ?? '',
+        );
         final channelId = ch['channelId']?.toString() ?? '';
         final channelName = ch['channelName']?.toString() ?? categoryId;
 

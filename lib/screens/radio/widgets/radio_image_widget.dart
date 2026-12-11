@@ -13,6 +13,7 @@ class RadioImageWidget extends StatelessWidget {
   final BorderRadius? borderRadius;
   final bool isActive;
   final BoxFit fit;
+  final AlignmentGeometry alignment;
 
   const RadioImageWidget({
     super.key,
@@ -24,6 +25,7 @@ class RadioImageWidget extends StatelessWidget {
     this.borderRadius,
     this.isActive = false,
     this.fit = BoxFit.cover,
+    this.alignment = Alignment.center,
   });
 
   @override
@@ -32,6 +34,7 @@ class RadioImageWidget extends StatelessWidget {
       imageUrl: imageUrl,
       imageAsset: imageAsset,
       fit: fit,
+      alignment: alignment,
       placeholder: _fallback(),
       errorWidget: _fallback(),
     );

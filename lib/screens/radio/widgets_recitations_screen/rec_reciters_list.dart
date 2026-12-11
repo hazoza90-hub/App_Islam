@@ -19,6 +19,7 @@ import 'package:islamic_app/screens/radio/widgets_recitations_screen/theme/rec_s
 import 'package:provider/provider.dart';
 import '../helpers/playback_helper.dart';
 import '../services/Radio_Intillegence.dart';
+import '../video/helpers/video_launcher.dart';
 import '../widgets/cached_image_widget.dart';
 import 'duration_text.dart';
 import 'services/item_download_service.dart';
@@ -131,6 +132,27 @@ class RecRecitersList extends StatelessWidget {
       return;
     }
 
+    if (item.isYouTube || item.isVideoOnly) {
+      final sub = RecitationSubItem(
+        title: item.title,
+        subtitle: item.subtitle,
+        emoji: item.emoji,
+        audioUrl: '',
+        imageUrl: item.imageUrl,
+        videoUrl: item.videoUrl,
+        videoSource:
+            item.videoSource ??
+            (item.isYouTube ? VideoSource.youtube : VideoSource.direct),
+        mediaType: MediaType.video,
+      );
+      VideoLauncher.openSingle(
+        context: context,
+        item: sub,
+        primary: primary,
+      );
+      return;
+    }
+
     final downloadService = context.read<ItemDownloadService>();
 
     PlaybackHelper.playAuto(
@@ -175,7 +197,9 @@ class _UnifiedItem extends StatelessWidget {
   });
 
   bool get _isStation => item.station != null;
-  bool get _hasAudio => item.audioUrl != null && item.audioUrl!.isNotEmpty;
+  bool get _hasAudio => item.hasPlayableAudio;
+  bool get _isVideoItem =>
+      !item.hasSubItems && (item.isYouTube || item.isVideoOnly);
 
   @override
   Widget build(BuildContext context) {
@@ -272,6 +296,7 @@ class _UnifiedItem extends StatelessWidget {
         child: CachedImageWidget(
           imageUrl: item.imageUrl,
           fit: BoxFit.cover,
+          alignment: const Alignment(0, -0.55),
           errorWidget: _buildFallback(),
         ),
       );
@@ -282,6 +307,7 @@ class _UnifiedItem extends StatelessWidget {
         child: CachedImageWidget(
           imageAsset: item.imageAsset,
           fit: BoxFit.cover,
+          alignment: const Alignment(0, -0.55),
           errorWidget: _buildFallback(),
         ),
       );
@@ -351,7 +377,20 @@ class _UnifiedItem extends StatelessWidget {
               fontWeight: FontWeight.w600,
             ),
           )
-        else if (!_isStation && _hasAudio)
+        else if (!_isStation && _isVideoItem)
+          Text(
+            item.isYouTube
+                ? context.tr.radioYoutubeBadge
+                : context.tr.radioVideoBadge,
+            style: GoogleFonts.cairo(
+              fontSize: 10,
+              color: Colors.redAccent,
+              fontWeight: FontWeight.w700,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          )
+        else if (!_isStation && !item.hasSubItems && _hasAudio)
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -382,7 +421,7 @@ class _UnifiedItem extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
             ),
 
-        if (!_isStation && _hasAudio) ...[
+        if (!_isStation && !item.hasSubItems && _hasAudio) ...[
           const SizedBox(height: 3),
           Row(
             mainAxisSize: MainAxisSize.min,
@@ -465,6 +504,65 @@ class _UnifiedItem extends StatelessWidget {
       );
     }
 
+    if (item.hasSubItems) {
+      final hasYtVideos = item.videoSubItems.any((v) => v.isYouTube);
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: (hasYtVideos ? Colors.redAccent : primary)
+                  .withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: (hasYtVideos ? Colors.redAccent : primary)
+                    .withValues(alpha: 0.28),
+              ),
+            ),
+            child: Text(
+              hasYtVideos
+                  ? context.tr.radioVideosCount(item.subItemsCount)
+                  : context.tr.radioItemsCount(item.subItemsCount),
+              style: GoogleFonts.cairo(
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                color: hasYtVideos ? Colors.redAccent : primary,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            width: RecSizes.reciterArrowSize,
+            height: RecSizes.reciterArrowSize,
+            decoration: RecShapes.reciterArrow(primary),
+            child: Icon(
+              Icons.arrow_forward_ios_rounded,
+              size: 13,
+              color: primary,
+            ),
+          ),
+        ],
+      );
+    }
+
+    if (_isVideoItem) {
+      return Container(
+        width: RecSizes.reciterArrowSize,
+        height: RecSizes.reciterArrowSize,
+        decoration: BoxDecoration(
+          color: Colors.redAccent.withValues(alpha: 0.14),
+          shape: BoxShape.circle,
+          border: Border.all(color: Colors.redAccent.withValues(alpha: 0.35)),
+        ),
+        child: const Icon(
+          Icons.play_arrow_rounded,
+          size: 18,
+          color: Colors.redAccent,
+        ),
+      );
+    }
+
     // ══ الأقسام الأخرى: زر تحميل + زر تشغيل ══
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -495,9 +593,7 @@ class _UnifiedItem extends StatelessWidget {
             ),
           ),
           child: Icon(
-            _hasAudio
-                ? Icons.play_arrow_rounded
-                : Icons.lock_outline_rounded,
+            _hasAudio ? Icons.play_arrow_rounded : Icons.open_in_new_rounded,
             size: 16,
             color: _hasAudio ? primary : RecColors.textHint(context),
           ),

@@ -36,6 +36,8 @@ class ItemDownloadService extends ChangeNotifier {
   // خريطة حالات التحميل - المفتاح هو id العنصر
   final Map<String, DownloadableItemInfo> _downloads = {};
   final Map<String, String> _itemUrls = {};
+  final Map<String, String> _itemTitles = {};
+  final Map<String, String> _itemSubtitles = {};
   final Map<String, bool> _cancelFlags = {};
   final Map<String, http.Client> _activeClients = {};
   Future<void> _prefsChain = Future<void>.value();
@@ -277,8 +279,16 @@ class ItemDownloadService extends ChangeNotifier {
       if (item.audioUrl != null) {
         _itemUrls[itemId] = item.audioUrl!;
       }
+      _itemTitles[itemId] = item.title;
+      _itemSubtitles[itemId] = item.subtitle;
 
-      await _saveDownload(itemId, file.path, audioUrl: item.audioUrl);
+      await _saveDownload(
+        itemId,
+        file.path,
+        audioUrl: item.audioUrl,
+        title: item.title,
+        subtitle: item.subtitle,
+      );
       _notifyRadioOnSurahDownloaded(item.audioUrl, file.path);
       notifyListeners();
     } on _ItemDownloadCancelledException {
@@ -410,6 +420,8 @@ class ItemDownloadService extends ChangeNotifier {
       for (final key in keys) {
         final path = prefs.getString('item_path_$key');
         final savedUrl = prefs.getString('item_url_$key');
+        final savedTitle = prefs.getString('item_title_$key');
+        final savedSubtitle = prefs.getString('item_subtitle_$key');
 
         if (path != null) {
           final file = File(path);
@@ -425,10 +437,18 @@ class ItemDownloadService extends ChangeNotifier {
               _itemUrls[key] = savedUrl;
               _notifyRadioOnSurahDownloaded(savedUrl, path);
             }
+            if (savedTitle != null && savedTitle.isNotEmpty) {
+              _itemTitles[key] = savedTitle;
+            }
+            if (savedSubtitle != null && savedSubtitle.isNotEmpty) {
+              _itemSubtitles[key] = savedSubtitle;
+            }
           } else {
             pruned = true;
             await prefs.remove('item_path_$key');
             await prefs.remove('item_url_$key');
+            await prefs.remove('item_title_$key');
+            await prefs.remove('item_subtitle_$key');
           }
         } else {
           pruned = true;
@@ -458,6 +478,8 @@ class ItemDownloadService extends ChangeNotifier {
     String itemId,
     String path, {
     String? audioUrl,
+    String? title,
+    String? subtitle,
   }) {
     return _enqueuePrefs(() async {
       final prefs = await SharedPreferences.getInstance();
@@ -470,18 +492,73 @@ class ItemDownloadService extends ChangeNotifier {
       if (audioUrl != null && audioUrl.isNotEmpty) {
         await prefs.setString('item_url_$itemId', audioUrl);
       }
+      if (title != null && title.isNotEmpty) {
+        await prefs.setString('item_title_$itemId', title);
+      }
+      if (subtitle != null && subtitle.isNotEmpty) {
+        await prefs.setString('item_subtitle_$itemId', subtitle);
+      }
       await prefs.setStringList('item_downloads_keys', keys);
     });
   }
 
   Future<void> _removeDownload(String itemId) {
+    _itemTitles.remove(itemId);
+    _itemSubtitles.remove(itemId);
     return _enqueuePrefs(() async {
       final prefs = await SharedPreferences.getInstance();
       final keys = _currentDownloadedKeys();
       await prefs.setStringList('item_downloads_keys', keys);
       await prefs.remove('item_path_$itemId');
       await prefs.remove('item_url_$itemId');
+      await prefs.remove('item_title_$itemId');
+      await prefs.remove('item_subtitle_$itemId');
     });
+  }
+
+  bool isSurahMirroredUrl(String? url) => _matchStationSurah(url) != null;
+
+  List<
+    ({
+      String itemId,
+      String localPath,
+      String title,
+      String subtitle,
+      String? audioUrl,
+    })
+  >
+  get downloadedItems {
+    final items =
+        <
+          ({
+            String itemId,
+            String localPath,
+            String title,
+            String subtitle,
+            String? audioUrl,
+          })
+        >[];
+    for (final entry in _downloads.entries) {
+      final info = entry.value;
+      if (info.status != ItemDownloadStatus.downloaded ||
+          info.localPath == null) {
+        continue;
+      }
+      final url = _itemUrls[entry.key];
+      final rawFile = info.localPath!.split(Platform.pathSeparator).last.split('/').last;
+      final fallbackTitle = rawFile
+          .replaceAll(RegExp(r'\.mp3$', caseSensitive: false), '')
+          .replaceAll('_', ' ')
+          .trim();
+      items.add((
+        itemId: entry.key,
+        localPath: info.localPath!,
+        title: _itemTitles[entry.key] ?? (fallbackTitle.isNotEmpty ? fallbackTitle : entry.key),
+        subtitle: _itemSubtitles[entry.key] ?? '',
+        audioUrl: url,
+      ));
+    }
+    return items;
   }
 
   void notifyBatchChanged() => notifyListeners();

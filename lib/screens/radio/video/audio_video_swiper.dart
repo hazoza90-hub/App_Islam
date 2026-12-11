@@ -235,35 +235,51 @@ class _AudioVideoSwiperState extends State<AudioVideoSwiper>
 
     return Column(
       children: [
-        // âœ… ظ…ط¤ط´ط± ط§ظ„طµظپط­ط©
-        Container(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              _TabBtn(
-                label: context.tr.radioAudioTabPill,
-                isActive: _currentPage == 0,
-                primary: widget.primary,
-                isDark: isDark,
-                onTap: () => _pageController.animateToPage(0,
-                    duration: const Duration(milliseconds: 300),
-                    curve: Curves.easeInOut),
+        // ✅ مؤشر التبديل السريع بين الصوت فقط والصوت والصورة
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.08)
+                  : Colors.black.withValues(alpha: 0.05),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(
+                color: widget.primary.withValues(alpha: 0.2),
               ),
-              const SizedBox(width: 8),
-              _TabBtn(
-                label: _videoLoading
-                    ? context.tr.radioVideoPreparingPill
-                    : context.tr.radioVideoTabPill,
-                isActive: _currentPage == 1,
-                primary: widget.primary,
-                isDark: isDark,
-                showDot: _videoReady && _currentPage != 1,
-                onTap: () => _pageController.animateToPage(1,
-                    duration: const Duration(milliseconds: 300),
-                    curve: Curves.easeInOut),
-              ),
-            ],
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _TabBtn(
+                  label: context.tr.radioAudioOnlyTab,
+                  isActive: _currentPage == 0,
+                  primary: widget.primary,
+                  isDark: isDark,
+                  onTap: () => _pageController.animateToPage(
+                    0,
+                    duration: const Duration(milliseconds: 280),
+                    curve: Curves.easeInOut,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                _TabBtn(
+                  label: _videoLoading
+                      ? context.tr.radioVideoPreparingPill
+                      : context.tr.radioAudioVideoTab,
+                  isActive: _currentPage == 1,
+                  primary: widget.primary,
+                  isDark: isDark,
+                  showDot: _videoReady && _currentPage != 1,
+                  onTap: () => _pageController.animateToPage(
+                    1,
+                    duration: const Duration(milliseconds: 280),
+                    curve: Curves.easeInOut,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
 

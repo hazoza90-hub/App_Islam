@@ -57,6 +57,37 @@ class RadioIntillegence extends ChangeNotifier {
     return !(url.startsWith('http://') || url.startsWith('https://'));
   }
 
+  bool get isCurrentSourceLocal => _isCurrentSourceLocal;
+
+  bool get isLiveRadioStream =>
+      _currentStation != null &&
+      !_isCurrentSourceLocal &&
+      RadioStationsData.byId(_currentStation!.id) != null;
+
+  void _applyDurationUpdate(Duration? duration) {
+    if (duration == null || isLiveRadioStream) {
+      if (_duration != Duration.zero) {
+        _duration = Duration.zero;
+        notifyListeners();
+      }
+      return;
+    }
+    _duration = duration;
+    notifyListeners();
+  }
+
+  @visibleForTesting
+  void setStationForTest(IslamicRadioStation? station) {
+    _currentStation = station;
+    _duration = Duration.zero;
+    _position = Duration.zero;
+  }
+
+  @visibleForTesting
+  void handleDurationUpdateForTest(Duration? duration) {
+    _applyDurationUpdate(duration);
+  }
+
   // ══ تهيئة ══
   Future<void> init() async {
     if (_initialized) return;
@@ -101,9 +132,7 @@ class RadioIntillegence extends ChangeNotifier {
       }
     });
     _player.durationStream.listen((duration) {
-      if (duration == null) return;
-      _duration = duration;
-      notifyListeners();
+      _applyDurationUpdate(duration);
     });
 
     _player.processingStateStream.listen((state) {
@@ -125,6 +154,8 @@ class RadioIntillegence extends ChangeNotifier {
     final reqId = ++_playRequestId;
     try {
       _error = null;
+      _duration = Duration.zero;
+      _position = Duration.zero;
       _isLoading = true;
       _isBuffering = true;
       _currentStation = station;
@@ -291,6 +322,8 @@ class RadioIntillegence extends ChangeNotifier {
     final reqId = ++_playRequestId;
     try {
       _error = null;
+      _duration = Duration.zero;
+      _position = Duration.zero;
       _isLoading = true;
       _isBuffering = false;
       _currentStation = station;

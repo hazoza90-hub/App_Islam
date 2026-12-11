@@ -11,6 +11,7 @@ class PlayerImageWidget extends StatelessWidget {
   final Color primary;
   final bool isPlaying;
   final AnimationController equalizerController;
+  final AlignmentGeometry alignment;
 
   const PlayerImageWidget({
     super.key,
@@ -20,6 +21,7 @@ class PlayerImageWidget extends StatelessWidget {
     required this.primary,
     required this.isPlaying,
     required this.equalizerController,
+    this.alignment = Alignment.center,
   });
 
   @override
@@ -34,6 +36,7 @@ class PlayerImageWidget extends StatelessWidget {
             primary: primary,
             size: 46,
             fit: BoxFit.cover,
+            alignment: alignment,
             isActive: isPlaying,
           ),
         ),

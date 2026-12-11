@@ -84,18 +84,25 @@ void main() {
       expect(categories.length, 1);
 
       final merged = categories.first;
-      // 2 من .live.json + 2 جديدة من .videos.json (مع إزالة التكرار liveId002) = 4
-      expect(merged.items.length, 4);
+      // العناصر المسطحة تُطوى داخل المجلدات القياسية (فيديوهات 🎙️ + بث مباشر 🔴) بدون عناصر مبعثرة
+      expect(merged.items.every((item) => item.hasSubItems), isTrue);
+      expect(merged.items.map((e) => e.emoji).toList(), equals(['🎙️', '🔴']));
 
-      for (final item in merged.items) {
-        expect(item.videoUrl, isNotNull);
-        expect(item.videoUrl, isNotEmpty);
-        expect(item.videoSource, VideoSource.youtube);
-        expect(item.mediaType, MediaType.video);
+      final allSubItems =
+          merged.items.expand((group) => group.subItems ?? const []).toList();
+      // 2 من .live.json + 2 جديدة من .videos.json (مع إزالة التكرار liveId002) = 4
+      expect(allSubItems.length, 4);
+
+      for (final sub in allSubItems) {
+        expect(sub.videoUrl, isNotNull);
+        expect(sub.videoUrl, isNotEmpty);
+        expect(sub.videoSource, VideoSource.youtube);
+        expect(sub.mediaType, MediaType.video);
+        expect(sub.hasPlayableAudio, isFalse);
       }
 
       expect(
-        merged.items.map((e) => e.videoUrl).toSet(),
+        allSubItems.map((e) => e.videoUrl).toSet(),
         equals({
           'https://www.youtube.com/watch?v=liveId001',
           'https://www.youtube.com/watch?v=liveId002',
@@ -105,6 +112,67 @@ void main() {
       );
     },
   );
+
+  test('normalizes duplicate channel ID aliases like haythem_talaat', () async {
+    expect(
+      RecitationCategoriesData.canonicalCategoryId('haythem_talaat'),
+      'haytham_talaat',
+    );
+    expect(
+      RecitationCategoriesData.canonicalCategoryId('haytham_talaat'),
+      'haytham_talaat',
+    );
+
+    final firstCat = RecitationCategory.fromJson({
+      'id': 'haythem_talaat',
+      'title': 'هيثم طلعت',
+      'emoji': '🎥',
+      'description': 'قناة د. هيثم طلعت',
+      'gradientColors': ['#8B0000', '#FF6347'],
+      'items': [
+        {
+          'title': 'فيديو قديم',
+          'subtitle': 'يوتيوب',
+          'emoji': '',
+          'videoUrl': 'https://www.youtube.com/watch?v=ht001',
+          'videoSource': 'youtube',
+          'mediaType': 'video',
+        },
+      ],
+    });
+
+    final secondCat = RecitationCategory.fromJson({
+      'id': 'haytham_talaat',
+      'title': 'د. هيثم طلعت',
+      'emoji': '🎥',
+      'description': 'قناة د. هيثم طلعت',
+      'gradientColors': ['#8B0000', '#FF6347'],
+      'items': [
+        {
+          'title': 'فيديو قصير',
+          'subtitle': 'يوتيوب',
+          'emoji': '',
+          'videoUrl': 'https://www.youtube.com/shorts/htShort1',
+          'videoSource': 'youtube',
+          'mediaType': 'video',
+        },
+      ],
+    });
+
+    await RecitationCategoriesData.mergeYouTubeCategoryForTest(
+      firstCat,
+      sourceCacheFileName: 'hf_yt_haythem_talaat.videos.json',
+    );
+    await RecitationCategoriesData.mergeYouTubeCategoryForTest(
+      secondCat,
+      sourceCacheFileName: 'hf_yt_haytham_talaat.shorts.json',
+    );
+
+    expect(RecitationCategoriesData.current.length, 1);
+    final merged = RecitationCategoriesData.current.single;
+    expect(merged.id, 'haytham_talaat');
+    expect(merged.items.map((e) => e.emoji).toList(), equals(['🎙️', '📱']));
+  });
 
   test(
     'merges grouped YouTube items by emoji and preserves subItems and metadata',

@@ -10,6 +10,7 @@ class CachedImageWidget extends StatefulWidget {
   final double? width;
   final double? height;
   final BoxFit fit;
+  final AlignmentGeometry alignment;
   final BorderRadius? borderRadius;
   final Widget? placeholder;
   final Widget? errorWidget;
@@ -21,6 +22,7 @@ class CachedImageWidget extends StatefulWidget {
     this.width,
     this.height,
     this.fit = BoxFit.cover,
+    this.alignment = Alignment.center,
     this.borderRadius,
     this.placeholder,
     this.errorWidget,
@@ -33,6 +35,7 @@ class CachedImageWidget extends StatefulWidget {
         this.width,
         this.height,
         this.fit = BoxFit.cover,
+        this.alignment = Alignment.center,
         this.borderRadius,
         this.placeholder,
         this.errorWidget,
@@ -132,6 +135,7 @@ class _CachedImageWidgetState extends State<CachedImageWidget> {
         width: widget.width,
         height: widget.height,
         fit: widget.fit,
+        alignment: widget.alignment,
         errorBuilder: (_, __, ___) => _buildError(),
       );
     }
@@ -143,6 +147,7 @@ class _CachedImageWidgetState extends State<CachedImageWidget> {
         width: widget.width,
         height: widget.height,
         fit: widget.fit,
+        alignment: widget.alignment,
         errorBuilder: (_, __, ___) {
           ImageCacheService().removeImage(widget.imageUrl ?? '');
           return _buildError();
@@ -162,6 +167,7 @@ class _CachedImageWidgetState extends State<CachedImageWidget> {
         width: widget.width,
         height: widget.height,
         fit: widget.fit,
+        alignment: widget.alignment,
         loadingBuilder: (_, child, progress) {
           if (progress == null) return child;
           return _buildPlaceholder();

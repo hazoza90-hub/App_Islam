@@ -84,6 +84,21 @@ class RadioDownloadService extends ChangeNotifier {
   Set<int> getDownloadedSurahs(int stationId) =>
       _downloadInfo[stationId]?.downloadedSurahs ?? {};
 
+  Map<int, Set<int>> get allDownloadedSurahsByStation {
+    final result = <int, Set<int>>{};
+    for (final entry in _downloadInfo.entries) {
+      if (entry.value.downloadedSurahs.isNotEmpty) {
+        result[entry.key] = Set<int>.from(entry.value.downloadedSurahs);
+      }
+    }
+    return result;
+  }
+
+  int get totalDownloadedSurahsCount => _downloadInfo.values.fold<int>(
+    0,
+    (sum, info) => sum + info.downloadedSurahs.length,
+  );
+
   // ══ تهيئة ══
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();

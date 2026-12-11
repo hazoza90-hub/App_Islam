@@ -24,6 +24,7 @@ import 'package:islamic_app/screens/radio/widgets_surah_player_screen/theme/sp_b
 import 'package:provider/provider.dart';
 import 'data/quran_data.dart';
 import 'data/recitation_categories_data.dart';
+import 'widgets/global_radio_mini_bar.dart';
 import 'models/radio_station.dart';
 import 'models/surah_model.dart';
 
@@ -60,6 +61,7 @@ class _SurahPlayerScreenState extends State<SurahPlayerScreen>
   @override
   void initState() {
     super.initState();
+    RadioOverlayController.enterRadioScreen();
 
     try {
       _surah = QuranData.surahByNumber(widget.surahNumber);
@@ -130,6 +132,7 @@ class _SurahPlayerScreenState extends State<SurahPlayerScreen>
 
   @override
   void dispose() {
+    RadioOverlayController.exitRadioScreen();
     _animHelper.dispose();
     super.dispose();
   }

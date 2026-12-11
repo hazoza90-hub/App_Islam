@@ -11,6 +11,7 @@ import 'package:video_player/video_player.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import '../data/recitation_categories_data.dart';
 import '../services/audio_coordinator.dart';
+import '../widgets/global_radio_mini_bar.dart';
 import 'services/video_download_service.dart';
 
 class VideoPlayerScreen extends StatefulWidget {
@@ -37,6 +38,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   @override
   void initState() {
     super.initState();
+    RadioOverlayController.enterRadioScreen();
     WidgetsBinding.instance.addObserver(this);
     unawaited(AudioCoordinator().stopAll());
     unawaited(WakelockPlus.enable());
@@ -130,6 +132,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
 
   @override
   void dispose() {
+    RadioOverlayController.exitRadioScreen();
     WidgetsBinding.instance.removeObserver(this);
     _chewieController?.dispose();
     _chewieController = null;

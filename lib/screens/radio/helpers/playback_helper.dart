@@ -10,6 +10,8 @@ import '../models/radio_station.dart';
 import '../services/audio_coordinator.dart';
 import '../widgets_recitations_screen/rec_item_player_screen.dart';
 import '../widgets_recitations_screen/services/item_download_service.dart';
+import '../widgets_recitations_screen/services/playlist_service.dart';
+import '../video/helpers/video_launcher.dart';
 
 class PlaybackHelper {
   PlaybackHelper._();
@@ -39,6 +41,8 @@ class PlaybackHelper {
       return;
     }
 
+    PlaylistService().clear();
+
     final coordinator = context.read<AudioCoordinator>();
     final station = _buildTempStation(
       item: item,
@@ -58,6 +62,9 @@ class PlaybackHelper {
           primary: primary,
           station: station,
           isLocal: true,
+          videoUrl: item.videoUrl,
+          videoSource: item.videoSource,
+          fromPlaylist: false,
         ),
       ),
     );
@@ -72,10 +79,30 @@ class PlaybackHelper {
     required RecitationItem item,
     required Color primary,
   }) {
-    if (item.audioUrl == null || item.audioUrl!.isEmpty) {
+    if ((item.isYouTube || item.isVideoOnly) && item.hasVideo) {
+      VideoLauncher.openSingle(
+        context: context,
+        item: RecitationSubItem(
+          title: item.title,
+          subtitle: item.subtitle,
+          emoji: item.emoji,
+          audioUrl: '',
+          imageUrl: item.imageUrl,
+          videoUrl: item.videoUrl,
+          videoSource: item.videoSource ?? VideoSource.youtube,
+          mediaType: MediaType.video,
+        ),
+        primary: primary,
+      );
+      return;
+    }
+
+    if (!item.hasPlayableAudio) {
       _showErrorSnack(context, context.tr.radioLinkUnavailable);
       return;
     }
+
+    PlaylistService().clear();
 
     final coordinator = context.read<AudioCoordinator>();
     final station = _buildTempStation(
@@ -94,6 +121,9 @@ class PlaybackHelper {
           primary: primary,
           station: station,
           isLocal: false,
+          videoUrl: item.videoUrl,
+          videoSource: item.videoSource,
+          fromPlaylist: false,
         ),
       ),
     );
@@ -109,6 +139,24 @@ class PlaybackHelper {
     required Color primary,
     required ItemDownloadService downloadService,
   }) async {
+    if ((item.isYouTube || item.isVideoOnly) && item.hasVideo) {
+      VideoLauncher.openSingle(
+        context: context,
+        item: RecitationSubItem(
+          title: item.title,
+          subtitle: item.subtitle,
+          emoji: item.emoji,
+          audioUrl: '',
+          imageUrl: item.imageUrl,
+          videoUrl: item.videoUrl,
+          videoSource: item.videoSource ?? VideoSource.youtube,
+          mediaType: MediaType.video,
+        ),
+        primary: primary,
+      );
+      return;
+    }
+
     // ✅ تحقق من التحميل أولاً
     final itemId = ItemDownloadService.itemIdFromRecitationItem(item);
     final localPath = downloadService.getLocalPath(itemId);
@@ -124,7 +172,7 @@ class PlaybackHelper {
     }
 
     // ✅ تشغيل أونلاين
-    if (item.audioUrl != null && item.audioUrl!.isNotEmpty) {
+    if (item.hasPlayableAudio) {
       playOnline(
         context: context,
         item: item,
@@ -214,6 +262,9 @@ class PlaybackHelper {
       emoji: subItem.emoji,
       imageUrl: subItem.imageUrl ?? parentItem.imageUrl,
       audioUrl: localPath ?? subItem.audioUrl,
+      videoUrl: subItem.videoUrl,
+      videoSource: subItem.videoSource,
+      mediaType: subItem.mediaType,
     );
   }
 }

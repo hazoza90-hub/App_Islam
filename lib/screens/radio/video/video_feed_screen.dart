@@ -5,17 +5,18 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/video/services/playback_position_service.dart';
 import 'package:islamic_app/screens/radio/video/services/video_cache_manager.dart';
 import 'package:islamic_app/screens/radio/video/services/video_download_service.dart';
 import 'package:islamic_app/screens/radio/video/services/video_watch_history_service.dart';
 import 'package:islamic_app/screens/radio/video/widgets/video_page_widget.dart';
 import 'package:provider/provider.dart';
-import 'package:video_player/video_player.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../data/recitation_categories_data.dart';
 import '../services/audio_coordinator.dart';
+import '../widgets/global_radio_mini_bar.dart';
 
 class VideoFeedScreen extends StatefulWidget {
   final List<RecitationSubItem> videos;
@@ -43,28 +44,38 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
   late VideoDownloadService _videoDownloadService;
   int _pageChangeSeq = 0;
 
-  static const int _preloadRange = 1;
+  late final List<RecitationSubItem> _directVideos;
+  final Set<int> _failedIndexes = {};
 
   @override
   void initState() {
     super.initState();
+    RadioOverlayController.enterRadioScreen();
     WidgetsBinding.instance.addObserver(this);
-    unawaited(AudioCoordinator().stopAll());
     unawaited(WakelockPlus.enable());
+
+    // فلتر صارم لضمان عدم مرور أي رابط يوتيوب إلى VideoPlayerController
+    _directVideos =
+        widget.videos
+            .where((v) => v.hasVideo && !v.isYouTube)
+            .toList(growable: false);
 
     // ✅ هيّئه أولاً
     _videoDownloadService = context.read<VideoDownloadService>();
 
-    _currentIndex = widget.initialIndex;
-    _pageController = PageController(initialPage: widget.initialIndex);
+    _currentIndex =
+        _directVideos.isEmpty
+            ? 0
+            : widget.initialIndex.clamp(0, _directVideos.length - 1);
+    _pageController = PageController(initialPage: _currentIndex);
 
-    _startCurrentImmediately();
-    _preloadNeighbors(_currentIndex);
+    unawaited(_initPageSequentially(_currentIndex));
     _recordWatch(_currentIndex);
   }
 
   @override
   void dispose() {
+    RadioOverlayController.exitRadioScreen();
     WidgetsBinding.instance.removeObserver(this);
     _pauseAllVideosBeforeExit();
     _cacheManager.disposeAll();
@@ -88,50 +99,87 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
   // preload ط­ظˆظ„ ط§ظ„ط¹ظ†طµط± ط§ظ„ط­ط§ظ„ظٹ
   // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
 
-  Future<void> _preloadAround(int index) async {
-    final start = (index - _preloadRange).clamp(0, widget.videos.length - 1);
-    final end = (index + _preloadRange).clamp(0, widget.videos.length - 1);
+  Future<void> _initPageSequentially(int index) async {
+    if (_directVideos.isEmpty || index < 0 || index >= _directVideos.length) {
+      return;
+    }
 
-    for (int i = start; i <= end; i++) {
-      final item = widget.videos[i];
-      final videoUrl = item.videoUrl ?? '';
-      if (videoUrl.isEmpty) continue;
+    await AudioCoordinator().stopAll();
+    if (!mounted) return;
 
-      final videoId = VideoDownloadService.videoIdFromUrl(videoUrl);
-      final localPath = _videoDownloadService.getLocalPath(videoId);
+    final seq = _pageChangeSeq;
+    _failedIndexes.remove(index);
+    if (mounted) setState(() {});
 
+    final item = _directVideos[index];
+    final videoUrl = item.videoUrl ?? '';
+    if (videoUrl.isEmpty) {
+      _failedIndexes.add(index);
+      if (mounted) setState(() {});
+      return;
+    }
+
+    final videoId = VideoDownloadService.videoIdFromUrl(videoUrl);
+    final localPath = _videoDownloadService.getLocalPath(videoId);
+    final isLocal = localPath != null && File(localPath).existsSync();
+    final playKey = isLocal ? localPath : videoUrl;
+
+    try {
       final savedPos =
-          _cacheManager.getSavedPosition(localPath ?? videoUrl) ??
-              await PlaybackPositionService().getPositionAsync(localPath ?? videoUrl);
+          _cacheManager.getSavedPosition(playKey) ??
+          await PlaybackPositionService().getPositionAsync(playKey);
 
-      VideoPlayerController controller;
+      if (!mounted || seq != _pageChangeSeq || _currentIndex != index) return;
 
-      // âœ… ط¥ط°ط§ ظ…ط­ظ…ظ‘ظ„: ط§ط³طھط®ط¯ظ… controller ظ…ط­ظ„ظٹ
-      if (localPath != null && File(localPath).existsSync()) {
-        controller = await _cacheManager.ensureLocalController(
-          localPath,
-          restorePosition: savedPos,
-        );
-      } else {
-        // âœ… ط؛ظٹط± ظ…ط­ظ…ظ‘ظ„: ط§ط³طھط®ط¯ظ… ط§ظ„ط´ط¨ظƒط©
-        controller = await _cacheManager.ensureController(videoUrl);
+      final controller =
+          isLocal
+              ? await _cacheManager.ensureLocalController(
+                localPath,
+                restorePosition: savedPos,
+              )
+              : await _cacheManager.ensureController(videoUrl);
 
-        if (savedPos != null && savedPos.inSeconds > 0) {
-          await controller.seekTo(savedPos);
-        }
+      if (!isLocal && savedPos.inSeconds > 0) {
+        await controller.seekTo(savedPos);
       }
 
-      if (i == _currentIndex && mounted) {
-        if (!controller.value.isPlaying) {
-          await controller.play();
+      if (!mounted || seq != _pageChangeSeq || _currentIndex != index) return;
+
+      if (!controller.value.isPlaying) {
+        await controller.play();
+      }
+      if (mounted) setState(() {});
+
+      // تهيئة الفيديو التالي فقط وبهدوء بعد نجاح تهيئة الحالي (لا نفتح 3 متحكمات معاً)
+      final nextIndex = index + 1;
+      if (nextIndex < _directVideos.length &&
+          mounted &&
+          seq == _pageChangeSeq &&
+          _currentIndex == index) {
+        final nextUrl = _getPlayUrl(_directVideos[nextIndex]);
+        if (nextUrl != null && !_cacheManager.isInitialized(nextUrl)) {
+          try {
+            if (_directVideos[nextIndex].videoUrl != nextUrl) {
+              await _cacheManager.ensureLocalController(nextUrl);
+            } else {
+              await _cacheManager.ensureController(nextUrl);
+            }
+          } catch (e) {
+            debugPrint('⚠️ Next video preload error: $e');
+          }
         }
+      }
+    } catch (e) {
+      debugPrint('⚠️ VideoFeed init error [$index]: $e');
+      if (mounted && seq == _pageChangeSeq) {
+        _failedIndexes.add(index);
         setState(() {});
       }
     }
   }
 
   Future<void> _pauseAllVideosBeforeExit() async {
-    for (final video in widget.videos) {
+    for (final video in _directVideos) {
       await _saveAndPauseControllersForItem(video);
     }
   }
@@ -148,70 +196,6 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
     }
 
     return videoUrl;
-  }
-
-  void _startCurrentImmediately() {
-    final item = widget.videos[_currentIndex];
-    final videoUrl = item.videoUrl ?? '';
-    if (videoUrl.isEmpty) return;
-
-    final videoId = VideoDownloadService.videoIdFromUrl(videoUrl);
-    final localPath = _videoDownloadService.getLocalPath(videoId);
-    final isLocal = localPath != null && File(localPath).existsSync();
-
-    // âœ… ط§ظ„ظ…ظپطھط§ط­ ط§ظ„ظپط¹ظ„ظٹ ط§ظ„ط°ظٹ ط³ظٹظڈط³طھط®ط¯ظ… ظ„ظ„طھط´ط؛ظٹظ„
-    final playKey = isLocal ? localPath! : videoUrl;
-
-    // âœ… ط¥ط°ط§ ظƒط§ظ† ظ‡ظ†ط§ظƒ Controller ط¬ط§ظ‡ط² ظ„ظ†ظپط³ ط§ظ„ظ…طµط¯ط± ظپط´ط؛ظ‘ظ„ظ‡ ظپظˆط±ط§ظ‹
-    final cachedController = _cacheManager.getController(playKey);
-    if (cachedController != null && _cacheManager.isInitialized(playKey)) {
-      if (!cachedController.value.isPlaying) {
-        cachedController.play();
-      }
-      if (mounted) setState(() {});
-      return;
-    }
-
-    // âœ… ط¥ط°ط§ ط³ظ†ط´ط؛ظ„ ط§ظ„ظ…ط­ظ„ظٹطŒ ط£ظˆظ‚ظپ ط£ظٹ ظ†ط³ط®ط© ط´ط¨ظƒظٹط© ظ‚ط¯ظٹظ…ط© ظ„ظ†ظپط³ ط§ظ„ظپظٹط¯ظٹظˆ
-    if (isLocal) {
-      final oldNetworkController = _cacheManager.getController(videoUrl);
-      oldNetworkController?.pause();
-    }
-
-    // âœ… ط§ظ„طھظ‡ظٹط¦ط© ط­ط³ط¨ ط§ظ„ظ…طµط¯ط±
-    final future = isLocal
-        ? _cacheManager.ensureLocalController(localPath!)
-        : _cacheManager.ensureController(videoUrl);
-
-    future
-        .then((controller) {
-          if (!mounted) return;
-
-          // ✅ تأكد أن المستخدم ما زال على نفس الفيديو
-          final currentItem = widget.videos[_currentIndex];
-          final currentVideoUrl = currentItem.videoUrl ?? '';
-          final currentVideoId = VideoDownloadService.videoIdFromUrl(
-            currentVideoUrl,
-          );
-          final currentLocalPath = _videoDownloadService.getLocalPath(
-            currentVideoId,
-          );
-          final currentIsLocal =
-              currentLocalPath != null && File(currentLocalPath).existsSync();
-          final currentKey =
-              currentIsLocal ? currentLocalPath : currentVideoUrl;
-
-          if (currentKey != playKey) return;
-
-          if (!controller.value.isPlaying) {
-            controller.play();
-          }
-
-          if (mounted) setState(() {});
-        })
-        .catchError((Object e) {
-          debugPrint('⚠️ VideoFeed start error: $e');
-        });
   }
 
   Future<void> _saveAndPauseControllersForItem(RecitationSubItem item) async {
@@ -243,77 +227,20 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
     }
   }
 
-  void _preloadNeighbors(int index) {
-    final neighborIndexes = <int>[
-      index - 1,
-      index + 1,
-    ];
-
-    for (final i in neighborIndexes) {
-      if (i < 0 || i >= widget.videos.length) continue;
-
-      final url = _getPlayUrl(widget.videos[i]);
-      if (url == null) continue;
-
-      // ✅ تهيئة في الخلفية فقط - بدون تشغيل
-      unawaited(
-        _cacheManager.ensureController(url).then<void>((_) {}).catchError(
-          (Object e) {
-            debugPrint('⚠️ Preload neighbor error: $e');
-          },
-        ),
-      );
-    }
-  }
-
   void _onPageChanged(int index) async {
     final seq = ++_pageChangeSeq;
-    final oldItem = widget.videos[_currentIndex];
+    if (_directVideos.isEmpty) return;
+    final oldItem = _directVideos[_currentIndex];
 
     try {
-      // âœ… ط£ظˆظ‚ظپ ط§ظ„ط´ط¨ظƒظٹ ظˆط§ظ„ظ…ط­ظ„ظٹ ظ…ط¹ظ‹ط§
       await _saveAndPauseControllersForItem(oldItem);
-
       if (seq != _pageChangeSeq || !mounted) return;
 
       _currentIndex = index;
-
-      final newItem = widget.videos[index];
-      final videoUrl = newItem.videoUrl ?? '';
-      if (videoUrl.isNotEmpty) {
-        final videoId = VideoDownloadService.videoIdFromUrl(videoUrl);
-        final localPath = _videoDownloadService.getLocalPath(videoId);
-
-        final savedPos =
-            _cacheManager.getSavedPosition(localPath ?? videoUrl) ??
-                await PlaybackPositionService().getPositionAsync(localPath ?? videoUrl);
-
-        if (seq != _pageChangeSeq || !mounted) return;
-
-        VideoPlayerController controller;
-
-        if (localPath != null && File(localPath).existsSync()) {
-          controller = await _cacheManager.ensureLocalController(
-            localPath,
-            restorePosition: savedPos,
-          );
-        } else {
-          controller = await _cacheManager.ensureController(videoUrl);
-
-          if (savedPos != null && savedPos.inSeconds > 0) {
-            await controller.seekTo(savedPos);
-          }
-        }
-
-        if (seq != _pageChangeSeq || !mounted) return;
-
-        await controller.play();
-      }
-
-      _preloadAround(index);
       _recordWatch(index);
-
       if (mounted) setState(() {});
+
+      await _initPageSequentially(index);
     } catch (e) {
       debugPrint('⚠️ _onPageChanged error: $e');
       if (mounted) setState(() {});
@@ -321,8 +248,8 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
   }
 
   void _recordWatch(int index) {
-    if (index >= widget.videos.length) return;
-    final item = widget.videos[index];
+    if (index < 0 || index >= _directVideos.length) return;
+    final item = _directVideos[index];
 
     VideoWatchHistoryService().addWatch(
       videoUrl: item.videoUrl ?? '',
@@ -346,14 +273,58 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
               PageView.builder(
                 controller: _pageController,
                 scrollDirection: Axis.vertical,
-                itemCount: widget.videos.length,
+                itemCount: _directVideos.length,
                 onPageChanged: _onPageChanged,
-                itemBuilder: (_, index) {
-                  final url = _getPlayUrl(widget.videos[index]);
+                itemBuilder: (context, index) {
+                  final videoItem = _directVideos[index];
+                  final url = _getPlayUrl(videoItem);
+
+                  if (_failedIndexes.contains(index)) {
+                    return Container(
+                      color: Colors.black,
+                      padding: const EdgeInsets.all(24),
+                      child: Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.error_outline_rounded,
+                              color: Colors.redAccent,
+                              size: 46,
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              context.tr.radioVideoLoadFailed,
+                              textAlign: TextAlign.center,
+                              style: GoogleFonts.cairo(
+                                color: Colors.white70,
+                                fontSize: 14,
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            ElevatedButton.icon(
+                              onPressed: () => _initPageSequentially(index),
+                              icon: const Icon(Icons.refresh_rounded, size: 18),
+                              label: Text(
+                                context.tr.radioRetry,
+                                style: GoogleFonts.cairo(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: widget.primary,
+                                foregroundColor: Colors.white,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }
 
                   return VideoPageWidget(
-                    key: ValueKey(widget.videos[index].videoUrl),
-                    item: widget.videos[index],
+                    key: ValueKey(videoItem.videoUrl),
+                    item: videoItem,
                     primary: widget.primary,
                     controller:
                         url != null ? _cacheManager.getController(url) : null,
@@ -429,7 +400,7 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
                           borderRadius: BorderRadius.circular(12),
                         ),
                         child: Text(
-                          '${_currentIndex + 1}/${widget.videos.length}',
+                          '${_directVideos.isEmpty ? 0 : _currentIndex + 1}/${_directVideos.length}',
                           style: GoogleFonts.poppins(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
