@@ -184,11 +184,13 @@ class _AudioVideoSwiperState extends State<AudioVideoSwiper>
   }
 
   Future<void> _switchToVideo() async {
-    // ✅ أوقف الصوت أولاً وانتظر فعلاً ثم أوقف جميع المشغلات وفعّل Wakelock
+    // ✅ أوقف الصوت أولاً وانتظر اكتمال stopAll فعلاً قبل تشغيل الفيديو
     await widget.onPauseAudio();
-    unawaited(AudioCoordinator().stopAll());
+    await AudioCoordinator().stopAll();
+    if (!mounted || _currentPage != 1) return;
     unawaited(WakelockPlus.enable());
     await Future.delayed(const Duration(milliseconds: 100));
+    if (!mounted || _currentPage != 1) return;
 
     final url = widget.item.videoUrl;
     if (url == null) return;
@@ -197,6 +199,7 @@ class _AudioVideoSwiperState extends State<AudioVideoSwiper>
     if (c != null && _cacheManager.isInitialized(url)) {
       final currentPos = widget.getCurrentPosition();
       await c.seekTo(currentPos);
+      if (!mounted || _currentPage != 1) return;
       await c.play();
     }
   }
