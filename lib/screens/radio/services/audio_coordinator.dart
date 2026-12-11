@@ -1,7 +1,9 @@
 // lib/screens/radio/services/audio_coordinator.dart
 
 import 'dart:async';
+import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
+import '../../../services/native_adhan_bridge.dart';
 import '../../prayer/more/services/radio_services.dart';
 import '../data/quran_data.dart';
 import '../models/player_snapshot.dart';
@@ -11,6 +13,7 @@ import 'Radio_Intillegence.dart';
 import 'listening_history_service.dart';
 import 'offline_radio_service.dart';
 import 'online_surah_service.dart';
+import 'radio_audio_handler.dart';
 
 enum ActivePlayer { none, online, offlineRadio, onlineSurah }
 
@@ -26,6 +29,7 @@ class AudioCoordinator extends ChangeNotifier {
 
   void _onServiceChanged() {
     notifyListeners();
+    _audioHandler?.syncFromCoordinator(this);
   }
 
   final RadioIntillegence _onlineRadio = RadioIntillegence();
@@ -33,19 +37,109 @@ class AudioCoordinator extends ChangeNotifier {
   final OnlineSurahService _onlineSurah = OnlineSurahService();
 
   ActivePlayer _activePlayer = ActivePlayer.none;
+  bool _initialized = false;
   bool _isSwitching = false;
   bool _usesPlaylist = false;
+  bool _autoPlayPlaylist = true;
+  bool _pausedByInterruption = false;
+  double _playbackSpeed = 1.0;
   Timer? _sleepTimer;
   DateTime? _sleepEndsAt;
+  AudioSession? _audioSession;
+  StreamSubscription<void>? _noisySub;
+  StreamSubscription<AudioInterruptionEvent>? _interruptionSub;
+  VoidCallback? _adhanListener;
+  RadioAudioHandler? _audioHandler;
 
   ActivePlayer get activePlayer => _activePlayer;
   RadioIntillegence get onlineRadio => _onlineRadio;
   OfflineRadioService get offlineRadio => _offlineRadio;
   OnlineSurahService get onlineSurah => _onlineSurah;
+  bool get autoPlayPlaylist => _autoPlayPlaylist;
+  double get playbackSpeed => _playbackSpeed;
 
   int _requestId = 0;
 
   bool _isLatest(int requestId) => requestId == _requestId;
+
+  Future<void> init() async {
+    if (_initialized) return;
+    _initialized = true;
+
+    await Future.wait([
+      _onlineRadio.init(),
+      _offlineRadio.init(),
+      _onlineSurah.init(),
+    ]);
+
+    try {
+      final session = await AudioSession.instance;
+      _audioSession = session;
+      await session.configure(const AudioSessionConfiguration.music());
+      _noisySub = session.becomingNoisyEventStream.listen((_) {
+        unawaited(pauseActive());
+      });
+      _interruptionSub = session.interruptionEventStream.listen((event) {
+        if (event.begin) {
+          _pausedByInterruption = isCurrentlyPlaying;
+          if (_pausedByInterruption) {
+            unawaited(pauseActive());
+          }
+        } else {
+          final shouldResume =
+              _pausedByInterruption &&
+              event.type == AudioInterruptionType.pause &&
+              NativeAdhanBridge.playbackState.value['isPlaying'] != true &&
+              _activePlayer != ActivePlayer.none;
+          _pausedByInterruption = false;
+          if (shouldResume) {
+            unawaited(resumeActive());
+          }
+        }
+      });
+    } catch (e) {
+      debugPrint('⚠️ AudioCoordinator AudioSession init error: $e');
+    }
+
+    NativeAdhanBridge.initPlaybackListener();
+    _adhanListener = () {
+      if (NativeAdhanBridge.playbackState.value['isPlaying'] == true &&
+          _activePlayer != ActivePlayer.none) {
+        _pausedByInterruption = false;
+        unawaited(pauseActive());
+      }
+    };
+    NativeAdhanBridge.playbackState.addListener(_adhanListener!);
+
+    _onlineRadio.onTrackCompleted = () {
+      if (_activePlayer == ActivePlayer.online &&
+          _usesPlaylist &&
+          _autoPlayPlaylist) {
+        unawaited(playNextInPlaylist());
+      }
+    };
+
+    try {
+      _audioHandler = await RadioAudioHandler.ensureInitialized();
+      _audioHandler?.attachCoordinator(this);
+    } catch (e) {
+      debugPrint('⚠️ AudioCoordinator RadioAudioHandler init error: $e');
+    }
+  }
+
+  void setAutoPlayPlaylist(bool value) {
+    if (_autoPlayPlaylist == value) return;
+    _autoPlayPlaylist = value;
+    notifyListeners();
+  }
+
+  Future<void> _activateAudioSession() async {
+    try {
+      final session = _audioSession ?? await AudioSession.instance;
+      _audioSession = session;
+      await session.setActive(true);
+    } catch (_) {}
+  }
 
   // ══════════════════════════════════════════════════════
   // ✅ Snapshot موحد للمشغل الحالي
@@ -77,9 +171,10 @@ class AudioCoordinator extends ChangeNotifier {
         if (station == null) return PlayerSnapshot.empty;
         return PlayerSnapshot(
           hasActivePlayer: true,
-          name: _offlineRadio.currentSurahName.isNotEmpty
-              ? _offlineRadio.currentSurahName
-              : station.name,
+          name:
+              _offlineRadio.currentSurahName.isNotEmpty
+                  ? _offlineRadio.currentSurahName
+                  : station.name,
           subtitle: station.name,
           emoji: station.iconEmoji,
           imageUrl: station.imageUrl,
@@ -107,8 +202,8 @@ class AudioCoordinator extends ChangeNotifier {
           isOnline: true,
           sourceKey: 'onlineSurah',
           error: _onlineSurah.error,
-          canGoNext: false,
-          canGoPrevious: false,
+          canGoNext: true,
+          canGoPrevious: true,
         );
 
       case ActivePlayer.none:
@@ -118,9 +213,9 @@ class AudioCoordinator extends ChangeNotifier {
 
   bool get hasActivePlayer =>
       _activePlayer != ActivePlayer.none ||
-          _onlineRadio.currentStation != null ||
-          _offlineRadio.currentStation != null ||
-          _onlineSurah.currentStation != null;
+      _onlineRadio.currentStation != null ||
+      _offlineRadio.currentStation != null ||
+      _onlineSurah.currentStation != null;
   String get currentName => snapshot.name;
   String get currentSubtitle => snapshot.subtitle;
   String get currentEmoji => snapshot.emoji;
@@ -141,12 +236,17 @@ class AudioCoordinator extends ChangeNotifier {
   };
 
   Future<void> _runSwitch(
-      Future<void> Function(int requestId) action,
-      ) async {
+    Future<void> Function(int requestId) action,
+  ) async {
+    await init();
     final requestId = ++_requestId;
     _isSwitching = true;
+    _pausedByInterruption = false;
 
     try {
+      if (!_isLatest(requestId)) return;
+
+      await _activateAudioSession();
       if (!_isLatest(requestId)) return;
 
       await action(requestId);
@@ -156,6 +256,7 @@ class AudioCoordinator extends ChangeNotifier {
       if (_isLatest(requestId)) {
         _activePlayer = ActivePlayer.none;
         notifyListeners();
+        _audioHandler?.syncFromCoordinator(this);
       }
     } finally {
       if (_isLatest(requestId)) {
@@ -170,7 +271,6 @@ class AudioCoordinator extends ChangeNotifier {
       _usesPlaylist = false;
       if (!_isLatest(requestId)) return;
 
-      // ✅ أوقف المشغلات الأخرى فقط (ليس online)
       await Future.wait([
         _quickStop(() => _offlineRadio.stop()),
         _quickStop(() => _onlineSurah.stop()),
@@ -180,18 +280,18 @@ class AudioCoordinator extends ChangeNotifier {
       if (!_isLatest(requestId)) return;
 
       _activePlayer = ActivePlayer.online;
-      notifyListeners();
+      _onServiceChanged();
 
       await _onlineRadio.playStation(station);
 
       if (!_isLatest(requestId)) return;
 
       _saveToHistory(station, 'radio');
-      notifyListeners();
+      _onServiceChanged();
     });
   }
 
-// ══ تشغيل راديو أوفلاين ══
+  // ══ تشغيل راديو أوفلاين ══
   Future<void> playOfflineRadio(dynamic station) {
     return _runSwitch((requestId) async {
       _usesPlaylist = false;
@@ -206,18 +306,18 @@ class AudioCoordinator extends ChangeNotifier {
       if (!_isLatest(requestId)) return;
 
       _activePlayer = ActivePlayer.offlineRadio;
-      notifyListeners();
+      _onServiceChanged();
 
       await _offlineRadio.playRadioMode(station);
 
       if (!_isLatest(requestId)) return;
 
       _saveToHistory(station, 'radio');
-      notifyListeners();
+      _onServiceChanged();
     });
   }
 
-// ══ تشغيل سورة أوفلاين ══
+  // ══ تشغيل سورة أوفلاين ══
   Future<void> playOfflineSurah({
     required dynamic station,
     required int surahNumber,
@@ -236,7 +336,7 @@ class AudioCoordinator extends ChangeNotifier {
       if (!_isLatest(requestId)) return;
 
       _activePlayer = ActivePlayer.offlineRadio;
-      notifyListeners();
+      _onServiceChanged();
 
       await _offlineRadio.playSingleSurah(
         station: station,
@@ -247,11 +347,11 @@ class AudioCoordinator extends ChangeNotifier {
       if (!_isLatest(requestId)) return;
 
       _saveToHistorySurah(station, surahNumber);
-      notifyListeners();
+      _onServiceChanged();
     });
   }
 
-// ══ تشغيل سورة أونلاين ══
+  // ══ تشغيل سورة أونلاين ══
   Future<void> playOnlineSurah({
     required dynamic station,
     required int surahNumber,
@@ -269,7 +369,7 @@ class AudioCoordinator extends ChangeNotifier {
       if (!_isLatest(requestId)) return;
 
       _activePlayer = ActivePlayer.onlineSurah;
-      notifyListeners();
+      _onServiceChanged();
 
       await _onlineSurah.playSurahOnline(
         station: station,
@@ -279,11 +379,11 @@ class AudioCoordinator extends ChangeNotifier {
       if (!_isLatest(requestId)) return;
 
       _saveToHistorySurah(station, surahNumber);
-      notifyListeners();
+      _onServiceChanged();
     });
   }
 
-// ══ تشغيل سورة (محلي أو أونلاين) ══
+  // ══ تشغيل سورة (محلي أو أونلاين) ══
   Future<void> playSurahTrack({
     required IslamicRadioStation station,
     required int surahNumber,
@@ -295,13 +395,13 @@ class AudioCoordinator extends ChangeNotifier {
       if (!_isLatest(requestId)) return;
 
       final surah = QuranData.surahByNumber(surahNumber);
-      final source = isLocal
-          ? (localPath ?? '')
-          : (station.surahStreamUrl(surahNumber) ?? '');
+      final source =
+          isLocal
+              ? (localPath ?? '')
+              : (station.surahStreamUrl(surahNumber) ?? '');
 
       if (source.isEmpty) return;
 
-      // ✅ أوقف المشغلات الأخرى فقط
       await Future.wait([
         _quickStop(() => _offlineRadio.stop()),
         _quickStop(() => _onlineSurah.stop()),
@@ -311,7 +411,7 @@ class AudioCoordinator extends ChangeNotifier {
       if (!_isLatest(requestId)) return;
 
       _activePlayer = ActivePlayer.online;
-      notifyListeners();
+      _onServiceChanged();
 
       final tempStation = IslamicRadioStation(
         id: source.hashCode.abs(),
@@ -327,7 +427,6 @@ class AudioCoordinator extends ChangeNotifier {
         imageAsset: station.imageAsset,
       );
 
-      // ✅ playStation يوقف القديم ويشغل الجديد تلقائياً
       if (isLocal) {
         await _onlineRadio.playLocalFile(tempStation);
       } else {
@@ -337,12 +436,12 @@ class AudioCoordinator extends ChangeNotifier {
       if (!_isLatest(requestId)) return;
 
       _saveToHistorySurah(station, surahNumber);
-      notifyListeners();
+      _onServiceChanged();
     });
   }
 
-// ══ تشغيل عنصر من القائمة ══
-  Future<void> playPlaylistItem(dynamic item,) {
+  // ══ تشغيل عنصر من القائمة ══
+  Future<void> playPlaylistItem(dynamic item) {
     return _runSwitch((requestId) async {
       _usesPlaylist = true;
       if (!_isLatest(requestId)) return;
@@ -355,9 +454,8 @@ class AudioCoordinator extends ChangeNotifier {
 
       if (!_isLatest(requestId)) return;
 
-      notifyListeners();
-
       _activePlayer = ActivePlayer.online;
+      _onServiceChanged();
 
       final station = IslamicRadioStation(
         id: (item.localPath ?? item.audioUrl).hashCode.abs(),
@@ -381,15 +479,12 @@ class AudioCoordinator extends ChangeNotifier {
       if (!_isLatest(requestId)) return;
 
       _saveToHistory(station, 'recitation');
-
-      notifyListeners();
+      _onServiceChanged();
     });
   }
 
-// ══ تشغيل ملف محلي ══
-  Future<void> playLocalItem({
-    required dynamic station,
-  }) {
+  // ══ تشغيل ملف محلي ══
+  Future<void> playLocalItem({required dynamic station}) {
     return _runSwitch((requestId) async {
       _usesPlaylist = false;
       if (!_isLatest(requestId)) return;
@@ -403,21 +498,25 @@ class AudioCoordinator extends ChangeNotifier {
       if (!_isLatest(requestId)) return;
 
       _activePlayer = ActivePlayer.online;
-      notifyListeners();
+      _onServiceChanged();
 
       await _onlineRadio.playLocalFile(station);
 
       if (!_isLatest(requestId)) return;
 
       _saveToHistory(station, 'local');
-      notifyListeners();
+      _onServiceChanged();
     });
   }
 
-// ══ إيقاف الكل ══
+  // ══ إيقاف الكل ══
   Future<void> stopAll({bool includeMiniRadio = true}) async {
     _requestId++;
     _isSwitching = true;
+    _pausedByInterruption = false;
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    _sleepEndsAt = null;
 
     try {
       await Future.wait([
@@ -431,36 +530,63 @@ class AudioCoordinator extends ChangeNotifier {
     _activePlayer = ActivePlayer.none;
     _usesPlaylist = false;
     _isSwitching = false;
-    notifyListeners();
+    _onServiceChanged();
   }
 
   Future<void> _quickStop(Future<void> Function() stopFn) async {
     try {
       await stopFn().timeout(
-        const Duration(milliseconds: 300),
-        onTimeout: () {
-          // ✅ تجاوز - لا ننتظر أكثر
-        },
+        const Duration(milliseconds: 2000),
+        onTimeout: () {},
       );
     } catch (_) {}
   }
 
-  // ══ تبديل تشغيل/إيقاف ══
-  Future<void> togglePlayPause() async {
+  Future<void> pauseActive() async {
     switch (_activePlayer) {
       case ActivePlayer.online:
-        await _onlineRadio.togglePlayPause();
+        await _onlineRadio.pause();
         break;
       case ActivePlayer.offlineRadio:
-        await _offlineRadio.togglePlayPause();
+        await _offlineRadio.pause();
         break;
       case ActivePlayer.onlineSurah:
-        await _onlineSurah.togglePlayPause();
+        await _onlineSurah.pause();
         break;
       case ActivePlayer.none:
         break;
     }
-    notifyListeners();
+    _onServiceChanged();
+  }
+
+  Future<void> resumeActive() async {
+    await init();
+    await _activateAudioSession();
+    _pausedByInterruption = false;
+    switch (_activePlayer) {
+      case ActivePlayer.online:
+        await _onlineRadio.resume();
+        break;
+      case ActivePlayer.offlineRadio:
+        await _offlineRadio.resume();
+        break;
+      case ActivePlayer.onlineSurah:
+        await _onlineSurah.resume();
+        break;
+      case ActivePlayer.none:
+        break;
+    }
+    _onServiceChanged();
+  }
+
+  // ══ تبديل تشغيل/إيقاف ══
+  Future<void> togglePlayPause() async {
+    if (isCurrentlyPlaying) {
+      _pausedByInterruption = false;
+      await pauseActive();
+    } else {
+      await resumeActive();
+    }
   }
 
   // ══ التالي ══
@@ -482,7 +608,7 @@ class AudioCoordinator extends ChangeNotifier {
       case ActivePlayer.none:
         break;
     }
-    notifyListeners();
+    _onServiceChanged();
   }
 
   // ══ السابق ══
@@ -504,7 +630,7 @@ class AudioCoordinator extends ChangeNotifier {
       case ActivePlayer.none:
         break;
     }
-    notifyListeners();
+    _onServiceChanged();
   }
 
   /// التالي في القائمة
@@ -539,9 +665,12 @@ class AudioCoordinator extends ChangeNotifier {
       case ActivePlayer.none:
         break;
     }
+    _onServiceChanged();
   }
 
   Future<void> retryCurrent() async {
+    await init();
+    await _activateAudioSession();
     switch (_activePlayer) {
       case ActivePlayer.online:
         await _onlineRadio.resume();
@@ -562,9 +691,11 @@ class AudioCoordinator extends ChangeNotifier {
       case ActivePlayer.none:
         break;
     }
+    _onServiceChanged();
   }
 
   Future<void> setSpeed(double speed) async {
+    _playbackSpeed = speed;
     switch (_activePlayer) {
       case ActivePlayer.online:
         await _onlineRadio.player.setSpeed(speed);
@@ -578,6 +709,7 @@ class AudioCoordinator extends ChangeNotifier {
       case ActivePlayer.none:
         break;
     }
+    _onServiceChanged();
   }
 
   void setSleepTimer(Duration? duration) {
@@ -586,33 +718,31 @@ class AudioCoordinator extends ChangeNotifier {
     _sleepEndsAt = null;
     if (duration != null) {
       _sleepEndsAt = DateTime.now().add(duration);
-      _sleepTimer = Timer(duration, stopAll);
+      _sleepTimer = Timer(duration, () {
+        _sleepTimer = null;
+        _sleepEndsAt = null;
+        unawaited(stopAll());
+      });
     }
-    notifyListeners();
+    _onServiceChanged();
   }
 
   void _saveToHistory(dynamic station, String type) {
     try {
       if (station is IslamicRadioStation) {
-        debugPrint('══════════════════════');
-        debugPrint('📝 حفظ في السجل:');
-        debugPrint('   title: ${station.name}');
-        debugPrint('   imageUrl: "${station.imageUrl}"');
-        debugPrint('   imageAsset: "${station.imageAsset}"');
-        debugPrint('   emoji: ${station.iconEmoji}');
-        debugPrint('══════════════════════');
-
         ListeningHistoryService().addItem(
           ListeningHistoryItem(
             title: station.name,
             subtitle: station.description,
             emoji: station.iconEmoji,
-            imageUrl: (station.imageUrl != null && station.imageUrl!.isNotEmpty)
-                ? station.imageUrl
-                : null,
-            imageAsset: (station.imageAsset != null && station.imageAsset!.isNotEmpty)
-                ? station.imageAsset
-                : null,
+            imageUrl:
+                (station.imageUrl != null && station.imageUrl!.isNotEmpty)
+                    ? station.imageUrl
+                    : null,
+            imageAsset:
+                (station.imageAsset != null && station.imageAsset!.isNotEmpty)
+                    ? station.imageAsset
+                    : null,
             audioUrl: station.url,
             type: type,
             stationName: station.name,
@@ -628,22 +758,25 @@ class AudioCoordinator extends ChangeNotifier {
   void _saveToHistorySurah(dynamic station, int surahNumber) {
     try {
       if (station is IslamicRadioStation) {
-        final surahName = surahNumber > 0 && surahNumber <= 114
-            ? QuranData.surahByNumber(surahNumber).name
-            : 'سورة $surahNumber';
+        final surahName =
+            surahNumber > 0 && surahNumber <= 114
+                ? QuranData.surahByNumber(surahNumber).name
+                : 'سورة $surahNumber';
 
         ListeningHistoryService().addItem(
           ListeningHistoryItem(
             title: 'سورة $surahName',
             subtitle: station.name,
             emoji: station.iconEmoji,
-            imageUrl: (station.imageUrl != null && station.imageUrl!.isNotEmpty)
-                ? station.imageUrl
-                : null,
-            imageAsset: (station.imageAsset != null && station.imageAsset!.isNotEmpty)
-                ? station.imageAsset
-                : null,
-            audioUrl: station.url,
+            imageUrl:
+                (station.imageUrl != null && station.imageUrl!.isNotEmpty)
+                    ? station.imageUrl
+                    : null,
+            imageAsset:
+                (station.imageAsset != null && station.imageAsset!.isNotEmpty)
+                    ? station.imageAsset
+                    : null,
+            audioUrl: station.surahStreamUrl(surahNumber) ?? station.url,
             type: 'surah',
             stationName: station.name,
             stationId: station.id,
@@ -659,8 +792,18 @@ class AudioCoordinator extends ChangeNotifier {
 
     if (_activePlayer == player) {
       _activePlayer = ActivePlayer.none;
-      notifyListeners();
+      _onServiceChanged();
     }
   }
 
+  @override
+  void dispose() {
+    _sleepTimer?.cancel();
+    _noisySub?.cancel();
+    _interruptionSub?.cancel();
+    if (_adhanListener != null) {
+      NativeAdhanBridge.playbackState.removeListener(_adhanListener!);
+    }
+    super.dispose();
+  }
 }

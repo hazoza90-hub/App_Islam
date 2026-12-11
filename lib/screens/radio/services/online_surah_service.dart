@@ -110,12 +110,21 @@ class OnlineSurahService extends ChangeNotifier {
 
   void _onSurahCompleted() {
     if (_isLooping) {
-      _player?.seek(Duration.zero);
-      _player?.play();
+      final player = _player;
+      if (player != null) {
+        unawaited(
+          player
+              .seek(Duration.zero)
+              .then((_) => player.play())
+              .catchError((Object e) {
+                debugPrint('❌ OnlineSurahService loop error: $e');
+              }),
+        );
+      }
       return;
     }
     if (_onlinePlaylist.length > 1) {
-      playNext();
+      unawaited(playNext());
     }
   }
 
@@ -137,8 +146,8 @@ class OnlineSurahService extends ChangeNotifier {
     _isLoading = true;
     _isBuffering = true;
     _currentStation = station;
-    _onlinePlaylist = [surahNumber];
-    _currentIndex = 0;
+    _onlinePlaylist = List<int>.generate(114, (i) => i + 1);
+    _currentIndex = (surahNumber - 1).clamp(0, 113);
 
     try {
       _currentSurah = QuranData.surahByNumber(surahNumber);
@@ -168,16 +177,32 @@ class OnlineSurahService extends ChangeNotifier {
       // تحقق مجدداً
       if (requestId != _playRequestId) return;
 
-      await _player!.setUrl(url);
+      await _player!.setUrl(url).timeout(const Duration(seconds: 15));
 
       // تحقق مجدداً قبل التشغيل
-      if (requestId != _playRequestId) return;
+      if (requestId != _playRequestId) {
+        try {
+          await _player?.stop();
+        } catch (_) {}
+        return;
+      }
 
-      await _player!.play();
-
-      if (requestId != _playRequestId) return;
+      unawaited(
+        _player!.play().catchError((Object e) {
+          debugPrint('❌ OnlineSurahService play error: $e');
+          if (requestId == _playRequestId) {
+            _error = 'فشل تشغيل السورة';
+            _isLoading = false;
+            _isBuffering = false;
+            _isPlaying = false;
+            _safeNotify();
+          }
+        }),
+      );
 
       _isLoading = false;
+      _isBuffering = false;
+      _isPlaying = true;
       _safeNotify();
     } catch (e) {
       if (requestId != _playRequestId) return;
@@ -185,6 +210,7 @@ class OnlineSurahService extends ChangeNotifier {
       _error = 'فشل تحميل السورة';
       _isLoading = false;
       _isBuffering = false;
+      _isPlaying = false;
       _safeNotify();
       debugPrint('❌ OnlineSurahService: $e');
     }
@@ -194,13 +220,37 @@ class OnlineSurahService extends ChangeNotifier {
     try {
       await _player?.pause();
     } catch (_) {}
+    _isPlaying = false;
     _safeNotify();
   }
 
   Future<void> resume() async {
-    try {
-      await _player?.play();
-    } catch (_) {}
+    final station = _currentStation;
+    if (station == null) return;
+    if (_player == null ||
+        _player!.processingState == ProcessingState.idle) {
+      if (currentSurahNumber > 0) {
+        await playSurahOnline(
+          station: station,
+          surahNumber: currentSurahNumber,
+        );
+      }
+      return;
+    }
+
+    final requestId = ++_playRequestId;
+    _error = null;
+    unawaited(
+      _player!.play().catchError((Object e) {
+        debugPrint('❌ OnlineSurahService resume error: $e');
+        if (requestId == _playRequestId) {
+          _error = 'فشل استئناف التشغيل';
+          _isPlaying = false;
+          _safeNotify();
+        }
+      }),
+    );
+    _isPlaying = true;
     _safeNotify();
   }
 
@@ -220,7 +270,7 @@ class OnlineSurahService extends ChangeNotifier {
     _duration = Duration.zero;
     _onlinePlaylist = [];
     _error = null;
-    notifyListeners();
+    _safeNotify();
   }
 
   Future<void> togglePlayPause() async {
@@ -288,8 +338,10 @@ class OnlineSurahService extends ChangeNotifier {
   }
 
   String formatDuration(Duration d) {
+    final h = d.inHours;
     final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
     final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    if (h > 0) return '$h:$m:$s';
     return '$m:$s';
   }
 

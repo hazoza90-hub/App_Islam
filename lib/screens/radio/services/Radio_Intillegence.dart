@@ -28,6 +28,7 @@ class RadioIntillegence extends ChangeNotifier {
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
   Timer? _listenTimer;
+  VoidCallback? onTrackCompleted;
 
   // ══ Getters ══
   IslamicRadioStation? get currentStation => _currentStation;
@@ -106,6 +107,17 @@ class RadioIntillegence extends ChangeNotifier {
       _duration = duration;
       notifyListeners();
     });
+
+    _player.processingStateStream.listen((state) {
+      if (state == ProcessingState.completed) {
+        _isPlaying = false;
+        _isLoading = false;
+        _isBuffering = false;
+        _stopListenTimer();
+        notifyListeners();
+        onTrackCompleted?.call();
+      }
+    });
   }
 
   // ══ تشغيل محطة ══
@@ -180,7 +192,9 @@ class RadioIntillegence extends ChangeNotifier {
       _isBuffering = false;
       _isPlaying = true;
 
-      _addToRecentlyPlayed(station.id);
+      if (RadioStationsData.byId(station.id) != null) {
+        _addToRecentlyPlayed(station.id);
+      }
       _startListenTimer();
       notifyListeners();
 
@@ -349,6 +363,7 @@ class RadioIntillegence extends ChangeNotifier {
     if (_currentStation == null) return;
     final list = RadioStationsData.all;
     final idx = list.indexWhere((s) => s.id == _currentStation!.id);
+    if (idx < 0) return;
     final next = (idx + 1) % list.length;
     await playStation(list[next]);
   }
@@ -357,6 +372,7 @@ class RadioIntillegence extends ChangeNotifier {
     if (_currentStation == null) return;
     final list = RadioStationsData.all;
     final idx = list.indexWhere((s) => s.id == _currentStation!.id);
+    if (idx < 0) return;
     final prev = (idx - 1 + list.length) % list.length;
     await playStation(list[prev]);
   }

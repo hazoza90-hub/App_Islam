@@ -20,15 +20,12 @@ import 'package:islamic_app/screens/prayer/more/services/adhan_image_preload_ser
 import 'package:islamic_app/screens/prayer/more/services/radio_services.dart';
 import 'package:islamic_app/screens/radio/data/radio_data.dart';
 import 'package:islamic_app/screens/radio/data/recitation_categories_data.dart';
-import 'package:islamic_app/screens/radio/services/Radio_Intillegence.dart';
 import 'package:islamic_app/screens/radio/services/audio_coordinator.dart';
 import 'package:islamic_app/screens/radio/services/image_cache_service.dart';
 import 'package:islamic_app/screens/radio/services/listening_history_service.dart';
 import 'package:islamic_app/screens/radio/video/services/video_download_service.dart';
 import 'package:islamic_app/screens/radio/video/services/video_watch_history_service.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/item_download_service.dart';
-import 'package:islamic_app/screens/radio/services/offline_radio_service.dart';
-import 'package:islamic_app/screens/radio/services/online_surah_service.dart';
 import 'package:islamic_app/screens/radio/services/radio_download_service.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/playlist_service.dart';
 import 'package:provider/provider.dart';
@@ -186,6 +183,46 @@ Future<void> _runDeferredStartupTasks({
   VideoWatchHistoryService().init();
 
   await Future.wait([
+    (() async {
+      try {
+        debugPrint('• AudioCoordinator init start');
+        await AudioCoordinator().init().timeout(
+          const Duration(seconds: 8),
+          onTimeout: () => debugPrint('⚠️ AudioCoordinator init timeout'),
+        );
+        debugPrint('• AudioCoordinator init done');
+      } catch (e) {
+        debugPrint('⚠️ AudioCoordinator init error: $e');
+      }
+    })(),
+    (() async {
+      try {
+        await RadioDownloadService().init();
+      } catch (e) {
+        debugPrint('⚠️ RadioDownloadService init error: $e');
+      }
+    })(),
+    (() async {
+      try {
+        await ItemDownloadService().init();
+      } catch (e) {
+        debugPrint('⚠️ ItemDownloadService init error: $e');
+      }
+    })(),
+    (() async {
+      try {
+        await ListeningHistoryService().init();
+      } catch (e) {
+        debugPrint('⚠️ ListeningHistoryService init error: $e');
+      }
+    })(),
+    (() async {
+      try {
+        await VideoDownloadService().init();
+      } catch (e) {
+        debugPrint('⚠️ VideoDownloadService init error: $e');
+      }
+    })(),
     (() async {
       try {
         debugPrint('• AppInitializer start');
@@ -456,35 +493,21 @@ class _AppBootstrapState extends State<AppBootstrap> {
                 create: (_) => PrayerTimesController()..initialize(),
               ),
               ChangeNotifierProvider(create: (_) => PrayerJourneyController()),
-              ChangeNotifierProvider(create: (_) => AudioCoordinator()),
-              ChangeNotifierProxyProvider<AudioCoordinator, RadioIntillegence>(
-                create: (_) => AudioCoordinator().onlineRadio..init(),
-                update: (_, coordinator, __) => coordinator.onlineRadio,
+              ChangeNotifierProvider.value(value: AudioCoordinator()),
+              ChangeNotifierProvider.value(
+                value: AudioCoordinator().onlineRadio,
               ),
-              ChangeNotifierProxyProvider<
-                AudioCoordinator,
-                OfflineRadioService
-              >(
-                create: (_) => AudioCoordinator().offlineRadio..init(),
-                update: (_, coordinator, __) => coordinator.offlineRadio,
+              ChangeNotifierProvider.value(
+                value: AudioCoordinator().offlineRadio,
               ),
-              ChangeNotifierProxyProvider<AudioCoordinator, OnlineSurahService>(
-                create: (_) => AudioCoordinator().onlineSurah..init(),
-                update: (_, coordinator, __) => coordinator.onlineSurah,
+              ChangeNotifierProvider.value(
+                value: AudioCoordinator().onlineSurah,
               ),
-              ChangeNotifierProvider(
-                create: (_) => RadioDownloadService()..init(),
-              ),
-              ChangeNotifierProvider(
-                create: (_) => ItemDownloadService()..init(),
-              ),
-              ChangeNotifierProvider(create: (_) => PlaylistService()),
-              ChangeNotifierProvider(
-                create: (_) => ListeningHistoryService()..init(),
-              ),
-              ChangeNotifierProvider(
-                create: (_) => VideoDownloadService()..init(),
-              ),
+              ChangeNotifierProvider.value(value: RadioDownloadService()),
+              ChangeNotifierProvider.value(value: ItemDownloadService()),
+              ChangeNotifierProvider.value(value: PlaylistService()),
+              ChangeNotifierProvider.value(value: ListeningHistoryService()),
+              ChangeNotifierProvider.value(value: VideoDownloadService()),
               ChangeNotifierProvider.value(value: _startupData!.authService),
               ChangeNotifierProvider.value(value: _startupData!.statsService),
               ChangeNotifierProvider.value(

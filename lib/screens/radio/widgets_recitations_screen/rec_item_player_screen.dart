@@ -53,7 +53,6 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
 
   StreamSubscription<Duration>? _positionSub;
   StreamSubscription<Duration?>? _durationSub;
-  StreamSubscription<ProcessingState>? _stateSub;
 
   static const Color _gold = RecColors.gold;
 
@@ -64,11 +63,8 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
   ValueNotifier(Duration.zero);
 
   bool _isLive = false;
-  bool _autoPlay = true;
 
   double _currentSpeed = 1.0;
-  DateTime? _sleepTimer;
-  Timer? _sleepTimerTask;
 
   @override
   void initState() {
@@ -94,52 +90,9 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
     });
   }
 
-  void _initPlayer() {
-    final radio = context.read<RadioIntillegence>();
-    _activePlayer = radio.player;
-    _isLive = !widget.isLocal && widget.station.url.startsWith('http');
-
-    // â•گâ•گ ط¥ظ„ط؛ط§ط، ط£ظٹ listeners ظ‚ط¯ظٹظ…ط© â•گâ•گ
-    _cancelListeners();
-
-    // â•گâ•گ ط§ظ„ط§ط³طھظ…ط§ط¹ ظ„ظ„ظˆظ‚طھ â•گâ•گ
-    _positionSub = _activePlayer?.positionStream.listen((pos) {
-      if (mounted) setState(() => _positionNotifier.value = pos);
-    });
-
-    _durationSub = _activePlayer?.durationStream.listen((dur) {
-      if (mounted && dur != null && dur.inSeconds > 0) {
-        setState(() {
-          _durationNotifier.value = dur;
-          _isLive = false;
-        });
-      }
-    });
-
-    _stateSub = _activePlayer?.processingStateStream.listen((state) {
-      if (!mounted) return;
-      if (state == ProcessingState.completed) {
-        _onTrackCompleted();
-      }
-    });
-  }
-
   void _cancelListeners() {
     _positionSub?.cancel();
     _durationSub?.cancel();
-    _stateSub?.cancel();
-  }
-
-  void _onTrackCompleted() {
-    if (!mounted || !_autoPlay) return;
-
-    final playlist = context.read<PlaylistService>();
-    if (!playlist.hasPlaylist) return;
-
-    final nextItem = playlist.next();
-    if (nextItem != null) {
-      _playPlaylistItemAndRefresh(nextItem);
-    }
   }
 
   @override
@@ -147,14 +100,13 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
     final key = widget.item.audioUrl ?? widget.station.url;
     final pos = _positionNotifier.value;
     if (pos.inSeconds > 0) {
-      // âœ… ط­ظپط¸ ظپظٹ ط§ظ„ظƒط§ط´ ط§ظ„ط³ط±ظٹط¹
+      // حفظ في الكاش السريع
       VideoCacheManager().savePosition(key, pos);
-      // âœ… ظˆظپظٹ SharedPreferences
+      // وفي SharedPreferences
       PlaybackPositionService().savePosition(key, pos);
     }
 
     _cancelListeners();
-    _sleepTimerTask?.cancel();
     _bgController.dispose();
     _equalizerController.dispose();
     _albumArtController.dispose();
@@ -183,14 +135,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
       }
     });
 
-    _stateSub = _activePlayer?.processingStateStream.listen((state) {
-      if (!mounted) return;
-      if (state == ProcessingState.completed) {
-        _onTrackCompleted();
-      }
-    });
-
-    // âœ… ط§ط³طھط¹ط§ط¯ط© ط§ظ„ظ…ظˆط¶ط¹
+    // استعادة الموضع
     _restoreSavedPosition();
   }
 
@@ -1268,44 +1213,57 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
 
           const SizedBox(width: 8),
 
-          // ظپظٹ _buildToolsRow ط£ط¶ظپ ظ‡ط°ط§ ط§ظ„ط²ط± ظپظٹ ط£ظˆظ„ ط§ظ„ظ‚ط§ط¦ظ…ط© ط¨ط¹ط¯ ط²ط± ط§ظ„ط±ط§ط¯ظٹظˆ
-
-          _toolBtn(
-            icon: _autoPlay
-                ? Icons.playlist_play_rounded
-                : Icons.playlist_remove_rounded,
-            label: _autoPlay ? 'تالي تلقائي ✓' : 'تالي تلقائي',
-            isActive: _autoPlay,
-            onTap: () {
-              setState(() => _autoPlay = !_autoPlay);
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    _autoPlay
-                        ? 'التشغيل التلقائي: مفعّل ▶'
-                        : 'التشغيل التلقائي: متوقف ■',
-                    style: GoogleFonts.cairo(),
-                    textDirection: TextDirection.rtl,
-                  ),
-                  backgroundColor: _autoPlay ? widget.primary : Colors.grey,
-                  behavior: SnackBarBehavior.floating,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  duration: const Duration(seconds: 2),
-                ),
+          Selector<AudioCoordinator, bool>(
+            selector: (_, coordinator) => coordinator.autoPlayPlaylist,
+            builder: (context, autoPlay, _) {
+              return _toolBtn(
+                icon:
+                    autoPlay
+                        ? Icons.playlist_play_rounded
+                        : Icons.playlist_remove_rounded,
+                label: autoPlay ? 'تالي تلقائي ✓' : 'تالي تلقائي',
+                isActive: autoPlay,
+                onTap: () {
+                  final nextValue = !autoPlay;
+                  AudioCoordinator().setAutoPlayPlaylist(nextValue);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        nextValue
+                            ? 'التشغيل التلقائي: مفعّل ▶'
+                            : 'التشغيل التلقائي: متوقف ■',
+                        style: GoogleFonts.cairo(),
+                        textDirection: TextDirection.rtl,
+                      ),
+                      backgroundColor: nextValue ? widget.primary : Colors.grey,
+                      behavior: SnackBarBehavior.floating,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      duration: const Duration(seconds: 2),
+                    ),
+                  );
+                },
               );
             },
           ),
 
           const SizedBox(width: 8),
 
-          // ط§ظ„ظ…ط¤ظ‚طھ
-          _toolBtn(
-            icon: Icons.timer_rounded,
-            label: _sleepTimer != null ? _getSleepTimerLabel() : 'مؤقت',
-            isActive: _sleepTimer != null,
-            onTap: () => _openSleepTimer(),
+          // المؤقت
+          Selector<AudioCoordinator, DateTime?>(
+            selector: (_, coordinator) => coordinator.sleepEndsAt,
+            builder: (_, sleepEndsAt, _) {
+              return _toolBtn(
+                icon: Icons.timer_rounded,
+                label:
+                    sleepEndsAt != null
+                        ? _getSleepTimerLabel(sleepEndsAt)
+                        : 'مؤقت',
+                isActive: sleepEndsAt != null,
+                onTap: () => _openSleepTimer(),
+              );
+            },
           ),
 
           const SizedBox(width: 8),
@@ -2195,15 +2153,16 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
   // ظ…ط¤ظ‚طھ ط§ظ„ظ†ظˆظ…
   // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
 
-  String _getSleepTimerLabel() {
-    if (_sleepTimer == null) return 'مؤقت';
-    final remaining = _sleepTimer!.difference(DateTime.now());
+  String _getSleepTimerLabel(DateTime? sleepEndsAt) {
+    if (sleepEndsAt == null) return 'مؤقت';
+    final remaining = sleepEndsAt.difference(DateTime.now());
     if (remaining.isNegative) return 'مؤقت';
     return '${remaining.inMinutes} د';
   }
 
   void _openSleepTimer() {
     final durations = [5, 10, 15, 30, 45, 60, 90];
+    final hasActiveSleepTimer = AudioCoordinator().sleepEndsAt != null;
 
     showModalBottomSheet(
       context: context,
@@ -2277,10 +2236,10 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
               }).toList(),
             ),
             const SizedBox(height: 12),
-            if (_sleepTimer != null)
+            if (hasActiveSleepTimer)
               GestureDetector(
                 onTap: () {
-                  setState(() => _sleepTimer = null);
+                  AudioCoordinator().setSleepTimer(null);
                   Navigator.pop(context);
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
@@ -2323,36 +2282,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
   }
 
   void _setSleepTimer(int minutes) {
-    _sleepTimerTask?.cancel();
-
-    setState(() {
-      _sleepTimer = DateTime.now().add(Duration(minutes: minutes));
-    });
-
-    _sleepTimerTask = Timer(Duration(minutes: minutes), () {
-      if (!mounted) return;
-
-      context.read<RadioIntillegence>().pause();
-
-      setState(() {
-        _sleepTimer = null;
-      });
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'تم إيقاف التشغيل تلقائياً ⏰',
-            style: GoogleFonts.cairo(),
-            textDirection: TextDirection.rtl,
-          ),
-          backgroundColor: widget.primary,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-        ),
-      );
-    });
+    AudioCoordinator().setSleepTimer(Duration(minutes: minutes));
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
