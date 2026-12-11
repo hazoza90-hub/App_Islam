@@ -39,7 +39,7 @@ class RecitationCategoriesData {
   // ✅ القائمة الحية - تُحدَّث واحدة واحدة
   static final List<RecitationCategory> _liveList = [];
   static final Set<String> _loadedCacheFiles = <String>{};
-  static int _loadedYouTubeCacheCount = 0;
+  static final Set<String> _loadedYouTubeCategoryIds = <String>{};
   static bool _initialized = false;
   static bool _initializing = false;
   static Completer<void>? _initCompleter;
@@ -68,7 +68,7 @@ class RecitationCategoriesData {
       ..clear()
       ..addAll(categories);
     _loadedCacheFiles.clear();
-    _loadedYouTubeCacheCount = 0;
+    _loadedYouTubeCategoryIds.clear();
     _initialized = initialized;
     _initializing = false;
     _initCompleter = null;
@@ -161,11 +161,33 @@ class RecitationCategoriesData {
     }
   }
 
+  static RecitationCategory _mergePreservingYouTube(
+    RecitationCategory existing,
+    RecitationCategory incoming,
+  ) {
+    if (!incoming.items.any(_isYouTubeGroupItem)) {
+      final existingYtGroups =
+          existing.items.where(_isYouTubeGroupItem).toList();
+      if (existingYtGroups.isNotEmpty) {
+        return RecitationCategory(
+          id: incoming.id,
+          title: incoming.title,
+          emoji: incoming.emoji,
+          description: incoming.description,
+          gradientColors: incoming.gradientColors,
+          imageUrl: incoming.imageUrl,
+          items: <RecitationItem>[...existingYtGroups, ...incoming.items],
+        );
+      }
+    }
+    return incoming;
+  }
+
   static void _addCategory(RecitationCategory cat) {
     final idx = _liveList.indexWhere((c) => c.id == cat.id);
     if (idx >= 0) {
-      // ✅ استبدل البيانات القديمة بالأحدث (مثلاً من remote)
-      _liveList[idx] = cat;
+      // ✅ استبدل البيانات القديمة بالأحدث مع الحفاظ على مجموعات يوتيوب إن لم يحتوِها الجديد
+      _liveList[idx] = _mergePreservingYouTube(_liveList[idx], cat);
     } else {
       _liveList.add(cat);
     }
@@ -180,7 +202,7 @@ class RecitationCategoriesData {
     for (final cat in cats) {
       final idx = _liveList.indexWhere((c) => c.id == cat.id);
       if (idx >= 0) {
-        _liveList[idx] = cat; // ✅ استبدل
+        _liveList[idx] = _mergePreservingYouTube(_liveList[idx], cat);
         changed = true;
       } else {
         _liveList.add(cat);
@@ -245,7 +267,7 @@ class RecitationCategoriesData {
   // ✅ تحميل كاش يوتيوب (بعد assets — يتجاوز القديم)
   // ══════════════════════════════════════════════════════
   static Future<void> _loadCachedYouTubeCategories() async {
-    _loadedYouTubeCacheCount = 0;
+    _loadedYouTubeCategoryIds.clear();
     try {
       final dir = await _getCacheDir();
       if (!await dir.exists()) return;
@@ -260,7 +282,11 @@ class RecitationCategoriesData {
           final cats = _parseJson(decoded);
           if (cats.isNotEmpty) {
             _addCategories(cats);
-            _loadedYouTubeCacheCount++;
+            for (final c in cats) {
+              if (c.id.isNotEmpty) {
+                _loadedYouTubeCategoryIds.add(c.id);
+              }
+            }
           }
         } catch (e) {
           debugPrint('⚠️ YouTube cache load failed [$name]: $e');
@@ -274,6 +300,21 @@ class RecitationCategoriesData {
   // ══════════════════════════════════════════════════════
   // ✅ المزامنة مع Hugging Face باستخدام ETag (304 Not Modified)
   // ══════════════════════════════════════════════════════
+  static String _categoryIdFromYouTubeFile(String fileName) {
+    final baseName = fileName.split('/').last;
+    for (final suffix in const [
+      '.youtube.json',
+      '.live.json',
+      '.videos.json',
+      '.shorts.json',
+    ]) {
+      if (baseName.endsWith(suffix)) {
+        return baseName.substring(0, baseName.length - suffix.length);
+      }
+    }
+    return baseName.replaceAll('.json', '');
+  }
+
   static bool _isYouTubeJsonFile(String fileName) {
     return fileName.endsWith('.youtube.json') ||
         fileName.endsWith('.live.json') ||
@@ -309,19 +350,20 @@ class RecitationCategoriesData {
       );
       if (indexRes.etagUpdated) etagsModified = true;
 
-      String? indexRaw;
-      if (indexRes.statusCode == 200) {
-        indexRaw = indexRes.body;
+      dynamic decoded;
+      if (indexRes.statusCode == 200 && indexRes.decoded != null) {
+        decoded = indexRes.decoded;
       } else {
-        indexRaw = await _readCacheFileRaw(_hfIndexCacheFileName);
+        final indexRaw = await _readCacheFileRaw(_hfIndexCacheFileName);
+        if (indexRaw == null || indexRaw.trim().isEmpty) {
+          debugPrint(
+            '⚠️ [hf] Index unavailable (status=${indexRes.statusCode})',
+          );
+          return;
+        }
+        decoded = await compute(jsonDecode, indexRaw);
       }
 
-      if (indexRaw == null || indexRaw.trim().isEmpty) {
-        debugPrint('⚠️ [hf] Index unavailable (status=${indexRes.statusCode})');
-        return;
-      }
-
-      final decoded = await compute(jsonDecode, indexRaw);
       final fileNames = _extractIndexFileNames(decoded);
       final contentFiles =
           fileNames.where((f) => !_isYouTubeJsonFile(f)).toList();
@@ -364,10 +406,9 @@ class RecitationCategoriesData {
                 return;
               }
 
-              if (res.statusCode == 200 && res.body != null) {
+              if (res.statusCode == 200 && res.decoded != null) {
                 try {
-                  final fileDecoded = await compute(jsonDecode, res.body!);
-                  final cats = _parseJson(fileDecoded);
+                  final cats = _parseJson(res.decoded);
                   _addCategories(cats);
                   _loadedCacheFiles.add(safeName);
                   debugPrint('✅ [hf] $safeName (+${cats.length})');
@@ -448,7 +489,7 @@ class RecitationCategoriesData {
     _initialized = false;
     _liveList.clear();
     _loadedCacheFiles.clear();
-    _loadedYouTubeCacheCount = 0;
+    _loadedYouTubeCategoryIds.clear();
     await initialize(refreshRemote: true);
   }
 
@@ -460,7 +501,7 @@ class RecitationCategoriesData {
     _initialized = false;
     _liveList.clear();
     _loadedCacheFiles.clear();
-    _loadedYouTubeCacheCount = 0;
+    _loadedYouTubeCategoryIds.clear();
     await initialize(refreshRemote: true);
   }
 
@@ -526,7 +567,7 @@ class RecitationCategoriesData {
     }
   }
 
-  static Future<({int statusCode, String? body, bool etagUpdated})>
+  static Future<({int statusCode, String? body, dynamic decoded, bool etagUpdated})>
   _fetchWithEtag({
     required http.Client client,
     required String url,
@@ -547,10 +588,28 @@ class RecitationCategoriesData {
         .timeout(timeout);
 
     if (response.statusCode == 304) {
-      return (statusCode: 304, body: null, etagUpdated: false);
+      return (statusCode: 304, body: null, decoded: null, etagUpdated: false);
     }
 
     if (response.statusCode == 200) {
+      final trimmed = response.body.trimLeft();
+      if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) {
+        debugPrint(
+          '⚠️ [hf] Rejected non-JSON 200 response for $cacheFileName (possible captive portal)',
+        );
+        return (statusCode: -1, body: null, decoded: null, etagUpdated: false);
+      }
+
+      dynamic decoded;
+      try {
+        decoded = await compute(jsonDecode, response.body);
+      } catch (e) {
+        debugPrint(
+          '⚠️ [hf] Rejected invalid JSON 200 response for $cacheFileName: $e',
+        );
+        return (statusCode: -1, body: null, decoded: null, etagUpdated: false);
+      }
+
       await _cacheFile(cacheFileName, response.body);
       final newEtag = response.headers['etag']?.trim();
       var etagUpdated = false;
@@ -558,10 +617,20 @@ class RecitationCategoriesData {
         etags[cacheFileName] = newEtag;
         etagUpdated = true;
       }
-      return (statusCode: 200, body: response.body, etagUpdated: etagUpdated);
+      return (
+        statusCode: 200,
+        body: response.body,
+        decoded: decoded,
+        etagUpdated: etagUpdated,
+      );
     }
 
-    return (statusCode: response.statusCode, body: null, etagUpdated: false);
+    return (
+      statusCode: response.statusCode,
+      body: null,
+      decoded: null,
+      etagUpdated: false,
+    );
   }
 
   static Future<List<RecitationCategory>?> _loadSingleCacheFile(
@@ -583,7 +652,7 @@ class RecitationCategoriesData {
       if (idx < 0) return;
       final json = jsonEncode(_liveList[idx].toJson());
       await _cacheFile('youtube_$categoryId.json', json);
-      _loadedYouTubeCacheCount++;
+      _loadedYouTubeCategoryIds.add(categoryId);
     } catch (_) {}
   }
 
@@ -1021,15 +1090,15 @@ class RecitationCategoriesData {
       );
       if (indexRes.etagUpdated) etagsModified = true;
 
-      String? indexRaw;
-      if (indexRes.statusCode == 200) {
-        indexRaw = indexRes.body;
+      dynamic indexDecoded;
+      if (indexRes.statusCode == 200 && indexRes.decoded != null) {
+        indexDecoded = indexRes.decoded;
       } else {
-        indexRaw = await _readCacheFileRaw(_hfIndexCacheFileName);
+        final indexRaw = await _readCacheFileRaw(_hfIndexCacheFileName);
+        if (indexRaw == null || indexRaw.trim().isEmpty) return false;
+        indexDecoded = await compute(jsonDecode, indexRaw);
       }
-      if (indexRaw == null || indexRaw.trim().isEmpty) return false;
 
-      final indexDecoded = await compute(jsonDecode, indexRaw);
       final youtubeFiles =
           _extractIndexFileNames(indexDecoded).where(_isYouTubeJsonFile).toList();
       if (youtubeFiles.isEmpty) return false;
@@ -1061,8 +1130,16 @@ class RecitationCategoriesData {
               if (res.etagUpdated) etagsModified = true;
 
               if (res.statusCode == 304) {
-                if (_loadedYouTubeCacheCount > 0 ||
-                    _loadedCacheFiles.contains(safeName)) {
+                final expectedCatId = _categoryIdFromYouTubeFile(file);
+                final alreadyLoadedInLive =
+                    _loadedYouTubeCategoryIds.contains(expectedCatId) &&
+                    _liveList.any(
+                      (c) =>
+                          c.id == expectedCatId &&
+                          c.items.any(_isYouTubeGroupItem),
+                    );
+                if (_loadedCacheFiles.contains(safeName) ||
+                    alreadyLoadedInLive) {
                   return null; // ✅ محمّل من الكاش بالفعل — لا داعي لإعادة فك JSON
                 }
                 final cached = await _loadSingleCacheFile(safeName);
@@ -1070,9 +1147,8 @@ class RecitationCategoriesData {
                 return (file: file, safeName: safeName, cat: cached.first);
               }
 
-              if (res.statusCode == 200 && res.body != null) {
-                final decoded = await compute(jsonDecode, res.body!);
-                final cats = _parseJson(decoded);
+              if (res.statusCode == 200 && res.decoded != null) {
+                final cats = _parseJson(res.decoded);
                 if (cats.isEmpty) return null;
                 return (file: file, safeName: safeName, cat: cats.first);
               }
@@ -1138,19 +1214,20 @@ class RecitationCategoriesData {
       );
       if (manifestRes.etagUpdated) etagsModified = true;
 
-      String? manifestRaw;
-      if (manifestRes.statusCode == 200) {
-        manifestRaw = manifestRes.body;
+      dynamic manifest;
+      if (manifestRes.statusCode == 200 && manifestRes.decoded != null) {
+        manifest = manifestRes.decoded;
       } else {
-        manifestRaw = await _readCacheFileRaw(_hfYouTubeManifestCacheFileName);
+        final manifestRaw = await _readCacheFileRaw(
+          _hfYouTubeManifestCacheFileName,
+        );
+        if (manifestRaw == null || manifestRaw.trim().isEmpty) {
+          debugPrint('❌ YouTube live: manifest not found');
+          return false;
+        }
+        manifest = jsonDecode(manifestRaw);
       }
 
-      if (manifestRaw == null || manifestRaw.trim().isEmpty) {
-        debugPrint('❌ YouTube live: manifest not found');
-        return false;
-      }
-
-      final manifest = jsonDecode(manifestRaw);
       if (manifest is! Map<String, dynamic>) {
         debugPrint('❌ YouTube live: invalid manifest format');
         return false;

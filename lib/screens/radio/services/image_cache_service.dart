@@ -10,16 +10,28 @@ class ImageCacheService {
   factory ImageCacheService() => _instance;
   ImageCacheService._internal();
 
+  static const int _maxCachedImages = 300;
+  static const int _maxConcurrentPreloads = 4;
+  static const Duration _downloadTimeout = Duration(seconds: 12);
+
   final Map<String, String> _pathCache = {};
   final Set<String> _downloading = {};
 
   bool _initialized = false;
+  bool _isEvicting = false;
   String? _cacheDir;
+
+  bool _isValidImageUrl(String url) {
+    if (url.isEmpty) return false;
+    if (!url.startsWith('https://')) return false;
+    if (url.toLowerCase().contains('hozifa460')) return false;
+    return true;
+  }
 
   Future<void> init() async {
     if (_initialized) return;
 
-    final dir = await getApplicationDocumentsDirectory();
+    final dir = await getTemporaryDirectory();
     _cacheDir = '${dir.path}/radio_image_cache';
 
     final cacheFolder = Directory(_cacheDir!);
@@ -41,7 +53,8 @@ class ImageCacheService {
 
     await for (final entity in dir.list()) {
       if (entity is File) {
-        final fileName = entity.path.split('/').last;
+        final fileName =
+            entity.path.split(Platform.pathSeparator).last.split('/').last;
         _pathCache[fileName] = entity.path;
       }
     }
@@ -50,32 +63,52 @@ class ImageCacheService {
   Future<void> preloadImages(List<String> imageUrls) async {
     await init();
 
-    final urls = imageUrls
-        .where((e) => e.isNotEmpty)
-        .toSet()
-        .toList();
+    final urls = imageUrls.where(_isValidImageUrl).toSet().toList();
+    if (urls.isEmpty) return;
 
+    final toFetch = <({String url, String key})>[];
     for (final url in urls) {
       final key = _keyFromUrl(url);
       if (_pathCache.containsKey(key) || _downloading.contains(key)) {
         continue;
       }
+      toFetch.add((url: url, key: key));
+    }
+    if (toFetch.isEmpty) return;
 
-      _downloading.add(key);
-      _downloadAndCache(url, key).whenComplete(() {
-        _downloading.remove(key);
-      });
+    final client = http.Client();
+    try {
+      for (var i = 0; i < toFetch.length; i += _maxConcurrentPreloads) {
+        final end =
+            (i + _maxConcurrentPreloads < toFetch.length)
+                ? i + _maxConcurrentPreloads
+                : toFetch.length;
+        final batch = toFetch.sublist(i, end);
+
+        await Future.wait(
+          batch.map((entry) async {
+            _downloading.add(entry.key);
+            try {
+              await _downloadAndCache(entry.url, entry.key, client: client);
+            } finally {
+              _downloading.remove(entry.key);
+            }
+          }),
+        );
+      }
+    } finally {
+      client.close();
     }
   }
 
   String? getLocalPath(String imageUrl) {
-    if (imageUrl.isEmpty) return null;
+    if (!_isValidImageUrl(imageUrl)) return null;
     final key = _keyFromUrl(imageUrl);
     return _pathCache[key];
   }
 
   Future<String?> getLocalPathAsync(String imageUrl) async {
-    if (imageUrl.isEmpty) return null;
+    if (!_isValidImageUrl(imageUrl)) return null;
 
     await init();
 
@@ -96,12 +129,21 @@ class ImageCacheService {
   }
 
   bool isCached(String imageUrl) {
-    if (imageUrl.isEmpty) return false;
+    if (!_isValidImageUrl(imageUrl)) return false;
     final key = _keyFromUrl(imageUrl);
     return _pathCache.containsKey(key);
   }
 
-  Future<String?> _downloadAndCache(String url, String key) async {
+  Future<String?> _downloadAndCache(
+    String url,
+    String key, {
+    http.Client? client,
+  }) async {
+    if (!_isValidImageUrl(url)) return null;
+
+    final ownedClient = client == null ? http.Client() : null;
+    final activeClient = client ?? ownedClient!;
+
     try {
       if (_cacheDir == null) await init();
       if (_cacheDir == null) return null;
@@ -117,10 +159,9 @@ class ImageCacheService {
         }
       }
 
-      final response = await http.get(
-        Uri.parse(url),
-        headers: {'User-Agent': 'Mozilla/5.0'},
-      );
+      final response = await activeClient
+          .get(Uri.parse(url), headers: const {'User-Agent': 'Mozilla/5.0'})
+          .timeout(_downloadTimeout);
 
       if (response.statusCode != 200 || response.bodyBytes.length < 100) {
         return null;
@@ -128,10 +169,52 @@ class ImageCacheService {
 
       await file.writeAsBytes(response.bodyBytes, flush: true);
       _pathCache[key] = filePath;
+
+      if (_pathCache.length > _maxCachedImages) {
+        await _evictOldestIfNeeded();
+      }
       return filePath;
     } catch (e) {
       debugPrint('❌ ImageCacheService download error: $e');
       return null;
+    } finally {
+      ownedClient?.close();
+    }
+  }
+
+  Future<void> _evictOldestIfNeeded() async {
+    if (_isEvicting || _cacheDir == null) return;
+    _isEvicting = true;
+    try {
+      final dir = Directory(_cacheDir!);
+      if (!await dir.exists()) return;
+
+      final entries = <({File file, String key, DateTime modified})>[];
+      await for (final entity in dir.list()) {
+        if (entity is File) {
+          final stat = await entity.stat();
+          final key =
+              entity.path.split(Platform.pathSeparator).last.split('/').last;
+          entries.add((file: entity, key: key, modified: stat.modified));
+        }
+      }
+
+      if (entries.length <= _maxCachedImages) return;
+
+      entries.sort((a, b) => a.modified.compareTo(b.modified));
+      final toRemove = entries.length - _maxCachedImages;
+      for (var i = 0; i < toRemove; i++) {
+        try {
+          if (await entries[i].file.exists()) {
+            await entries[i].file.delete();
+          }
+          _pathCache.remove(entries[i].key);
+        } catch (_) {}
+      }
+    } catch (e) {
+      debugPrint('⚠️ ImageCacheService eviction error: $e');
+    } finally {
+      _isEvicting = false;
     }
   }
 
@@ -185,7 +268,7 @@ class ImageCacheService {
 
   String _keyFromUrl(String url) {
     final bytes = utf8.encode(url);
-    final hash = md5.convert(bytes).toString();
+    final hash = sha256.convert(bytes).toString().substring(0, 32);
 
     String ext = 'jpg';
     if (url.toLowerCase().contains('.png')) {

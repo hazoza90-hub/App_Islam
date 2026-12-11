@@ -1,5 +1,5 @@
 
-// lib/screens/radio/video/video_download_service.dart
+// lib/screens/radio/video/services/video_download_service.dart
 
 import 'dart:io';
 import 'package:flutter/foundation.dart';
@@ -8,6 +8,10 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 enum VideoDownloadStatus { none, downloading, downloaded, error }
+
+class _VideoDownloadCancelledException implements Exception {
+  const _VideoDownloadCancelledException();
+}
 
 class VideoDownloadInfo {
   VideoDownloadStatus status;
@@ -25,27 +29,28 @@ class VideoDownloadInfo {
 
 class VideoDownloadService extends ChangeNotifier {
   static final VideoDownloadService _instance =
-  VideoDownloadService._internal();
+      VideoDownloadService._internal();
   factory VideoDownloadService() => _instance;
   VideoDownloadService._internal();
+
+  static const int _minValidVideoBytes = 1000;
 
   final Map<String, VideoDownloadInfo> _downloads = {};
   final Map<String, bool> _cancelFlags = {};
   final Map<String, double> _lastNotifiedProgress = {};
+  final Map<String, http.Client> _activeClients = {};
 
   VideoDownloadInfo? getInfo(String videoId) => _downloads[videoId];
 
   VideoDownloadStatus getStatus(String videoId) =>
       _downloads[videoId]?.status ?? VideoDownloadStatus.none;
 
-  double getProgress(String videoId) =>
-      _downloads[videoId]?.progress ?? 0;
+  double getProgress(String videoId) => _downloads[videoId]?.progress ?? 0;
 
   bool isDownloaded(String videoId) =>
       _downloads[videoId]?.status == VideoDownloadStatus.downloaded;
 
-  String? getLocalPath(String videoId) =>
-      _downloads[videoId]?.localPath;
+  String? getLocalPath(String videoId) => _downloads[videoId]?.localPath;
 
   static String videoIdFromUrl(String url) {
     int hash = 5381;
@@ -64,21 +69,32 @@ class VideoDownloadService extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       final keys = prefs.getStringList('video_downloads_keys') ?? [];
+      final validKeys = <String>[];
+      var pruned = false;
 
       for (final key in keys) {
         final path = prefs.getString('video_path_$key');
         if (path != null) {
           final file = File(path);
-          if (await file.exists() && await file.length() > 1000) {
+          if (await file.exists() &&
+              await file.length() >= _minValidVideoBytes) {
+            validKeys.add(key);
             _downloads[key] = VideoDownloadInfo(
               status: VideoDownloadStatus.downloaded,
               progress: 1.0,
               localPath: path,
             );
           } else {
+            pruned = true;
             await prefs.remove('video_path_$key');
           }
+        } else {
+          pruned = true;
         }
+      }
+
+      if (pruned) {
+        await prefs.setStringList('video_downloads_keys', validKeys);
       }
       notifyListeners();
     } catch (e) {
@@ -87,7 +103,7 @@ class VideoDownloadService extends ChangeNotifier {
   }
 
   // ══════════════════════════════════════════════════════
-  // تحميل
+  // تحميل (Scoped Storage + اسم فريد + .tmp ذري + finally مضمون)
   // ══════════════════════════════════════════════════════
 
   Future<void> downloadVideo({
@@ -119,10 +135,11 @@ class VideoDownloadService extends ChangeNotifier {
           .trim();
 
       final fileName =
-      safeName.isNotEmpty ? '$safeName.mp4' : '$videoId.mp4';
+          safeName.isNotEmpty ? '${safeName}_$videoId.mp4' : '$videoId.mp4';
       final file = File('${dir.path}/$fileName');
+      final tmpFile = File('${file.path}.tmp');
 
-      if (await file.exists() && await file.length() > 1000) {
+      if (await file.exists() && await file.length() >= _minValidVideoBytes) {
         _downloads[videoId] = VideoDownloadInfo(
           status: VideoDownloadStatus.downloaded,
           progress: 1.0,
@@ -140,10 +157,14 @@ class VideoDownloadService extends ChangeNotifier {
       });
 
       final client = http.Client();
+      _activeClients[videoId] = client;
+      IOSink? sink;
+      var completedSuccessfully = false;
+
       try {
-        final response = await client.send(request).timeout(
-          const Duration(minutes: 30),
-        );
+        final response = await client
+            .send(request)
+            .timeout(const Duration(minutes: 30));
 
         if (response.statusCode != 200) {
           throw Exception('HTTP ${response.statusCode}');
@@ -152,19 +173,11 @@ class VideoDownloadService extends ChangeNotifier {
         final totalBytes = response.contentLength ?? 0;
         int receivedBytes = 0;
 
-        final sink = file.openWrite();
+        sink = tmpFile.openWrite();
 
         await for (final chunk in response.stream) {
           if (_cancelFlags[videoId] == true) {
-            await sink.flush();
-            await sink.close();
-            if (await file.exists()) await file.delete();
-            _downloads[videoId]!.status = VideoDownloadStatus.none;
-            _downloads[videoId]!.progress = 0;
-            _cancelFlags.remove(videoId);
-            _lastNotifiedProgress.remove(videoId);
-            notifyListeners();
-            return;
+            throw const _VideoDownloadCancelledException();
           }
 
           receivedBytes += chunk.length;
@@ -173,18 +186,46 @@ class VideoDownloadService extends ChangeNotifier {
           if (totalBytes > 0) {
             final progress = (receivedBytes / totalBytes).clamp(0.0, 1.0);
             final lastNotified = _lastNotifiedProgress[videoId] ?? -1.0;
-            if (progress - lastNotified >= 0.01 || progress >= 1.0) {
-              _downloads[videoId]!.progress = progress;
+            if (progress - lastNotified >= 0.02 || progress >= 1.0) {
+              _downloads[videoId]?.progress = progress;
               _lastNotifiedProgress[videoId] = progress;
               notifyListeners();
             }
           }
         }
 
+        if (_cancelFlags[videoId] == true) {
+          throw const _VideoDownloadCancelledException();
+        }
+
         await sink.flush();
         await sink.close();
+        sink = null;
+
+        final savedSize = await tmpFile.length();
+        if (savedSize < _minValidVideoBytes ||
+            (totalBytes > 0 && receivedBytes < totalBytes)) {
+          throw Exception('ملف الفيديو غير مكتمل');
+        }
+
+        if (await file.exists()) {
+          await file.delete();
+        }
+        await tmpFile.rename(file.path);
+        completedSuccessfully = true;
       } finally {
+        try {
+          await sink?.close();
+        } catch (_) {}
+        if (identical(_activeClients[videoId], client)) {
+          _activeClients.remove(videoId);
+        }
         client.close();
+        if (!completedSuccessfully && await tmpFile.exists()) {
+          try {
+            await tmpFile.delete();
+          } catch (_) {}
+        }
       }
 
       _downloads[videoId] = VideoDownloadInfo(
@@ -193,11 +234,26 @@ class VideoDownloadService extends ChangeNotifier {
         localPath: file.path,
       );
 
+      _cancelFlags.remove(videoId);
+      _lastNotifiedProgress.remove(videoId);
       await _saveDownload(videoId, file.path);
+      notifyListeners();
+    } on _VideoDownloadCancelledException {
+      _downloads[videoId] = VideoDownloadInfo(
+        status: VideoDownloadStatus.none,
+        progress: 0,
+      );
+      _cancelFlags.remove(videoId);
+      _lastNotifiedProgress.remove(videoId);
       notifyListeners();
     } catch (e) {
       debugPrint('❌ Video download error: $e');
-      if (_cancelFlags[videoId] != true) {
+      if (_cancelFlags[videoId] == true) {
+        _downloads[videoId] = VideoDownloadInfo(
+          status: VideoDownloadStatus.none,
+          progress: 0,
+        );
+      } else {
         _downloads[videoId] = VideoDownloadInfo(
           status: VideoDownloadStatus.error,
           error: e.toString(),
@@ -211,6 +267,7 @@ class VideoDownloadService extends ChangeNotifier {
 
   void cancelDownload(String videoId) {
     _cancelFlags[videoId] = true;
+    _activeClients.remove(videoId)?.close();
   }
 
   Future<void> deleteDownload(String videoId) async {
@@ -239,15 +296,8 @@ class VideoDownloadService extends ChangeNotifier {
   }
 
   Future<Directory> _getVideoDir([String? customDir]) async {
-    if (Platform.isAndroid) {
-      final base = Directory('/storage/emulated/0/Download/مرئيات');
-      if (customDir != null) {
-        return Directory('${base.path}/$customDir');
-      }
-      return base;
-    }
     final base = await getApplicationDocumentsDirectory();
-    if (customDir != null) {
+    if (customDir != null && customDir.isNotEmpty) {
       return Directory('${base.path}/videos_offline/$customDir');
     }
     return Directory('${base.path}/videos_offline');

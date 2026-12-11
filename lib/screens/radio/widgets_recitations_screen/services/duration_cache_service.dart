@@ -1,15 +1,19 @@
 // lib/screens/radio/widgets_recitations_screen/services/duration_cache_service.dart
 
 import 'dart:async';
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class DurationCacheService {
   static final DurationCacheService _instance =
-  DurationCacheService._internal();
+      DurationCacheService._internal();
   factory DurationCacheService() => _instance;
   DurationCacheService._internal();
+
+  static const int _maxQueueSize = 15;
 
   // ✅ Cache في الذاكرة
   final Map<String, Duration> _memCache = {};
@@ -53,6 +57,15 @@ class DurationCacheService {
     // ✅ إذا كان جاري التحميل بالفعل
     if (_pending.contains(key)) return null;
 
+    // ✅ سقف طابور الانتظار (15) لمنع تراكم الطلبات عند التمرير السريع
+    while (_queue.length >= _maxQueueSize) {
+      final oldest = _queue.removeAt(0);
+      _pending.remove(oldest.key);
+      if (!oldest.completer.isCompleted) {
+        oldest.completer.complete(null);
+      }
+    }
+
     // ✅ أضف للـ queue
     final completer = Completer<Duration?>();
     _queue.add(_DurationTask(url: audioUrl, key: key, completer: completer));
@@ -75,9 +88,13 @@ class DurationCacheService {
           _memCache[task.key] = duration;
           await _saveToPrefs(task.key, duration);
         }
-        task.completer.complete(duration);
+        if (!task.completer.isCompleted) {
+          task.completer.complete(duration);
+        }
       } catch (_) {
-        task.completer.complete(null);
+        if (!task.completer.isCompleted) {
+          task.completer.complete(null);
+        }
       } finally {
         _pending.remove(task.key);
       }
@@ -93,7 +110,10 @@ class DurationCacheService {
 
   Future<Duration?> _fetchDuration(String url) async {
     try {
-      _sharedPlayer ??= AudioPlayer();
+      _sharedPlayer ??= AudioPlayer(
+        handleInterruptions: false,
+        androidApplyAudioAttributes: false,
+      );
 
       final duration = await _sharedPlayer!
           .setUrl(url)
@@ -126,7 +146,8 @@ class DurationCacheService {
     } catch (_) {}
   }
 
-  String _keyFrom(String url) => url.hashCode.abs().toString();
+  String _keyFrom(String url) =>
+      sha256.convert(utf8.encode(url)).toString().substring(0, 16);
 
   void clearMemCache() => _memCache.clear();
 
@@ -147,10 +168,15 @@ class DurationCacheService {
   }
 
   void dispose() {
-    _sharedPlayer?.dispose();
-    _sharedPlayer = null;
+    for (final task in _queue) {
+      if (!task.completer.isCompleted) {
+        task.completer.complete(null);
+      }
+    }
     _queue.clear();
     _pending.clear();
+    _sharedPlayer?.dispose();
+    _sharedPlayer = null;
   }
 }
 

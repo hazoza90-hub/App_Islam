@@ -6,9 +6,10 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import '../models/radio_station.dart';
-import '../models/surah_model.dart';
 import '../data/quran_data.dart';
+import '../data/radio_data.dart';
+import '../models/radio_station.dart';
+import '../widgets_recitations_screen/services/item_download_service.dart';
 
 enum DownloadStatus { notDownloaded, downloading, downloaded, error }
 
@@ -49,14 +50,24 @@ class StationDownloadInfo {
   bool get hasDownloads => downloadedSurahs.isNotEmpty;
 }
 
+class _DownloadCancelledException implements Exception {
+  const _DownloadCancelledException();
+}
+
 class RadioDownloadService extends ChangeNotifier {
   static final RadioDownloadService _instance =
-  RadioDownloadService._internal();
+      RadioDownloadService._internal();
   factory RadioDownloadService() => _instance;
   RadioDownloadService._internal();
 
+  static const int _minValidAudioBytes = 1000;
+
   final Map<int, StationDownloadInfo> _downloadInfo = {};
   final Map<int, bool> _cancelFlags = {};
+  final Map<int, http.Client> _activeClients = {};
+  final Set<int> _activeStationDownloads = {};
+  final Map<int, Set<int>> _nativeSurahNumbers = {};
+  final Map<int, Map<int, String>> _externalSurahPaths = {};
 
   StationDownloadInfo? getInfo(int stationId) => _downloadInfo[stationId];
 
@@ -76,29 +87,60 @@ class RadioDownloadService extends ChangeNotifier {
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
     final downloaded = prefs.getStringList('downloaded_stations') ?? [];
+    final itemService = ItemDownloadService();
 
     for (final idStr in downloaded) {
       final id = int.tryParse(idStr);
       if (id == null) continue;
 
       final dir = await _getStationDir(id);
-      if (!await dir.exists()) continue;
+      final nativeSurahs = <int>{};
+      final station = RadioStationsData.byId(id);
 
-      final files = dir.listSync().whereType<File>().toList();
-      final surahNumbers = <int>{};
+      if (await dir.exists()) {
+        final entities = await dir.list().toList();
+        for (final file in entities.whereType<File>()) {
+          if (file.path.endsWith('.tmp')) {
+            try {
+              await file.delete();
+            } catch (_) {}
+            continue;
+          }
+          if (!file.path.endsWith('.mp3')) continue;
+          final size = await file.length();
+          if (size < _minValidAudioBytes) continue;
 
-      for (final file in files) {
-        final name = file.path.split('/').last.replaceAll('.mp3', '');
-        final num = int.tryParse(name);
-        if (num != null) surahNumbers.add(num);
+          final name = file.path
+              .split(Platform.pathSeparator)
+              .last
+              .split('/')
+              .last
+              .replaceAll('.mp3', '');
+          final num = int.tryParse(name);
+          if (num != null) {
+            nativeSurahs.add(num);
+            if (station != null) {
+              itemService.mirrorSurahFromRadioDownload(station, num, file.path);
+            }
+          }
+        }
       }
 
-      if (surahNumbers.isNotEmpty) {
+      if (nativeSurahs.isNotEmpty) {
+        _nativeSurahNumbers[id] = nativeSurahs;
+      }
+
+      final combined = <int>{
+        ...nativeSurahs,
+        ...(_externalSurahPaths[id]?.keys ?? const <int>[]),
+      };
+
+      if (combined.isNotEmpty) {
         _downloadInfo[id] = StationDownloadInfo(
           stationId: id,
           status: DownloadStatus.downloaded,
-          downloadedCount: surahNumbers.length,
-          downloadedSurahs: surahNumbers,
+          downloadedCount: combined.length,
+          downloadedSurahs: combined,
           progress: 1.0,
         );
       }
@@ -106,34 +148,86 @@ class RadioDownloadService extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ══ تحميل سور محددة ══
+  // ══ توحيد السور المحملة من ItemDownloadService ══
+  void registerExternalSurah(int stationId, int surahNumber, String path) {
+    final extMap = _externalSurahPaths.putIfAbsent(stationId, () => {});
+    if (extMap[surahNumber] == path &&
+        (_downloadInfo[stationId]?.downloadedSurahs.contains(surahNumber) ??
+            false)) {
+      return;
+    }
+    extMap[surahNumber] = path;
+
+    final info = _downloadInfo.putIfAbsent(
+      stationId,
+      () => StationDownloadInfo(stationId: stationId),
+    );
+    info.downloadedSurahs.add(surahNumber);
+    if (info.status != DownloadStatus.downloading) {
+      info.status = DownloadStatus.downloaded;
+      info.downloadedCount = info.downloadedSurahs.length;
+      info.progress = 1.0;
+    }
+
+    unawaited(_saveDownloadedStation(stationId));
+    notifyListeners();
+  }
+
+  void unregisterExternalSurah(int stationId, int surahNumber) {
+    _externalSurahPaths[stationId]?.remove(surahNumber);
+    if (_externalSurahPaths[stationId]?.isEmpty ?? false) {
+      _externalSurahPaths.remove(stationId);
+    }
+
+    final hasNative =
+        _nativeSurahNumbers[stationId]?.contains(surahNumber) ?? false;
+    final info = _downloadInfo[stationId];
+    if (!hasNative && info != null) {
+      info.downloadedSurahs.remove(surahNumber);
+      if (info.downloadedSurahs.isEmpty &&
+          info.status != DownloadStatus.downloading) {
+        info.status = DownloadStatus.notDownloaded;
+        info.downloadedCount = 0;
+        info.progress = 0;
+        unawaited(_removeDownloadedStation(stationId));
+      } else if (info.status != DownloadStatus.downloading) {
+        info.downloadedCount = info.downloadedSurahs.length;
+      }
+    }
+    notifyListeners();
+  }
+
+  // ══ تحميل سور محددة (Streaming ذري بـ .tmp وإلغاء فوري) ══
   Future<void> downloadSurahs({
     required IslamicRadioStation station,
     required List<int> surahNumbers,
   }) async {
     if (station.downloadBaseUrl == null) return;
+    if (_activeStationDownloads.contains(station.id)) return;
 
     // السور التي تحتاج تحميل فعلي (غير موجودة)
-    final existing = getDownloadedSurahs(station.id);
+    final existing = Set<int>.from(getDownloadedSurahs(station.id));
     final toDownload =
-    surahNumbers.where((n) => !existing.contains(n)).toList();
+        surahNumbers.where((n) => !existing.contains(n)).toList();
 
     if (toDownload.isEmpty) return;
 
+    _activeStationDownloads.add(station.id);
     _cancelFlags[station.id] = false;
 
-    // تحديث الحالة
-    if (_downloadInfo[station.id] == null) {
-      _downloadInfo[station.id] = StationDownloadInfo(
+    final info = _downloadInfo.putIfAbsent(
+      station.id,
+      () => StationDownloadInfo(
         stationId: station.id,
-        downloadedSurahs: Set.from(existing),
-      );
-    }
+        downloadedSurahs: existing,
+      ),
+    );
 
-    _downloadInfo[station.id]!.status = DownloadStatus.downloading;
-    _downloadInfo[station.id]!.totalToDownload = toDownload.length;
-    _downloadInfo[station.id]!.downloadedCount = 0;
-    _downloadInfo[station.id]!.progress = 0;
+    info.status = DownloadStatus.downloading;
+    info.totalToDownload = toDownload.length;
+    info.downloadedCount = 0;
+    info.progress = 0;
+    info.error = null;
     notifyListeners();
 
     try {
@@ -141,13 +235,16 @@ class RadioDownloadService extends ChangeNotifier {
       if (!await dir.exists()) await dir.create(recursive: true);
 
       int done = 0;
+      double lastNotifiedProgress = 0;
+      var lastNotifyTime = DateTime.now();
+      final itemService = ItemDownloadService();
 
       for (final surahNum in toDownload) {
         if (_cancelFlags[station.id] == true) {
-          _downloadInfo[station.id]!.status =
-          _downloadInfo[station.id]!.downloadedSurahs.isNotEmpty
-              ? DownloadStatus.downloaded
-              : DownloadStatus.notDownloaded;
+          info.status =
+              info.downloadedSurahs.isNotEmpty
+                  ? DownloadStatus.downloaded
+                  : DownloadStatus.notDownloaded;
           notifyListeners();
           return;
         }
@@ -157,38 +254,144 @@ class RadioDownloadService extends ChangeNotifier {
 
         final fileName = '${surahNum.toString().padLeft(3, '0')}.mp3';
         final file = File('${dir.path}/$fileName');
+        final tmpFile = File('${file.path}.tmp');
 
-        try {
-          final response = await http
-              .get(Uri.parse(url))
-              .timeout(const Duration(seconds: 60));
-
-          if (response.statusCode == 200 &&
-              response.bodyBytes.length > 1000) {
-            await file.writeAsBytes(response.bodyBytes);
-            _downloadInfo[station.id]!.downloadedSurahs.add(surahNum);
-            done++;
-          }
-        } catch (e) {
-          debugPrint('❌ سورة $surahNum: $e');
+        if (await file.exists() && await file.length() >= _minValidAudioBytes) {
+          _nativeSurahNumbers.putIfAbsent(station.id, () => {}).add(surahNum);
+          info.downloadedSurahs.add(surahNum);
+          done++;
+          info.downloadedCount = done;
+          info.progress = done / toDownload.length;
+          itemService.mirrorSurahFromRadioDownload(station, surahNum, file.path);
+          notifyListeners();
+          continue;
         }
 
-        _downloadInfo[station.id]!.downloadedCount = done;
-        _downloadInfo[station.id]!.progress = done / toDownload.length;
+        final client = http.Client();
+        _activeClients[station.id] = client;
+        IOSink? sink;
+        var succeeded = false;
+
+        try {
+          final request = http.Request('GET', Uri.parse(url))
+            ..headers.addAll({'User-Agent': 'Mozilla/5.0', 'Accept': '*/*'});
+          final response = await client
+              .send(request)
+              .timeout(const Duration(seconds: 30));
+
+          if (response.statusCode != 200) {
+            throw Exception('HTTP ${response.statusCode}');
+          }
+
+          final totalBytes = response.contentLength ?? 0;
+          var receivedBytes = 0;
+          sink = tmpFile.openWrite();
+
+          await for (final chunk in response.stream) {
+            if (_cancelFlags[station.id] == true) {
+              throw const _DownloadCancelledException();
+            }
+
+            receivedBytes += chunk.length;
+            sink.add(chunk);
+
+            final surahFraction =
+                totalBytes > 0
+                    ? (receivedBytes / totalBytes).clamp(0.0, 1.0)
+                    : 0.0;
+            final overallProgress =
+                ((done + surahFraction) / toDownload.length).clamp(0.0, 1.0);
+
+            final now = DateTime.now();
+            if ((overallProgress - lastNotifiedProgress).abs() >= 0.02 ||
+                now.difference(lastNotifyTime).inMilliseconds >= 200) {
+              info.progress = overallProgress;
+              lastNotifiedProgress = overallProgress;
+              lastNotifyTime = now;
+              notifyListeners();
+            }
+          }
+
+          if (_cancelFlags[station.id] == true) {
+            throw const _DownloadCancelledException();
+          }
+
+          await sink.flush();
+          await sink.close();
+          sink = null;
+
+          final savedSize = await tmpFile.length();
+          if (savedSize < _minValidAudioBytes ||
+              (totalBytes > 0 && receivedBytes < totalBytes)) {
+            throw Exception('الملف المحمّل غير مكتمل');
+          }
+
+          if (await file.exists()) {
+            await file.delete();
+          }
+          await tmpFile.rename(file.path);
+
+          _nativeSurahNumbers.putIfAbsent(station.id, () => {}).add(surahNum);
+          info.downloadedSurahs.add(surahNum);
+          done++;
+          succeeded = true;
+
+          await _saveDownloadedStation(station.id);
+          itemService.mirrorSurahFromRadioDownload(station, surahNum, file.path);
+        } on _DownloadCancelledException {
+          debugPrint('🛑 تم إلغاء تحميل السورة $surahNum');
+        } catch (e) {
+          debugPrint('❌ سورة $surahNum: $e');
+        } finally {
+          try {
+            await sink?.close();
+          } catch (_) {}
+          if (identical(_activeClients[station.id], client)) {
+            _activeClients.remove(station.id);
+          }
+          client.close();
+          if (!succeeded && await tmpFile.exists()) {
+            try {
+              await tmpFile.delete();
+            } catch (_) {}
+          }
+        }
+
+        if (_cancelFlags[station.id] == true) {
+          info.status =
+              info.downloadedSurahs.isNotEmpty
+                  ? DownloadStatus.downloaded
+                  : DownloadStatus.notDownloaded;
+          info.downloadedCount = done;
+          info.progress =
+              info.downloadedSurahs.isNotEmpty ? 1.0 : 0.0;
+          notifyListeners();
+          return;
+        }
+
+        info.downloadedCount = done;
+        info.progress = done / toDownload.length;
+        lastNotifiedProgress = info.progress;
+        lastNotifyTime = DateTime.now();
         notifyListeners();
 
-        await Future.delayed(const Duration(milliseconds: 150));
+        await Future.delayed(const Duration(milliseconds: 120));
       }
 
-      _downloadInfo[station.id]!.status =
-      _downloadInfo[station.id]!.downloadedSurahs.isNotEmpty
-          ? DownloadStatus.downloaded
-          : DownloadStatus.error;
+      info.status =
+          info.downloadedSurahs.isNotEmpty
+              ? DownloadStatus.downloaded
+              : DownloadStatus.error;
 
-      await _saveDownloadedStation(station.id);
+      if (info.downloadedSurahs.isNotEmpty) {
+        await _saveDownloadedStation(station.id);
+      }
     } catch (e) {
-      _downloadInfo[station.id]!.status = DownloadStatus.error;
-      _downloadInfo[station.id]!.error = e.toString();
+      info.status = DownloadStatus.error;
+      info.error = e.toString();
+    } finally {
+      _activeClients.remove(station.id)?.close();
+      _activeStationDownloads.remove(station.id);
     }
 
     notifyListeners();
@@ -199,7 +402,6 @@ class RadioDownloadService extends ChangeNotifier {
     required IslamicRadioStation station,
     required int juzNumber,
   }) async {
-    final juz = QuranData.juzByNumber(juzNumber);
     final surahsInJuz = QuranData.surahsByJuz(juzNumber);
     final surahNumbers = surahsInJuz.map((s) => s.number).toList();
     await downloadSurahs(station: station, surahNumbers: surahNumbers);
@@ -210,10 +412,7 @@ class RadioDownloadService extends ChangeNotifier {
     required IslamicRadioStation station,
     required int surahNumber,
   }) async {
-    await downloadSurahs(
-      station: station,
-      surahNumbers: [surahNumber],
-    );
+    await downloadSurahs(station: station, surahNumbers: [surahNumber]);
   }
 
   // ══ حذف سورة واحدة ══
@@ -224,10 +423,30 @@ class RadioDownloadService extends ChangeNotifier {
       final file = File('${dir.path}/$fileName');
       if (await file.exists()) await file.delete();
 
+      final extPath = _externalSurahPaths[stationId]?.remove(surahNumber);
+      if (extPath != null) {
+        final extFile = File(extPath);
+        if (await extFile.exists()) await extFile.delete();
+      }
+      if (_externalSurahPaths[stationId]?.isEmpty ?? false) {
+        _externalSurahPaths.remove(stationId);
+      }
+
+      _nativeSurahNumbers[stationId]?.remove(surahNumber);
       _downloadInfo[stationId]?.downloadedSurahs.remove(surahNumber);
+
+      final station = RadioStationsData.byId(stationId);
+      if (station != null) {
+        ItemDownloadService().unmirrorSurahFromRadioDownload(
+          station,
+          surahNumber,
+        );
+      }
 
       if (_downloadInfo[stationId]?.downloadedSurahs.isEmpty == true) {
         _downloadInfo[stationId]!.status = DownloadStatus.notDownloaded;
+        _downloadInfo[stationId]!.downloadedCount = 0;
+        _downloadInfo[stationId]!.progress = 0;
         await _removeDownloadedStation(stationId);
       }
       notifyListeners();
@@ -239,10 +458,32 @@ class RadioDownloadService extends ChangeNotifier {
   // ══ حذف كل التحميلات ══
   Future<void> deleteAllDownloads(int stationId) async {
     try {
+      cancelDownload(stationId);
+
+      final existingSurahs = Set<int>.from(getDownloadedSurahs(stationId));
       final dir = await _getStationDir(stationId);
       if (await dir.exists()) await dir.delete(recursive: true);
+
+      final extMap = _externalSurahPaths.remove(stationId);
+      if (extMap != null) {
+        for (final extPath in extMap.values) {
+          final extFile = File(extPath);
+          if (await extFile.exists()) await extFile.delete();
+        }
+      }
+
+      _nativeSurahNumbers.remove(stationId);
       _downloadInfo.remove(stationId);
       await _removeDownloadedStation(stationId);
+
+      final station = RadioStationsData.byId(stationId);
+      if (station != null) {
+        final itemService = ItemDownloadService();
+        for (final surahNum in existingSurahs) {
+          itemService.unmirrorSurahFromRadioDownload(station, surahNum);
+        }
+      }
+
       notifyListeners();
     } catch (e) {
       debugPrint('❌ حذف كل التحميلات: $e');
@@ -251,20 +492,50 @@ class RadioDownloadService extends ChangeNotifier {
 
   void cancelDownload(int stationId) {
     _cancelFlags[stationId] = true;
+    _activeClients.remove(stationId)?.close();
   }
 
   // ══ الملفات المحملة ══
   Future<List<String>> getDownloadedPaths(int stationId) async {
     try {
+      final bySurah = <int, String>{};
+
+      final extMap = _externalSurahPaths[stationId];
+      if (extMap != null) {
+        for (final entry in extMap.entries) {
+          final file = File(entry.value);
+          if (await file.exists() &&
+              await file.length() >= _minValidAudioBytes) {
+            bySurah[entry.key] = file.path;
+          }
+        }
+      }
+
       final dir = await _getStationDir(stationId);
-      if (!await dir.exists()) return [];
-      final files = dir
-          .listSync()
-          .whereType<File>()
-          .where((f) => f.path.endsWith('.mp3'))
-          .toList();
-      files.sort((a, b) => a.path.compareTo(b.path));
-      return files.map((f) => f.path).toList();
+      if (await dir.exists()) {
+        final files =
+            dir
+                .listSync()
+                .whereType<File>()
+                .where((f) => f.path.endsWith('.mp3'))
+                .toList();
+        for (final f in files) {
+          if (await f.length() < _minValidAudioBytes) continue;
+          final name = f.path
+              .split(Platform.pathSeparator)
+              .last
+              .split('/')
+              .last
+              .replaceAll('.mp3', '');
+          final num = int.tryParse(name);
+          if (num != null) {
+            bySurah[num] = f.path;
+          }
+        }
+      }
+
+      final sortedKeys = bySurah.keys.toList()..sort();
+      return sortedKeys.map((k) => bySurah[k]!).toList();
     } catch (_) {
       return [];
     }
@@ -274,18 +545,31 @@ class RadioDownloadService extends ChangeNotifier {
     final dir = await _getStationDir(stationId);
     final fileName = '${surahNumber.toString().padLeft(3, '0')}.mp3';
     final file = File('${dir.path}/$fileName');
-    if (await file.exists()) return file.path;
+    if (await file.exists() && await file.length() >= _minValidAudioBytes) {
+      return file.path;
+    }
+    final extPath = _externalSurahPaths[stationId]?[surahNumber];
+    if (extPath != null) {
+      final extFile = File(extPath);
+      if (await extFile.exists() &&
+          await extFile.length() >= _minValidAudioBytes) {
+        return extFile.path;
+      }
+    }
     return null;
   }
 
   // ══ حجم التخزين ══
   Future<String> getStorageSize(int stationId) async {
     try {
-      final dir = await _getStationDir(stationId);
-      if (!await dir.exists()) return '0 MB';
+      final paths = await getDownloadedPaths(stationId);
+      if (paths.isEmpty) return '0 MB';
       int total = 0;
-      for (final file in dir.listSync().whereType<File>()) {
-        total += await file.length();
+      for (final p in paths) {
+        final file = File(p);
+        if (await file.exists()) {
+          total += await file.length();
+        }
       }
       if (total < 1024 * 1024) {
         return '${(total / 1024).toStringAsFixed(1)} KB';

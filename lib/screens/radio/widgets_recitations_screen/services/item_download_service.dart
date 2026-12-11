@@ -1,22 +1,32 @@
-// lib/screens/radio/services/item_download_service.dart
+// lib/screens/radio/widgets_recitations_screen/services/item_download_service.dart
 
 import 'dart:async';
 import 'dart:collection';
+import 'dart:convert';
 import 'dart:io';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
-import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../data/quran_data.dart';
+import '../../data/radio_data.dart';
 import '../../data/recitation_categories_data.dart';
 import '../../models/radio_station.dart';
+import '../../services/radio_download_service.dart';
 import '../models/downloadable_item.dart';
+
+class _ItemDownloadCancelledException implements Exception {
+  const _ItemDownloadCancelledException();
+}
 
 class ItemDownloadService extends ChangeNotifier {
   static final ItemDownloadService _instance =
-  ItemDownloadService._internal();
+      ItemDownloadService._internal();
   factory ItemDownloadService() => _instance;
   ItemDownloadService._internal();
+
+  static const int _minValidAudioBytes = 1000;
 
   final Queue<_QueuedDownloadTask> _queue = Queue<_QueuedDownloadTask>();
   final Set<String> _queuedOrActive = {};
@@ -25,7 +35,9 @@ class ItemDownloadService extends ChangeNotifier {
 
   // خريطة حالات التحميل - المفتاح هو id العنصر
   final Map<String, DownloadableItemInfo> _downloads = {};
+  final Map<String, String> _itemUrls = {};
   final Map<String, bool> _cancelFlags = {};
+  final Map<String, http.Client> _activeClients = {};
 
   // Getters
   DownloadableItemInfo? getInfo(String itemId) => _downloads[itemId];
@@ -45,27 +57,12 @@ class ItemDownloadService extends ChangeNotifier {
     await _loadSavedDownloads();
   }
 
-  // ══ تحميل عنصر ══
-
-  Future<bool> _requestPermission() async {
-    if (Platform.isAndroid) {
-      final status = await Permission.storage.request();
-      if (!status.isGranted) {
-        // Android 13+
-        final audioStatus = await Permission.audio.request();
-        return audioStatus.isGranted;
-      }
-      return status.isGranted;
-    }
-    return true;
-  }
-
   /// تحميل مع مجلد واسم مخصص
   Future<void> downloadItem(
-      RecitationItem item, {
-        String? customDir,
-        String? customFileName,
-      }) async {
+    RecitationItem item, {
+    String? customDir,
+    String? customFileName,
+  }) async {
     final itemId = _itemId(item);
 
     if (item.audioUrl == null || item.audioUrl!.isEmpty) return;
@@ -129,7 +126,7 @@ class ItemDownloadService extends ChangeNotifier {
 
     try {
       final Directory dir;
-      if (task.customDir != null) {
+      if (task.customDir != null && task.customDir!.isNotEmpty) {
         final baseDir = await _getItemDir();
         dir = Directory('${baseDir.path}/${task.customDir}');
       } else {
@@ -142,25 +139,34 @@ class ItemDownloadService extends ChangeNotifier {
 
       final String fileName;
       if (task.customFileName != null && task.customFileName!.isNotEmpty) {
-        fileName = '${task.customFileName}.mp3';
+        fileName = '${task.customFileName}_$itemId.mp3';
       } else {
         final safeName = item.title
             .replaceAll(RegExp(r'[\\/:*?"<>|]'), '')
             .replaceAll(RegExp(r'\s+'), '_')
             .trim();
-        fileName = safeName.isNotEmpty ? '$safeName.mp3' : '$itemId.mp3';
+        fileName =
+            safeName.isNotEmpty ? '${safeName}_$itemId.mp3' : '$itemId.mp3';
       }
 
       final file = File('${dir.path}/$fileName');
+      final tmpFile = File('${file.path}.tmp');
 
       // ✅ إذا الملف موجود سابقاً
       if (await file.exists()) {
         final existingSize = await file.length();
-        if (existingSize > 1000) {
-          _downloads[itemId]!.status = ItemDownloadStatus.downloaded;
-          _downloads[itemId]!.progress = 1.0;
-          _downloads[itemId]!.localPath = file.path;
-          await _saveDownload(itemId, file.path);
+        if (existingSize >= _minValidAudioBytes) {
+          _downloads[itemId] = DownloadableItemInfo(
+            itemId: itemId,
+            status: ItemDownloadStatus.downloaded,
+            progress: 1.0,
+            localPath: file.path,
+          );
+          if (item.audioUrl != null) {
+            _itemUrls[itemId] = item.audioUrl!;
+          }
+          await _saveDownload(itemId, file.path, audioUrl: item.audioUrl);
+          _notifyRadioOnSurahDownloaded(item.audioUrl, file.path);
           notifyListeners();
           return;
         }
@@ -173,66 +179,103 @@ class ItemDownloadService extends ChangeNotifier {
       });
 
       final client = http.Client();
-      final response = await client.send(request).timeout(
-        const Duration(minutes: 30),
-      );
+      _activeClients[itemId] = client;
+      IOSink? sink;
+      var completedSuccessfully = false;
 
-      if (response.statusCode != 200) {
-        client.close();
-        throw Exception('فشل التحميل: ${response.statusCode}');
-      }
+      try {
+        final response = await client
+            .send(request)
+            .timeout(const Duration(minutes: 30));
 
-      final totalBytes = response.contentLength ?? 0;
-      int receivedBytes = 0;
+        if (response.statusCode != 200) {
+          throw Exception('فشل التحميل: ${response.statusCode}');
+        }
 
-      final sink = file.openWrite();
+        final totalBytes = response.contentLength ?? 0;
+        int receivedBytes = 0;
+        double lastNotifiedProgress = 0;
+        var lastNotifyTime = DateTime.now();
 
-      await for (final chunk in response.stream) {
-        if (_cancelFlags[itemId] == true) {
-          await sink.flush();
-          await sink.close();
-          client.close();
+        sink = tmpFile.openWrite();
 
-          if (await file.exists()) {
-            await file.delete();
+        await for (final chunk in response.stream) {
+          if (_cancelFlags[itemId] == true) {
+            throw const _ItemDownloadCancelledException();
           }
 
-          _markAsNotDownloaded(itemId);
-          notifyListeners();
-          return;
+          receivedBytes += chunk.length;
+          sink.add(chunk);
+
+          if (totalBytes > 0) {
+            final progress = (receivedBytes / totalBytes).clamp(0.0, 1.0);
+            final now = DateTime.now();
+            if ((progress - lastNotifiedProgress).abs() >= 0.02 ||
+                now.difference(lastNotifyTime).inMilliseconds >= 200) {
+              _downloads[itemId]?.progress = progress;
+              lastNotifiedProgress = progress;
+              lastNotifyTime = now;
+              notifyListeners();
+            }
+          }
         }
 
-        receivedBytes += chunk.length;
-        sink.add(chunk);
+        if (_cancelFlags[itemId] == true) {
+          throw const _ItemDownloadCancelledException();
+        }
 
-        if (totalBytes > 0) {
-          _downloads[itemId]!.progress = receivedBytes / totalBytes;
-          notifyListeners();
+        await sink.flush();
+        await sink.close();
+        sink = null;
+
+        final savedSize = await tmpFile.length();
+        if (savedSize < _minValidAudioBytes ||
+            (totalBytes > 0 && receivedBytes < totalBytes)) {
+          throw Exception('الملف المحمّل غير صالح');
+        }
+
+        if (await file.exists()) {
+          await file.delete();
+        }
+        await tmpFile.rename(file.path);
+        completedSuccessfully = true;
+      } finally {
+        try {
+          await sink?.close();
+        } catch (_) {}
+        if (identical(_activeClients[itemId], client)) {
+          _activeClients.remove(itemId);
+        }
+        client.close();
+        if (!completedSuccessfully && await tmpFile.exists()) {
+          try {
+            await tmpFile.delete();
+          } catch (_) {}
         }
       }
 
-      await sink.flush();
-      await sink.close();
-      client.close();
-
-      final savedSize = await file.length();
-      if (savedSize < 1000) {
-        if (await file.exists()) await file.delete();
-        throw Exception('الملف المحمّل غير صالح');
+      _downloads[itemId] = DownloadableItemInfo(
+        itemId: itemId,
+        status: ItemDownloadStatus.downloaded,
+        progress: 1.0,
+        localPath: file.path,
+      );
+      if (item.audioUrl != null) {
+        _itemUrls[itemId] = item.audioUrl!;
       }
 
-      _downloads[itemId]!.status = ItemDownloadStatus.downloaded;
-      _downloads[itemId]!.progress = 1.0;
-      _downloads[itemId]!.localPath = file.path;
-
-      await _saveDownload(itemId, file.path);
+      await _saveDownload(itemId, file.path, audioUrl: item.audioUrl);
+      _notifyRadioOnSurahDownloaded(item.audioUrl, file.path);
+      notifyListeners();
+    } on _ItemDownloadCancelledException {
+      _markAsNotDownloaded(itemId);
       notifyListeners();
     } catch (e) {
       if (_cancelFlags[itemId] == true) {
         _markAsNotDownloaded(itemId);
       } else {
-        _downloads[itemId]!.status = ItemDownloadStatus.error;
-        _downloads[itemId]!.error = e.toString();
+        _downloads[itemId]?.status = ItemDownloadStatus.error;
+        _downloads[itemId]?.error = e.toString();
       }
       notifyListeners();
     }
@@ -244,9 +287,6 @@ class ItemDownloadService extends ChangeNotifier {
     _downloads[itemId]?.localPath = null;
     _downloads[itemId]?.error = null;
   }
-
-
-  // في item_download_service.dart أضف
 
   Future<bool> verifyDownload(String itemId) async {
     final path = _downloads[itemId]?.localPath;
@@ -264,12 +304,13 @@ class ItemDownloadService extends ChangeNotifier {
     debugPrint('   exists: $exists');
     debugPrint('   size: $size bytes');
 
-    return exists && size > 1000;
+    return exists && size >= _minValidAudioBytes;
   }
 
   // ══ إلغاء التحميل ══
   void cancelDownload(String itemId) {
     _cancelFlags[itemId] = true;
+    _activeClients.remove(itemId)?.close();
 
     // ✅ إذا لم يبدأ بعد، أخرجه من الطابور فوراً
     if (_activeTaskId != itemId) {
@@ -284,12 +325,22 @@ class ItemDownloadService extends ChangeNotifier {
   Future<void> deleteDownload(String itemId) async {
     try {
       final path = _downloads[itemId]?.localPath;
+      final savedUrl = _itemUrls.remove(itemId);
       if (path != null) {
         final file = File(path);
         if (await file.exists()) await file.delete();
       }
       _downloads.remove(itemId);
       await _removeDownload(itemId);
+
+      final match = _matchStationSurah(savedUrl);
+      if (match != null) {
+        RadioDownloadService().unregisterExternalSurah(
+          match.station.id,
+          match.surahNumber,
+        );
+      }
+
       notifyListeners();
     } catch (e) {
       debugPrint('❌ خطأ حذف: $e');
@@ -313,23 +364,17 @@ class ItemDownloadService extends ChangeNotifier {
     }
   }
 
-  // ══ ID العنصر ══
+  // ══ ID العنصر (ثابت عبر الجلسات باستخدام SHA-256) ══
   static String itemIdFromRecitationItem(RecitationItem item) =>
       _itemId(item);
 
-  static String _itemId(RecitationItem item) =>
-      '${item.title}_${item.audioUrl ?? ''}'.hashCode.abs().toString();
+  static String _itemId(RecitationItem item) {
+    final bytes = utf8.encode('${item.title}_${item.audioUrl ?? ''}');
+    return sha256.convert(bytes).toString().substring(0, 16);
+  }
 
-  // ══ مجلد التحميل ══
-
+  // ══ مجلد التحميل (Scoped Storage داخل التطبيق دائماً) ══
   Future<Directory> _getItemDir() async {
-    if (Platform.isAndroid) {
-      // ══ مجلد Downloads العام ══
-      final dir = Directory('/storage/emulated/0/Download/تلاوات');
-      if (!await dir.exists()) await dir.create(recursive: true);
-      return dir;
-    }
-
     final base = await getApplicationDocumentsDirectory();
     final dir = Directory('${base.path}/items_offline');
     if (!await dir.exists()) await dir.create(recursive: true);
@@ -337,37 +382,45 @@ class ItemDownloadService extends ChangeNotifier {
   }
 
   // ══ حفظ واسترجاع ══
-  // في item_download_service.dart - استبدل _loadSavedDownloads
-
   Future<void> _loadSavedDownloads() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final keys = prefs.getStringList('item_downloads_keys') ?? [];
+      final validKeys = <String>[];
+      var pruned = false;
 
       debugPrint('📂 تحميل ${keys.length} عناصر محفوظة...');
 
       for (final key in keys) {
         final path = prefs.getString('item_path_$key');
-        debugPrint('   key=$key path=$path');
+        final savedUrl = prefs.getString('item_url_$key');
 
         if (path != null) {
           final file = File(path);
-          if (await file.exists()) {
-            final size = await file.length();
-            debugPrint('   ✅ موجود: $size bytes');
-
+          if (await file.exists() && await file.length() >= _minValidAudioBytes) {
+            validKeys.add(key);
             _downloads[key] = DownloadableItemInfo(
               itemId: key,
               status: ItemDownloadStatus.downloaded,
               progress: 1.0,
               localPath: path,
             );
+            if (savedUrl != null && savedUrl.isNotEmpty) {
+              _itemUrls[key] = savedUrl;
+              _notifyRadioOnSurahDownloaded(savedUrl, path);
+            }
           } else {
-            debugPrint('   ❌ الملف غير موجود!');
-            // نظف المفتاح
+            pruned = true;
             await prefs.remove('item_path_$key');
+            await prefs.remove('item_url_$key');
           }
+        } else {
+          pruned = true;
         }
+      }
+
+      if (pruned) {
+        await prefs.setStringList('item_downloads_keys', validKeys);
       }
       notifyListeners();
     } catch (e) {
@@ -376,28 +429,20 @@ class ItemDownloadService extends ChangeNotifier {
   }
 
   Future<String> getDownloadDirectory() async {
-    // ══ Android: يحفظ في مجلد التطبيق الداخلي ══
-    // المسار: /data/data/com.example.app/files/items_offline/
     final dir = await _getItemDir();
     return dir.path;
   }
 
-// ══ أو إذا أردت حفظه في مجلد Downloads العام ══
-// يحتاج إضافة permission في AndroidManifest
   Future<String> getPublicDownloadPath(String fileName) async {
-    if (Platform.isAndroid) {
-      // مجلد Downloads العام
-      return '/storage/emulated/0/Download/$fileName';
-    } else if (Platform.isIOS) {
-      // iOS لا يدعم مجلد عام - يحفظ داخل التطبيق
-      final dir = await getApplicationDocumentsDirectory();
-      return '${dir.path}/$fileName';
-    }
-    final dir = await getApplicationDocumentsDirectory();
+    final dir = await _getItemDir();
     return '${dir.path}/$fileName';
   }
 
-  Future<void> _saveDownload(String itemId, String path) async {
+  Future<void> _saveDownload(
+    String itemId,
+    String path, {
+    String? audioUrl,
+  }) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final keys = prefs.getStringList('item_downloads_keys') ?? [];
@@ -406,6 +451,9 @@ class ItemDownloadService extends ChangeNotifier {
         await prefs.setStringList('item_downloads_keys', keys);
       }
       await prefs.setString('item_path_$itemId', path);
+      if (audioUrl != null && audioUrl.isNotEmpty) {
+        await prefs.setString('item_url_$itemId', audioUrl);
+      }
     } catch (_) {}
   }
 
@@ -416,11 +464,123 @@ class ItemDownloadService extends ChangeNotifier {
       keys.remove(itemId);
       await prefs.setStringList('item_downloads_keys', keys);
       await prefs.remove('item_path_$itemId');
+      await prefs.remove('item_url_$itemId');
     } catch (_) {}
   }
 
-  // في item_download_service.dart
-// أضف هذه الدالة الجديدة
+  // ══ مزامنة السور مع RadioDownloadService دون استدعاء دائري ══
+  ({IslamicRadioStation station, int surahNumber})? _matchStationSurah(
+    String? url,
+  ) {
+    if (url == null || url.isEmpty) return null;
+    for (final station in RadioStationsData.all) {
+      for (final base in [station.streamBaseUrl, station.downloadBaseUrl]) {
+        if (base == null || base.isEmpty) continue;
+        final prefix = base.endsWith('/') ? base : '$base/';
+        if (url.startsWith(prefix)) {
+          final rest = url.substring(prefix.length);
+          if (rest.endsWith('.mp3') && !rest.contains('/')) {
+            final numStr = rest.substring(0, rest.length - 4);
+            final surahNum = int.tryParse(numStr);
+            if (surahNum != null && surahNum >= 1 && surahNum <= 114) {
+              return (station: station, surahNumber: surahNum);
+            }
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  void _notifyRadioOnSurahDownloaded(String? url, String path) {
+    final match = _matchStationSurah(url);
+    if (match != null) {
+      RadioDownloadService().registerExternalSurah(
+        match.station.id,
+        match.surahNumber,
+        path,
+      );
+    }
+  }
+
+  void mirrorSurahFromRadioDownload(
+    IslamicRadioStation station,
+    int surahNumber,
+    String path,
+  ) {
+    final streamUrl = station.surahStreamUrl(surahNumber);
+    final dlUrl = station.surahUrl(surahNumber);
+    final primaryUrl = streamUrl ?? dlUrl;
+    if (primaryUrl == null || primaryUrl.isEmpty) return;
+
+    String surahName;
+    try {
+      surahName = QuranData.surahByNumber(surahNumber).name;
+    } catch (_) {
+      return;
+    }
+
+    final item = RecitationItem(
+      title: surahName,
+      subtitle: station.name,
+      emoji: station.iconEmoji,
+      audioUrl: primaryUrl,
+      imageUrl: station.imageUrl,
+    );
+    final itemId = _itemId(item);
+
+    if (_downloads[itemId]?.status == ItemDownloadStatus.downloading) return;
+
+    final existing = _downloads[itemId];
+    if (existing?.status == ItemDownloadStatus.downloaded &&
+        existing?.localPath == path) {
+      return;
+    }
+
+    _downloads[itemId] = DownloadableItemInfo(
+      itemId: itemId,
+      status: ItemDownloadStatus.downloaded,
+      progress: 1.0,
+      localPath: path,
+    );
+    _itemUrls[itemId] = primaryUrl;
+    unawaited(_saveDownload(itemId, path, audioUrl: primaryUrl));
+    notifyListeners();
+  }
+
+  void unmirrorSurahFromRadioDownload(
+    IslamicRadioStation station,
+    int surahNumber,
+  ) {
+    String surahName;
+    try {
+      surahName = QuranData.surahByNumber(surahNumber).name;
+    } catch (_) {
+      return;
+    }
+
+    var changed = false;
+    for (final url in {
+      station.surahStreamUrl(surahNumber),
+      station.surahUrl(surahNumber),
+    }) {
+      if (url == null || url.isEmpty) continue;
+      final item = RecitationItem(
+        title: surahName,
+        subtitle: station.name,
+        emoji: station.iconEmoji,
+        audioUrl: url,
+        imageUrl: station.imageUrl,
+      );
+      final itemId = _itemId(item);
+      if (_downloads.remove(itemId) != null) {
+        _itemUrls.remove(itemId);
+        unawaited(_removeDownload(itemId));
+        changed = true;
+      }
+    }
+    if (changed) notifyListeners();
+  }
 
   /// تحميل سورة لقارئ معين مع تنظيم المجلدات
   Future<void> downloadSurah({
@@ -443,12 +603,10 @@ class ItemDownloadService extends ChangeNotifier {
     // استخدام نفس منطق التحميل الموجود
     await downloadItem(
       item,
-      customDir: '${station.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_')}',
+      customDir: station.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_'),
       customFileName: surahName.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_'),
     );
   }
-
-
 }
 
 class _QueuedDownloadTask {

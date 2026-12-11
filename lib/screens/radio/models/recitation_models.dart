@@ -178,7 +178,9 @@ class RecitationItem {
   }
 
   List<RecitationSubItem> get audioSubItems {
-    return allSubItems.where((s) => s.hasAudio).toList();
+    return allSubItems
+        .where((s) => s.hasAudio && !s.isVideoOnly && !s.isYouTube)
+        .toList();
   }
 
   factory RecitationItem.fromJson(Map<String, dynamic> json) {
@@ -204,7 +206,7 @@ class RecitationItem {
       playlistUrl: _strOrNull(json['playlistUrl']),
       videoUrl: effectiveVideoUrl,
       videoSource: videoSource,
-      mediaType: _parseMediaType(json['mediaType']),
+      mediaType: isYt ? MediaType.video : _parseMediaType(json['mediaType']),
       subItems: rawSubItems == null || rawSubItems.isEmpty
           ? null
           : rawSubItems
@@ -318,7 +320,7 @@ class RecitationSubItem {
       isLive: json['isLive'] == true,
       videoUrl: effectiveVideoUrl,
       videoSource: videoSource,
-      mediaType: _parseMediaType(json['mediaType']),
+      mediaType: isYt ? MediaType.video : _parseMediaType(json['mediaType']),
     );
   }
 
