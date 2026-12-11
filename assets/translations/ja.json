@@ -1018,5 +1018,11 @@
   "radioNoDownloadedSurahs": "No downloaded surahs yet",
   "radioNoDownloadedRecitations": "No downloaded recitations or lessons yet",
   "radioNoDownloadedVideos": "No downloaded videos yet",
-  "radioDeleteVideoConfirm": "Do you want to delete this video from the device?"
+  "radioDeleteVideoConfirm": "Do you want to delete this video from the device?",
+  "radioPlaybackErrorTitle": "再生に失敗しました",
+  "radioMoreVideos": "その他の動画",
+  "radioYoutubeEmbedBlocked": "アプリ内でこの動画を再生できませんでした。YouTubeで直接視聴できます。",
+  "radioSeekForward10": "+10秒",
+  "radioSeekBackward10": "-10秒",
+  "radioUpNext": "次の動画"
 }

@@ -1018,5 +1018,11 @@
   "radioNoDownloadedSurahs": "No downloaded surahs yet",
   "radioNoDownloadedRecitations": "No downloaded recitations or lessons yet",
   "radioNoDownloadedVideos": "No downloaded videos yet",
-  "radioDeleteVideoConfirm": "Do you want to delete this video from the device?"
+  "radioDeleteVideoConfirm": "Do you want to delete this video from the device?",
+  "radioPlaybackErrorTitle": "Pemutaran Gagal",
+  "radioMoreVideos": "Video Lainnya",
+  "radioYoutubeEmbedBlocked": "Video ini tidak dapat diputar di dalam aplikasi. Anda dapat menontonnya langsung di YouTube.",
+  "radioSeekForward10": "+10d",
+  "radioSeekBackward10": "-10d",
+  "radioUpNext": "Berikutnya"
 }

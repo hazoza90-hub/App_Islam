@@ -31,6 +31,12 @@ class OnlineSurahService extends ChangeNotifier {
   // ══ للتأكد من عدم تشغيل أكثر من طلب في نفس الوقت ══
   int _playRequestId = 0;
 
+  static const Map<String, String> _httpHeaders = {
+    'User-Agent':
+        'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
+    'Accept': '*/*',
+  };
+
   IslamicRadioStation? get currentStation => _currentStation;
   SurahModel? get currentSurah => _currentSurah;
   bool get isPlaying => _isPlaying;
@@ -177,7 +183,34 @@ class OnlineSurahService extends ChangeNotifier {
       // تحقق مجدداً
       if (requestId != _playRequestId) return;
 
-      await _player!.setUrl(url).timeout(const Duration(seconds: 15));
+      bool loaded = false;
+      Object? lastError;
+      for (int attempt = 0; attempt < 2; attempt++) {
+        if (requestId != _playRequestId) return;
+        try {
+          final source = AudioSource.uri(
+            Uri.parse(url),
+            headers: _httpHeaders,
+          );
+          await _player!
+              .setAudioSource(source, preload: true)
+              .timeout(const Duration(seconds: 22));
+          loaded = true;
+          break;
+        } catch (e) {
+          lastError = e;
+          if (attempt == 0) {
+            try {
+              await _player?.stop();
+            } catch (_) {}
+            await Future.delayed(const Duration(milliseconds: 350));
+          }
+        }
+      }
+
+      if (!loaded) {
+        throw lastError ?? Exception('Failed to load surah');
+      }
 
       // تحقق مجدداً قبل التشغيل
       if (requestId != _playRequestId) {

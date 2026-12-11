@@ -117,6 +117,7 @@ class RecitationItem {
   final String? videoUrl;
   final VideoSource? videoSource;
   final MediaType mediaType;
+  final String? publishedAt;
 
   RecitationItem({
     required this.title,
@@ -132,7 +133,11 @@ class RecitationItem {
     this.videoUrl,
     this.videoSource,
     this.mediaType = MediaType.audio,
+    this.publishedAt,
   });
+
+  DateTime? get publishedDate =>
+      publishedAt == null ? null : DateTime.tryParse(publishedAt!);
 
   bool get hasVideo => videoUrl != null && videoUrl!.isNotEmpty;
   bool get hasAudio => audioUrl != null && audioUrl!.isNotEmpty;
@@ -209,6 +214,7 @@ class RecitationItem {
       videoUrl: effectiveVideoUrl,
       videoSource: videoSource,
       mediaType: isYt ? MediaType.video : _parseMediaType(json['mediaType']),
+      publishedAt: _strOrNull(json['publishedAt']),
       subItems: rawSubItems == null || rawSubItems.isEmpty
           ? null
           : rawSubItems
@@ -235,6 +241,7 @@ class RecitationItem {
     'videoUrl': videoUrl,
     'videoSource': videoSource?.name,
     'mediaType': mediaType.name,
+    if (publishedAt != null) 'publishedAt': publishedAt,
     'subItems': subItems?.map((s) => s.toJson()).toList(),
     'subSections': subSections?.map((s) => s.toJson()).toList(),
   };
@@ -257,6 +264,7 @@ class RecitationSubItem {
   final String? videoUrl;
   final VideoSource? videoSource;
   final MediaType mediaType;
+  final String? publishedAt;
 
   const RecitationSubItem({
     required this.title,
@@ -269,7 +277,11 @@ class RecitationSubItem {
     this.videoUrl,
     this.videoSource,
     this.mediaType = MediaType.audio,
+    this.publishedAt,
   });
+
+  DateTime? get publishedDate =>
+      publishedAt == null ? null : DateTime.tryParse(publishedAt!);
 
   bool get hasVideo => videoUrl != null && videoUrl!.isNotEmpty;
   bool get hasAudio => audioUrl.isNotEmpty;
@@ -325,6 +337,7 @@ class RecitationSubItem {
       videoUrl: effectiveVideoUrl,
       videoSource: videoSource,
       mediaType: isYt ? MediaType.video : _parseMediaType(json['mediaType']),
+      publishedAt: _strOrNull(json['publishedAt']),
     );
   }
 
@@ -339,6 +352,7 @@ class RecitationSubItem {
     'videoUrl': videoUrl,
     'videoSource': videoSource?.name,
     'mediaType': mediaType.name,
+    if (publishedAt != null) 'publishedAt': publishedAt,
   };
 
 }

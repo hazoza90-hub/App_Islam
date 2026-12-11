@@ -1043,6 +1043,12 @@ Future<void> load() async {
   String get radioNoDownloadedRecitations => t('radioNoDownloadedRecitations');
   String get radioNoDownloadedVideos => t('radioNoDownloadedVideos');
   String get radioDeleteVideoConfirm => t('radioDeleteVideoConfirm');
+  String get radioPlaybackErrorTitle => t('radioPlaybackErrorTitle');
+  String get radioMoreVideos => t('radioMoreVideos');
+  String get radioYoutubeEmbedBlocked => t('radioYoutubeEmbedBlocked');
+  String get radioSeekForward10 => t('radioSeekForward10');
+  String get radioSeekBackward10 => t('radioSeekBackward10');
+  String get radioUpNext => t('radioUpNext');
 
   // ═══ Salawat Reminder ═══
   String get previewSalawatFailed => t('previewSalawatFailed');

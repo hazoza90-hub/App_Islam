@@ -1018,5 +1018,11 @@
   "radioNoDownloadedSurahs": "No downloaded surahs yet",
   "radioNoDownloadedRecitations": "No downloaded recitations or lessons yet",
   "radioNoDownloadedVideos": "No downloaded videos yet",
-  "radioDeleteVideoConfirm": "Do you want to delete this video from the device?"
+  "radioDeleteVideoConfirm": "Do you want to delete this video from the device?",
+  "radioPlaybackErrorTitle": "ማጫወት አልተሳካም",
+  "radioMoreVideos": "ተጨማሪ ቪዲዮዎች",
+  "radioYoutubeEmbedBlocked": "ይህን ቪዲዮ በመተግበሪያው ውስጥ ማጫወት አልተቻለም። በቀጥታ YouTube ላይ ማየት ይችላሉ።",
+  "radioSeekForward10": "+10ሴ",
+  "radioSeekBackward10": "-10ሴ",
+  "radioUpNext": "ቀጣይ"
 }

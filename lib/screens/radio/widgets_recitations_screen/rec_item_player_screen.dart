@@ -350,6 +350,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
           selector: (_, radio) => _RecPlayerUiState(
             isPlaying: radio.isPlaying,
             isBuffering: radio.isBuffering,
+            error: radio.error,
           ),
           builder: (_, state, __) {
             return _buildAlbumArt(
@@ -393,6 +394,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
       selector: (_, radio) => _RecPlayerUiState(
         isPlaying: radio.isPlaying,
         isBuffering: radio.isBuffering,
+        error: radio.error,
       ),
       builder: (_, state, __) {
         return ValueListenableBuilder<Duration>(
@@ -406,6 +408,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                   radio,
                   state.isPlaying,
                   state.isBuffering,
+                  state.error,
                   isTablet,
                   position,
                   duration,
@@ -1013,6 +1016,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
       RadioIntillegence radio,
       bool isPlaying,
       bool isBuffering,
+      String? error,
       bool isTablet,
       Duration position,
       Duration duration,
@@ -1029,6 +1033,80 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (error != null && !isPlaying && !isBuffering) ...[
+                Container(
+                  margin: const EdgeInsets.only(bottom: 14),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.redAccent.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: Colors.redAccent.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.error_outline_rounded,
+                        color: Colors.redAccent,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          context.tr.radioPlaybackErrorTitle,
+                          style: GoogleFonts.cairo(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.redAccent,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      TextButton.icon(
+                        onPressed: () {
+                          HapticFeedback.lightImpact();
+                          if (radio.currentStation != null) {
+                            unawaited(coordinator.retryCurrent());
+                          } else if (widget.isLocal) {
+                            unawaited(
+                              coordinator.playLocalItem(station: widget.station),
+                            );
+                          } else {
+                            unawaited(
+                              coordinator.playOnlineRadio(widget.station),
+                            );
+                          }
+                        },
+                        style: TextButton.styleFrom(
+                          backgroundColor: Colors.redAccent.withValues(
+                            alpha: 0.18,
+                          ),
+                          foregroundColor: Colors.redAccent,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        icon: const Icon(Icons.refresh_rounded, size: 16),
+                        label: Text(
+                          context.tr.radioRetry,
+                          style: GoogleFonts.cairo(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               // â•گâ•گ ط§ظ„طµظپ ط§ظ„ط±ط¦ظٹط³ظٹ â•گâ•گ
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceEvenly,
@@ -2724,21 +2802,24 @@ class _PlayerBgPainter extends CustomPainter {
 class _RecPlayerUiState {
   final bool isPlaying;
   final bool isBuffering;
+  final String? error;
 
   const _RecPlayerUiState({
     required this.isPlaying,
     required this.isBuffering,
+    this.error,
   });
 
   @override
   bool operator ==(Object other) {
     return other is _RecPlayerUiState &&
         other.isPlaying == isPlaying &&
-        other.isBuffering == isBuffering;
+        other.isBuffering == isBuffering &&
+        other.error == error;
   }
 
   @override
-  int get hashCode => Object.hash(isPlaying, isBuffering);
+  int get hashCode => Object.hash(isPlaying, isBuffering, error);
 }
 
 class _AudioDownloadInvite extends StatefulWidget {

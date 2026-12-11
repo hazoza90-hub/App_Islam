@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
+import 'package:just_audio/just_audio.dart';
 import '../../../services/native_adhan_bridge.dart';
 import '../../prayer/more/services/radio_services.dart';
 import '../data/quran_data.dart';
@@ -693,7 +694,18 @@ class AudioCoordinator extends ChangeNotifier {
     await _activateAudioSession();
     switch (_activePlayer) {
       case ActivePlayer.online:
-        await _onlineRadio.resume();
+        final station = _onlineRadio.currentStation;
+        if (station != null &&
+            (_onlineRadio.error != null ||
+                _onlineRadio.player.processingState == ProcessingState.idle)) {
+          if (_onlineRadio.isCurrentSourceLocal) {
+            await _onlineRadio.playLocalFile(station);
+          } else {
+            await _onlineRadio.playStation(station);
+          }
+        } else {
+          await _onlineRadio.resume();
+        }
         break;
       case ActivePlayer.offlineRadio:
         await _offlineRadio.resume();
@@ -709,6 +721,15 @@ class AudioCoordinator extends ChangeNotifier {
         }
         break;
       case ActivePlayer.none:
+        final station = _onlineRadio.currentStation;
+        if (station != null) {
+          _activePlayer = ActivePlayer.online;
+          if (_onlineRadio.isCurrentSourceLocal) {
+            await _onlineRadio.playLocalFile(station);
+          } else {
+            await _onlineRadio.playStation(station);
+          }
+        }
         break;
     }
     _onServiceChanged();

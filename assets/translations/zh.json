@@ -1018,5 +1018,11 @@
   "radioNoDownloadedSurahs": "No downloaded surahs yet",
   "radioNoDownloadedRecitations": "No downloaded recitations or lessons yet",
   "radioNoDownloadedVideos": "No downloaded videos yet",
-  "radioDeleteVideoConfirm": "Do you want to delete this video from the device?"
+  "radioDeleteVideoConfirm": "Do you want to delete this video from the device?",
+  "radioPlaybackErrorTitle": "播放失败",
+  "radioMoreVideos": "更多视频",
+  "radioYoutubeEmbedBlocked": "无法在应用内播放此视频，您可以直接在 YouTube 上观看。",
+  "radioSeekForward10": "+10秒",
+  "radioSeekBackward10": "-10秒",
+  "radioUpNext": "接下来"
 }

@@ -1018,5 +1018,11 @@
   "radioNoDownloadedSurahs": "No downloaded surahs yet",
   "radioNoDownloadedRecitations": "No downloaded recitations or lessons yet",
   "radioNoDownloadedVideos": "No downloaded videos yet",
-  "radioDeleteVideoConfirm": "Do you want to delete this video from the device?"
+  "radioDeleteVideoConfirm": "Do you want to delete this video from the device?",
+  "radioPlaybackErrorTitle": "Échec de la lecture",
+  "radioMoreVideos": "Plus de vidéos",
+  "radioYoutubeEmbedBlocked": "Cette vidéo n'a pas pu être lue dans l'application. Vous pouvez la regarder directement sur YouTube.",
+  "radioSeekForward10": "+10s",
+  "radioSeekBackward10": "-10s",
+  "radioUpNext": "À suivre"
 }

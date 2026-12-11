@@ -899,10 +899,22 @@ class _SubItemTile extends StatelessWidget {
       ) {
     // رابط يوتيوب أو الفيديو فقط لا يُرسل إلى just_audio أبداً.
     if ((subItem.isYouTube || subItem.isVideoOnly) && subItem.hasVideo) {
+      final ytPlaylist =
+          subItem.isYouTube
+              ? parentItem.allSubItems
+                  .where((s) => s.isYouTube && s.hasVideo)
+                  .toList()
+              : null;
+      final ytIdx =
+          ytPlaylist == null
+              ? 0
+              : ytPlaylist.indexWhere((s) => s.videoUrl == subItem.videoUrl);
       VideoLauncher.openSingle(
         context: context,
         item: subItem,
         primary: primary,
+        playlist: ytPlaylist,
+        initialIndex: ytIdx >= 0 ? ytIdx : 0,
       );
       return;
     }

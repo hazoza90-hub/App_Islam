@@ -1083,5 +1083,11 @@
   "radioNoDownloadedSurahs": "لا توجد سور محمّلة بعد",
   "radioNoDownloadedRecitations": "لا توجد تلاوات أو دروس محمّلة بعد",
   "radioNoDownloadedVideos": "لا توجد مرئيات محمّلة بعد",
-  "radioDeleteVideoConfirm": "هل تريد حذف هذا الفيديو من الجهاز؟"
+  "radioDeleteVideoConfirm": "هل تريد حذف هذا الفيديو من الجهاز؟",
+  "radioPlaybackErrorTitle": "تعذّر تشغيل التلاوة",
+  "radioMoreVideos": "فيديوهات أخرى",
+  "radioYoutubeEmbedBlocked": "تعذّر تشغيل هذا الفيديو داخل التطبيق. يمكنك مشاهدته مباشرة في يوتيوب.",
+  "radioSeekForward10": "+10 ثوانٍ",
+  "radioSeekBackward10": "-10 ثوانٍ",
+  "radioUpNext": "التالي"
 }

@@ -1018,5 +1018,11 @@
   "radioNoDownloadedSurahs": "No downloaded surahs yet",
   "radioNoDownloadedRecitations": "No downloaded recitations or lessons yet",
   "radioNoDownloadedVideos": "No downloaded videos yet",
-  "radioDeleteVideoConfirm": "Do you want to delete this video from the device?"
+  "radioDeleteVideoConfirm": "Do you want to delete this video from the device?",
+  "radioPlaybackErrorTitle": "प्लेबैक विफल रहा",
+  "radioMoreVideos": "अन्य वीडियो",
+  "radioYoutubeEmbedBlocked": "यह वीडियो ऐप के अंदर नहीं चल सका। आप इसे सीधे YouTube पर देख सकते हैं।",
+  "radioSeekForward10": "+10 सेकंड",
+  "radioSeekBackward10": "-10 सेकंड",
+  "radioUpNext": "अगला"
 }

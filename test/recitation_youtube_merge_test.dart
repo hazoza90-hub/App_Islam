@@ -314,4 +314,162 @@ void main() {
       expect(totalSubs.every((s) => s.hasPlayableAudio == false), isTrue);
     },
   );
+
+  test(
+    'merges zein_khaira_allah same-emoji groups + videos.json (Dec 2026) + undated legacy youtube.json keeping Dec 2026 newest first',
+    () async {
+      final initialSameEmojiCat = RecitationCategory.fromJson({
+        'id': 'zein_khaira_allah',
+        'title': 'الشيخ الزين محمد أحمد',
+        'emoji': '🎥',
+        'description': 'قناة الشيخ الزين',
+        'gradientColors': ['#1B4332', '#2D6A4F'],
+        'items': [
+          {
+            'title': 'فيديوهات الشيخ الزين',
+            'subtitle': 'يوتيوب',
+            'emoji': '🎙️',
+            'subItems': [
+              {
+                'title': 'تلاوة قديمة مؤرخة',
+                'subtitle': 'يوتيوب',
+                'emoji': '🎙️',
+                'audioUrl': '',
+                'videoUrl': 'https://www.youtube.com/watch?v=zeinOldDate01',
+                'videoSource': 'youtube',
+                'mediaType': 'video',
+                'publishedAt': '2025-06-01T10:00:00Z',
+              },
+            ],
+          },
+          {
+            'title': 'شورتس — الشيخ الزين',
+            'subtitle': 'يوتيوب',
+            'emoji': '🎙️',
+            'subItems': [
+              {
+                'title': 'مقطع قصير',
+                'subtitle': 'يوتيوب',
+                'emoji': '🎙️',
+                'audioUrl': '',
+                'videoUrl': 'https://www.youtube.com/shorts/zeinShort01',
+                'videoSource': 'youtube',
+                'mediaType': 'video',
+                'publishedAt': '2026-11-10T10:00:00Z',
+              },
+            ],
+          },
+          {
+            'title': 'بثوث مباشرة — الشيخ الزين',
+            'subtitle': 'يوتيوب',
+            'emoji': '🎙️',
+            'subItems': [
+              {
+                'title': 'بث الفجر المباشر',
+                'subtitle': 'يوتيوب',
+                'emoji': '🎙️',
+                'audioUrl': '',
+                'videoUrl': 'https://www.youtube.com/watch?v=zeinLive01',
+                'videoSource': 'youtube',
+                'mediaType': 'video',
+                'isLive': true,
+                'publishedAt': '2026-11-20T05:00:00Z',
+              },
+            ],
+          },
+        ],
+      });
+
+      final decVideosCat = RecitationCategory.fromJson({
+        'id': 'zein_khair_allah',
+        'title': 'الشيخ الزين محمد أحمد',
+        'emoji': '🎥',
+        'description': 'فيديوهات حديثة',
+        'gradientColors': ['#1B4332', '#2D6A4F'],
+        'items': [
+          {
+            'title': 'إصدار 5 ديسمبر 2026',
+            'subtitle': 'يوتيوب',
+            'emoji': '',
+            'videoUrl': 'https://www.youtube.com/watch?v=zeinDec05',
+            'videoSource': 'youtube',
+            'mediaType': 'video',
+            'publishedAt': '2026-12-05T12:00:00Z',
+          },
+          {
+            'title': 'إصدار 10 ديسمبر 2026',
+            'subtitle': 'يوتيوب',
+            'emoji': '',
+            'videoUrl': 'https://www.youtube.com/watch?v=zeinDec10',
+            'videoSource': 'youtube',
+            'mediaType': 'video',
+            'publishedAt': '2026-12-10T18:30:00Z',
+          },
+        ],
+      });
+
+      final legacyUndatedCat = RecitationCategory.fromJson({
+        'id': 'zein_khair_allah',
+        'title': 'الشيخ الزين محمد أحمد',
+        'emoji': '🎥',
+        'description': 'أرشيف قديم بلا تاريخ',
+        'gradientColors': ['#1B4332', '#2D6A4F'],
+        'items': [
+          {
+            'title': 'إصدار 10 ديسمبر 2026 (نسخة بلا تاريخ)',
+            'subtitle': 'يوتيوب',
+            'emoji': '',
+            'videoUrl': 'https://www.youtube.com/watch?v=zeinDec10',
+            'videoSource': 'youtube',
+            'mediaType': 'video',
+          },
+          {
+            'title': 'فيديو قديم بلا تاريخ',
+            'subtitle': 'يوتيوب',
+            'emoji': '',
+            'videoUrl': 'https://www.youtube.com/watch?v=zeinLegacyNoDate',
+            'videoSource': 'youtube',
+            'mediaType': 'video',
+          },
+        ],
+      });
+
+      await RecitationCategoriesData.mergeYouTubeCategoryForTest(
+        initialSameEmojiCat,
+        sourceCacheFileName: 'hf_yt_zein_khaira_allah.json',
+      );
+      await RecitationCategoriesData.mergeYouTubeCategoryForTest(
+        decVideosCat,
+        sourceCacheFileName: 'hf_yt_zein_khair_allah.videos.json',
+      );
+      await RecitationCategoriesData.mergeYouTubeCategoryForTest(
+        legacyUndatedCat,
+        sourceCacheFileName: 'hf_yt_zein_khair_allah.youtube.json',
+      );
+
+      expect(RecitationCategoriesData.canonicalCategoryId('iyad_alqunebi'), 'iyad_alqunibi');
+      expect(RecitationCategoriesData.canonicalCategoryId('zein_khaira_allah'), 'zein_khair_allah');
+
+      expect(RecitationCategoriesData.current.length, 1);
+      final merged = RecitationCategoriesData.current.single;
+      expect(merged.id, 'zein_khair_allah');
+      expect(merged.items.map((g) => g.emoji).toList(), equals(['🎙️', '📱', '🔴']));
+
+      final videosGroup = merged.items.firstWhere((g) => g.emoji == '🎙️');
+      final videoIds =
+          videosGroup.subItems!
+              .map((s) => Uri.parse(s.videoUrl!).queryParameters['v'])
+              .toList();
+      expect(
+        videoIds,
+        equals([
+          'zeinDec10',
+          'zeinDec05',
+          'zeinOldDate01',
+          'zeinLegacyNoDate',
+        ]),
+      );
+      expect(videosGroup.subItems!.first.publishedAt, '2026-12-10T18:30:00Z');
+    },
+  );
 }

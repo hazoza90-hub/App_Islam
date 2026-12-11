@@ -1018,5 +1018,11 @@
   "radioNoDownloadedSurahs": "No downloaded surahs yet",
   "radioNoDownloadedRecitations": "No downloaded recitations or lessons yet",
   "radioNoDownloadedVideos": "No downloaded videos yet",
-  "radioDeleteVideoConfirm": "Do you want to delete this video from the device?"
+  "radioDeleteVideoConfirm": "Do you want to delete this video from the device?",
+  "radioPlaybackErrorTitle": "Ijro etib bo‘lmadi",
+  "radioMoreVideos": "Boshqa videolar",
+  "radioYoutubeEmbedBlocked": "Bu videoni ilova ichida ijro etib bo‘lmadi. Uni bevosita YouTube’da tomosha qilishingiz mumkin.",
+  "radioSeekForward10": "+10s",
+  "radioSeekBackward10": "-10s",
+  "radioUpNext": "Keyingi"
 }

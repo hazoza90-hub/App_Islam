@@ -7,6 +7,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../data/radio_data.dart';
 import '../models/radio_station.dart';
+import '../widgets_recitations_screen/services/duration_cache_service.dart';
 
 class RadioIntillegence extends ChangeNotifier {
   static final RadioIntillegence _instance = RadioIntillegence._internal();
@@ -15,6 +16,12 @@ class RadioIntillegence extends ChangeNotifier {
 
   final AudioPlayer _player = AudioPlayer();
   bool _initialized = false;
+
+  static const Map<String, String> _httpHeaders = {
+    'User-Agent':
+        'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
+    'Accept': '*/*',
+  };
 
   IslamicRadioStation? _currentStation;
   bool _isPlaying = false;
@@ -73,6 +80,12 @@ class RadioIntillegence extends ChangeNotifier {
       return;
     }
     _duration = duration;
+    if (duration.inSeconds > 0) {
+      final url = _currentStation?.url ?? '';
+      if (url.isNotEmpty) {
+        unawaited(DurationCacheService().cacheKnownDuration(url, duration));
+      }
+    }
     notifyListeners();
   }
 
@@ -167,14 +180,22 @@ class RadioIntillegence extends ChangeNotifier {
       } catch (_) {}
       if (reqId != _playRequestId) return;
 
+      final isLive = RadioStationsData.byId(station.id) != null;
+      final loadTimeout =
+          isLive ? const Duration(seconds: 15) : const Duration(seconds: 25);
+
       bool loaded = false;
       Object? lastError;
       for (int attempt = 0; attempt < 2; attempt++) {
         if (reqId != _playRequestId) return;
         try {
+          final source = AudioSource.uri(
+            Uri.parse(station.url),
+            headers: _httpHeaders,
+          );
           await _player
-              .setUrl(station.url)
-              .timeout(const Duration(seconds: 10));
+              .setAudioSource(source, preload: true)
+              .timeout(loadTimeout);
           loaded = true;
           break;
         } catch (e) {

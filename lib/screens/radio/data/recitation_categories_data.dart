@@ -257,8 +257,7 @@ class RecitationCategoriesData {
             bool changed = false;
             for (final orig in cats) {
               final norm = _normalizeLoadedCategory(orig);
-              if (orig.id != norm.id ||
-                  orig.items.any((i) => !i.hasSubItems && _isYouTubeGroupItem(i))) {
+              if (_categoryNeedsResave(orig, norm)) {
                 changed = true;
               }
               normalizedCats.add(norm);
@@ -307,11 +306,7 @@ class RecitationCategoriesData {
           if (cats.isNotEmpty) {
             for (final orig in cats) {
               final norm = _normalizeLoadedCategory(orig);
-              final changed =
-                  orig.id != norm.id ||
-                  orig.items.any(
-                    (i) => !i.hasSubItems && _isYouTubeGroupItem(i),
-                  );
+              final changed = _categoryNeedsResave(orig, norm);
               if (_liveList.any((c) => c.id == norm.id)) {
                 await _mergeYouTubeCategory(norm);
               } else {
@@ -362,6 +357,8 @@ class RecitationCategoriesData {
 
   static const Map<String, String> _categoryIdAliases = {
     'haythem_talaat': 'haytham_talaat',
+    'iyad_alqunebi': 'iyad_alqunibi',
+    'zein_khaira_allah': 'zein_khair_allah',
   };
 
   @visibleForTesting
@@ -384,13 +381,37 @@ class RecitationCategoriesData {
     );
   }
 
-  /// تنظيف وطيّ كاتيجوري محمّلة من كاش قديم (توحيد المعرّف + طيّ عناصر يوتيوب المسطحة)
+  static bool _categoryNeedsResave(
+    RecitationCategory orig,
+    RecitationCategory norm,
+  ) {
+    if (orig.id != norm.id) return true;
+    if (!orig.items.any(_isYouTubeGroupItem)) return false;
+    return jsonEncode(orig.toJson()) != jsonEncode(norm.toJson());
+  }
+
+  /// توحيد إيموجي مجلد يوتيوب اعتماداً على الإيموجي والعنوان (لمنع طغيان مجلد على آخر)
+  static String _canonicalGroupEmoji(RecitationItem group) {
+    final e = group.emoji.trim();
+    final lowerTitle = group.title.toLowerCase();
+    if (e == '📱' ||
+        lowerTitle.contains('شورتس') ||
+        lowerTitle.contains('short')) {
+      return '📱';
+    }
+    if (e == '🔴' ||
+        lowerTitle.contains('بث') ||
+        lowerTitle.contains('مباشر') ||
+        lowerTitle.contains('live')) {
+      return '🔴';
+    }
+    return '🎙️';
+  }
+
+  /// تنظيف وطيّ وترتيب كاتيجوري محمّلة من كاش قديم (توحيد المعرّف + طيّ المسطّح + توحيد الإيموجي + ترتيب الأحدث أولاً)
   static RecitationCategory _normalizeLoadedCategory(RecitationCategory cat) {
     final canonical = _withCanonicalId(cat);
-    final hasFlatYouTube = canonical.items.any(
-      (i) => !i.hasSubItems && _isYouTubeGroupItem(i),
-    );
-    if (!hasFlatYouTube) return canonical;
+    if (!canonical.items.any(_isYouTubeGroupItem)) return canonical;
 
     final nonYouTubeItems =
         canonical.items.where((i) => !_isYouTubeGroupItem(i)).toList();
@@ -892,6 +913,7 @@ class RecitationCategoriesData {
     );
     final idRegex = RegExp(r'<id>\s*yt:video:([A-Za-z0-9_-]+)\s*</id>');
     final titleRegex = RegExp(r'<title>(.*?)</title>', dotAll: true);
+    final publishedRegex = RegExp(r'<published>(.*?)</published>', dotAll: true);
 
     final liveItems = <RecitationSubItem>[];
     final videoItems = <RecitationSubItem>[];
@@ -904,6 +926,11 @@ class RecitationCategoriesData {
       if (idMatch == null || titleMatch == null) continue;
       final videoId = idMatch.group(1) ?? '';
       final title = _stripXmlEntities(titleMatch.group(1) ?? '').trim();
+      final publishedMatch = publishedRegex.firstMatch(entry);
+      final publishedAtRaw =
+          publishedMatch != null
+              ? _stripXmlEntities(publishedMatch.group(1) ?? '').trim()
+              : null;
       if (videoId.isEmpty || title.isEmpty) continue;
 
       final youtubeUrl = 'https://www.youtube.com/watch?v=$videoId';
@@ -916,6 +943,10 @@ class RecitationCategoriesData {
         videoUrl: youtubeUrl,
         videoSource: VideoSource.youtube,
         mediaType: MediaType.video,
+        publishedAt:
+            (publishedAtRaw != null && publishedAtRaw.isNotEmpty)
+                ? publishedAtRaw
+                : null,
       );
 
       // تصنيف: shorts أولاً (أدق)، ثم live (مع النفي)، ثم videos
@@ -1083,21 +1114,46 @@ class RecitationCategoriesData {
     return 'title:${item.title.trim()}';
   }
 
-  /// يدمج subItems من group قديم مع group جديد (للحفاظ على التراكم)
-  /// الـ new في المقدمة، ثم الـ old غير الموجودة في new
+  /// ترتيب مستقر لقائمة مقاطع يوتيوب: الأحدث نشراً أولاً، والعناصر المؤرّخة قبل غير المؤرّخة
+  static List<RecitationSubItem> _sortSubItemsNewestFirst(
+    List<RecitationSubItem> items,
+  ) {
+    if (items.length <= 1) return List<RecitationSubItem>.from(items);
+    final indexed = items.asMap().entries.toList();
+    indexed.sort((a, b) {
+      final da = a.value.publishedDate;
+      final db = b.value.publishedDate;
+      if (da != null && db != null) {
+        final cmp = db.compareTo(da);
+        if (cmp != 0) return cmp;
+        return a.key.compareTo(b.key);
+      }
+      if (da != null) return -1;
+      if (db != null) return 1;
+      return a.key.compareTo(b.key);
+    });
+    return [for (final e in indexed) e.value];
+  }
+
+  /// يدمج subItems من group قديم مع group جديد مع الاحتفاظ بأحدث publishedAt والترتيب التنازلي
   static List<RecitationSubItem> _mergeGroupSubItems({
     required List<RecitationSubItem> oldSubItems,
     required List<RecitationSubItem> newSubItems,
   }) {
-    final seen = <String>{};
+    final keyToIndex = <String, int>{};
     final result = <RecitationSubItem>[];
     for (final s in [...newSubItems, ...oldSubItems]) {
       final key = _subItemDedupeKey(s);
-      if (seen.add(key)) {
+      final existingIdx = keyToIndex[key];
+      if (existingIdx == null) {
+        keyToIndex[key] = result.length;
         result.add(s);
+      } else if (result[existingIdx].publishedDate == null &&
+          s.publishedDate != null) {
+        result[existingIdx] = s;
       }
     }
-    return result;
+    return _sortSubItemsNewestFirst(result);
   }
 
   @visibleForTesting
@@ -1131,6 +1187,9 @@ class RecitationCategoriesData {
     if (src.endsWith('.live.json')) return 'live';
     if (src.endsWith('.shorts.json')) return 'shorts';
     if (src.endsWith('.videos.json')) return 'videos';
+    final urlLower = (item.videoUrl ?? '').toLowerCase();
+    if (urlLower.contains('/shorts/')) return 'shorts';
+    if (urlLower.contains('/live/')) return 'live';
     return classifyBucketByMetadata(title: item.title);
   }
 
@@ -1144,9 +1203,59 @@ class RecitationCategoriesData {
     final videoSubs = <RecitationSubItem>[];
     final shortsSubs = <RecitationSubItem>[];
 
+    void addOrMergeGroup(RecitationItem rawGroup) {
+      final emoji = _canonicalGroupEmoji(rawGroup);
+      final normalizedSubs = _mergeGroupSubItems(
+        oldSubItems: const [],
+        newSubItems: rawGroup.subItems ?? const [],
+      );
+      final existingIdx = groups.indexWhere((g) => g.emoji == emoji);
+      if (existingIdx >= 0) {
+        final oldG = groups[existingIdx];
+        groups[existingIdx] = RecitationItem(
+          title: oldG.title.isNotEmpty ? oldG.title : rawGroup.title,
+          subtitle: oldG.subtitle.isNotEmpty ? oldG.subtitle : rawGroup.subtitle,
+          emoji: emoji,
+          imageUrl: rawGroup.imageUrl ?? oldG.imageUrl,
+          imageAsset: rawGroup.imageAsset ?? oldG.imageAsset,
+          station: rawGroup.station ?? oldG.station,
+          audioUrl: null,
+          playlistUrl: rawGroup.playlistUrl ?? oldG.playlistUrl,
+          videoUrl: rawGroup.videoUrl ?? oldG.videoUrl,
+          videoSource: rawGroup.videoSource ?? oldG.videoSource,
+          mediaType: MediaType.video,
+          subItems: _mergeGroupSubItems(
+            oldSubItems: oldG.subItems ?? const [],
+            newSubItems: normalizedSubs,
+          ),
+          subSections: rawGroup.subSections ?? oldG.subSections,
+          publishedAt: rawGroup.publishedAt ?? oldG.publishedAt,
+        );
+      } else {
+        groups.add(
+          RecitationItem(
+            title: rawGroup.title,
+            subtitle: rawGroup.subtitle,
+            emoji: emoji,
+            imageUrl: rawGroup.imageUrl,
+            imageAsset: rawGroup.imageAsset,
+            station: rawGroup.station,
+            audioUrl: null,
+            playlistUrl: rawGroup.playlistUrl,
+            videoUrl: rawGroup.videoUrl,
+            videoSource: rawGroup.videoSource,
+            mediaType: MediaType.video,
+            subItems: normalizedSubs,
+            subSections: rawGroup.subSections,
+            publishedAt: rawGroup.publishedAt,
+          ),
+        );
+      }
+    }
+
     for (final item in items) {
       if (item.hasSubItems) {
-        groups.add(item);
+        addOrMergeGroup(item);
         continue;
       }
       if (!_isYouTubeGroupItem(item)) continue;
@@ -1171,6 +1280,7 @@ class RecitationCategoriesData {
         videoUrl: rawUrl,
         videoSource: VideoSource.youtube,
         mediaType: MediaType.video,
+        publishedAt: item.publishedAt,
       );
       switch (bucket) {
         case 'live':
@@ -1274,19 +1384,21 @@ class RecitationCategoriesData {
 
       final mergedByEmoji = <String, RecitationItem>{};
       for (final oldGroup in existingGroups) {
-        mergedByEmoji[oldGroup.emoji] = oldGroup;
+        final keyEmoji = _canonicalGroupEmoji(oldGroup);
+        mergedByEmoji[keyEmoji] = oldGroup;
       }
 
       for (final newGroup in incomingGroups) {
-        final oldGroup = mergedByEmoji[newGroup.emoji];
+        final keyEmoji = _canonicalGroupEmoji(newGroup);
+        final oldGroup = mergedByEmoji[keyEmoji];
         final mergedSubs = _mergeGroupSubItems(
           oldSubItems: oldGroup?.subItems ?? const [],
           newSubItems: newGroup.subItems ?? const [],
         );
-        mergedByEmoji[newGroup.emoji] = RecitationItem(
+        mergedByEmoji[keyEmoji] = RecitationItem(
           title: newGroup.title,
           subtitle: newGroup.subtitle,
-          emoji: newGroup.emoji,
+          emoji: keyEmoji,
           imageUrl: newGroup.imageUrl ?? oldGroup?.imageUrl,
           imageAsset: newGroup.imageAsset ?? oldGroup?.imageAsset,
           station: newGroup.station ?? oldGroup?.station,
@@ -1297,6 +1409,7 @@ class RecitationCategoriesData {
           mediaType: newGroup.mediaType,
           subItems: mergedSubs,
           subSections: newGroup.subSections ?? oldGroup?.subSections,
+          publishedAt: newGroup.publishedAt ?? oldGroup?.publishedAt,
         );
       }
 
@@ -1330,13 +1443,65 @@ class RecitationCategoriesData {
     }
   }
 
-  /// إزالة التكرار عبر المجلدات القياسية (مع أولوية البث المباشر والشورتس) ثم ترتيب العرض
+  /// إزالة التكرار عبر المجلدات القياسية (مع أولوية البث المباشر والشورتس) والاحتفاظ بـ publishedAt ثم ترتيب الأحدث أولاً
   static List<RecitationItem> _orderAndDedupeYouTubeGroups(
     Iterable<RecitationItem> groups,
   ) {
     final byEmoji = <String, RecitationItem>{};
+    final bestDatedSubByKey = <String, RecitationSubItem>{};
+
     for (final g in groups) {
-      byEmoji[g.emoji] = g;
+      final emoji = _canonicalGroupEmoji(g);
+      for (final s in g.subItems ?? const <RecitationSubItem>[]) {
+        if (s.publishedDate != null) {
+          final k = _subItemDedupeKey(s);
+          final prev = bestDatedSubByKey[k];
+          if (prev == null ||
+              (prev.publishedDate != null &&
+                  s.publishedDate!.isAfter(prev.publishedDate!))) {
+            bestDatedSubByKey[k] = s;
+          }
+        }
+      }
+      final prevGroup = byEmoji[emoji];
+      if (prevGroup == null) {
+        byEmoji[emoji] = RecitationItem(
+          title: g.title,
+          subtitle: g.subtitle,
+          emoji: emoji,
+          imageUrl: g.imageUrl,
+          imageAsset: g.imageAsset,
+          station: g.station,
+          audioUrl: g.audioUrl,
+          playlistUrl: g.playlistUrl,
+          videoUrl: g.videoUrl,
+          videoSource: g.videoSource,
+          mediaType: g.mediaType,
+          subItems: g.subItems,
+          subSections: g.subSections,
+          publishedAt: g.publishedAt,
+        );
+      } else {
+        byEmoji[emoji] = RecitationItem(
+          title: g.title.isNotEmpty ? g.title : prevGroup.title,
+          subtitle: g.subtitle.isNotEmpty ? g.subtitle : prevGroup.subtitle,
+          emoji: emoji,
+          imageUrl: g.imageUrl ?? prevGroup.imageUrl,
+          imageAsset: g.imageAsset ?? prevGroup.imageAsset,
+          station: g.station ?? prevGroup.station,
+          audioUrl: null,
+          playlistUrl: g.playlistUrl ?? prevGroup.playlistUrl,
+          videoUrl: g.videoUrl ?? prevGroup.videoUrl,
+          videoSource: g.videoSource ?? prevGroup.videoSource,
+          mediaType: MediaType.video,
+          subItems: _mergeGroupSubItems(
+            oldSubItems: prevGroup.subItems ?? const [],
+            newSubItems: g.subItems ?? const [],
+          ),
+          subSections: g.subSections ?? prevGroup.subSections,
+          publishedAt: g.publishedAt ?? prevGroup.publishedAt,
+        );
+      }
     }
 
     const dedupePriority = ['🔴', '📱', '🎙️'];
@@ -1351,11 +1516,29 @@ class RecitationCategoriesData {
       }
       final filteredSubs = <RecitationSubItem>[];
       for (final s in subs) {
-        if (seenAcrossChannel.add(_subItemDedupeKey(s))) {
-          filteredSubs.add(s);
+        final key = _subItemDedupeKey(s);
+        if (seenAcrossChannel.add(key)) {
+          final resolved =
+              (s.publishedDate == null && bestDatedSubByKey.containsKey(key))
+                  ? RecitationSubItem(
+                    title: s.title,
+                    subtitle: s.subtitle,
+                    emoji: s.emoji,
+                    audioUrl: s.audioUrl,
+                    imageUrl: s.imageUrl,
+                    durationSeconds: s.durationSeconds,
+                    isLive: s.isLive,
+                    videoUrl: s.videoUrl,
+                    videoSource: s.videoSource,
+                    mediaType: s.mediaType,
+                    publishedAt: bestDatedSubByKey[key]!.publishedAt,
+                  )
+                  : s;
+          filteredSubs.add(resolved);
         }
       }
       if (filteredSubs.isEmpty && subs.isNotEmpty) return;
+      final sortedSubs = _sortSubItemsNewestFirst(filteredSubs);
       dedupedByEmoji[group.emoji] = RecitationItem(
         title: group.title,
         subtitle: group.subtitle,
@@ -1368,8 +1551,9 @@ class RecitationCategoriesData {
         videoUrl: group.videoUrl,
         videoSource: group.videoSource,
         mediaType: group.mediaType,
-        subItems: filteredSubs,
+        subItems: sortedSubs,
         subSections: group.subSections,
+        publishedAt: group.publishedAt,
       );
     }
 
@@ -1619,76 +1803,25 @@ class RecitationCategoriesData {
             continue;
           }
 
-          // ادمج في الكاتيغوري (لكل نوع: live/videos/shorts على حدة)
-          final idx = _liveList.indexWhere((c) => c.id == categoryId);
-          if (idx < 0) {
-            _liveList.add(
-              RecitationCategory(
-                id: categoryId,
-                title: channelName,
-                emoji: '🎥',
-                description: 'فيديوهات يوتيوب',
-                gradientColors: const [Color(0xFF8B0000), Color(0xFFFF6347)],
-                items: items,
-              ),
-            );
-            _trimIfNeeded();
-            await _cacheYouTubeCategory(categoryId);
-          } else {
-            final existing = _liveList[idx];
-            final nonYouTubeItems =
-                existing.items.where((i) => !_isYouTubeGroupItem(i)).toList();
-
-            final mergedGroups = <RecitationItem>[];
-            for (final newGroup in items) {
-              final oldGroup = existing.items.firstWhere(
-                (i) => _isYouTubeGroupItem(i) && i.emoji == newGroup.emoji,
-                orElse: () => newGroup, // fallback إذا ما في old
-              );
-              final mergedSubs = _mergeGroupSubItems(
-                oldSubItems:
-                    (oldGroup.emoji == newGroup.emoji)
-                        ? (oldGroup.subItems ?? const [])
-                        : const [],
-                newSubItems: newGroup.subItems ?? const [],
-              );
-              mergedGroups.add(
-                RecitationItem(
-                  title: newGroup.title,
-                  subtitle: newGroup.subtitle,
-                  emoji: newGroup.emoji,
-                  imageUrl: newGroup.imageUrl,
-                  audioUrl: newGroup.audioUrl,
-                  subItems: mergedSubs,
-                ),
-              );
-            }
-
-            final combined = <RecitationItem>[
-              ...mergedGroups,
-              ...nonYouTubeItems,
-            ];
-            _liveList[idx] = RecitationCategory(
-              id: existing.id,
-              title: existing.title,
-              emoji: existing.emoji,
-              description: existing.description,
-              gradientColors: existing.gradientColors,
-              imageUrl: existing.imageUrl,
-              items: combined,
-            );
-            await _cacheYouTubeCategory(existing.id);
-          }
-          if (!_streamController.isClosed) {
-            _streamController.add(List.unmodifiable(_liveList));
-          }
+          // ادمج في الكاتيغوري عبر المسار الموحد (مع ترتيب الأحدث أولاً وتوحيد المجلدات)
+          await _mergeYouTubeCategory(
+            RecitationCategory(
+              id: categoryId,
+              title: channelName,
+              emoji: '🎥',
+              description: 'فيديوهات يوتيوب',
+              gradientColors: const [Color(0xFF8B0000), Color(0xFFFF6347)],
+              items: items,
+            ),
+          );
           final newSubCount = items.fold<int>(
             0,
             (acc, g) => acc + (g.subItems?.length ?? 0),
           );
+          final updatedIdx = _liveList.indexWhere((c) => c.id == categoryId);
           final totalSubCount =
-              idx >= 0
-                  ? _liveList[idx].items.fold<int>(
+              updatedIdx >= 0
+                  ? _liveList[updatedIdx].items.fold<int>(
                     0,
                     (acc, g) => acc + (g.subItems?.length ?? 0),
                   )

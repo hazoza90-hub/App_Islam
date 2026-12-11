@@ -59,7 +59,6 @@ class _AudioVideoSwiperState extends State<AudioVideoSwiper>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _pageController = PageController();
-    _preloadVideo();
     _startPositionSaver();
   }
 
@@ -194,6 +193,11 @@ class _AudioVideoSwiperState extends State<AudioVideoSwiper>
 
     final url = widget.item.videoUrl;
     if (url == null) return;
+
+    if (!_cacheManager.isInitialized(url)) {
+      await _preloadVideo();
+      if (!mounted || _currentPage != 1) return;
+    }
 
     final c = _cacheManager.getController(url);
     if (c != null && _cacheManager.isInitialized(url)) {

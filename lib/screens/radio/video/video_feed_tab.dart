@@ -529,10 +529,17 @@ class _VideoCard extends StatelessWidget {
         HapticFeedback.lightImpact();
 
         if (subItem.isYouTube) {
+          final ytPlaylist =
+              allVideos.where((v) => v.hasVideo && v.isYouTube).toList();
+          final ytIdx = ytPlaylist.indexWhere(
+            (v) => v.videoUrl == subItem.videoUrl,
+          );
           VideoLauncher.openSingle(
             context: context,
             item: subItem,
             primary: primary,
+            playlist: ytPlaylist,
+            initialIndex: ytIdx >= 0 ? ytIdx : 0,
           );
         } else if (allVideos.length > 1) {
           final directVideos = allVideos
@@ -540,10 +547,17 @@ class _VideoCard extends StatelessWidget {
               .toList();
 
           if (directVideos.isEmpty) {
+            final ytPlaylist =
+                allVideos.where((v) => v.hasVideo && v.isYouTube).toList();
+            final ytIdx = ytPlaylist.indexWhere(
+              (v) => v.videoUrl == subItem.videoUrl,
+            );
             VideoLauncher.openSingle(
               context: context,
               item: subItem,
               primary: primary,
+              playlist: ytPlaylist,
+              initialIndex: ytIdx >= 0 ? ytIdx : 0,
             );
             return;
           }
@@ -565,10 +579,17 @@ class _VideoCard extends StatelessWidget {
             ),
           );
         } else {
+          final ytPlaylist =
+              allVideos.where((v) => v.hasVideo && v.isYouTube).toList();
+          final ytIdx = ytPlaylist.indexWhere(
+            (v) => v.videoUrl == subItem.videoUrl,
+          );
           VideoLauncher.openSingle(
             context: context,
             item: subItem,
             primary: primary,
+            playlist: ytPlaylist.isNotEmpty ? ytPlaylist : null,
+            initialIndex: ytIdx >= 0 ? ytIdx : 0,
           );
         }
       },

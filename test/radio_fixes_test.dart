@@ -5,8 +5,10 @@ import 'package:islamic_app/screens/radio/models/recitation_models.dart';
 import 'package:islamic_app/screens/radio/services/Radio_Intillegence.dart';
 import 'package:islamic_app/screens/radio/video/video_player_screen.dart';
 import 'package:islamic_app/screens/radio/video/youtube_video_screen.dart';
+import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/duration_cache_service.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/item_download_service.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/playlist_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -194,6 +196,34 @@ void main() {
           ),
           isNull,
         );
+      },
+    );
+
+    test(
+      'DurationCacheService skips background probes for archive.org and mp4 URLs but caches known playback durations',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final cache = DurationCacheService();
+        cache.clearMemCache();
+
+        const archiveMp4 =
+            'https://archive.org/download/recitation/surah_002.mp4';
+        const archiveMp3 =
+            'https://archive.org/download/recitation/surah_002.mp3?download=1';
+        const lightMp3 = 'https://cdn.example.com/audio/001.mp3';
+
+        expect(DurationCacheService.shouldSkipBackgroundProbe(archiveMp4), isTrue);
+        expect(DurationCacheService.shouldSkipBackgroundProbe(archiveMp3), isTrue);
+        expect(DurationCacheService.shouldSkipBackgroundProbe(lightMp3), isFalse);
+
+        // getDuration returns null immediately for archive.org / mp4 when uncached
+        expect(await cache.getDuration(archiveMp4), isNull);
+
+        // Caching actual duration from playback populates memory & prefs cache
+        const known = Duration(minutes: 42, seconds: 15);
+        await cache.cacheKnownDuration(archiveMp4, known);
+        expect(cache.getCached(archiveMp4), known);
+        expect(await cache.getDuration(archiveMp4), known);
       },
     );
   });

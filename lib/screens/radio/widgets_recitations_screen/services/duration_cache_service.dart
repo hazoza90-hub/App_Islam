@@ -29,11 +29,31 @@ class DurationCacheService {
   final Set<String> _pending = {};
 
   // ══════════════════════════════════════════════════════
+  // فحص استثناء الروابط الثقيلة من التحميل المسبق في الخلفية
+  // ══════════════════════════════════════════════════════
+  @visibleForTesting
+  static bool shouldSkipBackgroundProbe(String url) {
+    final lower = url.trim().toLowerCase();
+    if (lower.isEmpty) return false;
+    final cleanPath = lower.split('?').first;
+    return lower.contains('archive.org') || cleanPath.endsWith('.mp4');
+  }
+
+  // ══════════════════════════════════════════════════════
   // ✅ جلب سريع من cache الذاكرة فقط - بدون network
   // ══════════════════════════════════════════════════════
   Duration? getCached(String audioUrl) {
     if (audioUrl.isEmpty) return null;
     return _memCache[_keyFrom(audioUrl)];
+  }
+
+  /// حفظ المدة الحقيقية التي تم اكتشافها أثناء التشغيل الفعلي
+  Future<void> cacheKnownDuration(String url, Duration duration) async {
+    if (url.isEmpty || duration.inSeconds <= 0) return;
+    final key = _keyFrom(url);
+    if (_memCache[key] == duration) return;
+    _memCache[key] = duration;
+    await _saveToPrefs(key, duration);
   }
 
   // ══════════════════════════════════════════════════════
@@ -52,6 +72,11 @@ class DurationCacheService {
     if (saved != null) {
       _memCache[key] = saved;
       return saved;
+    }
+
+    // ❌ لا تفتح اتصالات خفية على archive.org أو ملفات .mp4 أثناء التمرير
+    if (shouldSkipBackgroundProbe(audioUrl)) {
+      return null;
     }
 
     // ✅ إذا كان جاري التحميل بالفعل

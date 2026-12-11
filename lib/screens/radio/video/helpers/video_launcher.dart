@@ -9,11 +9,13 @@ import '../video_player_screen.dart';
 class VideoLauncher {
   VideoLauncher._();
 
-  /// فتح فيديو واحد
+  /// فتح فيديو واحد (مع قائمة اختيارية لبقية فيديوهات نفس المجموعة)
   static void openSingle({
     required BuildContext context,
     required RecitationSubItem item,
     required Color primary,
+    List<RecitationSubItem>? playlist,
+    int initialIndex = 0,
   }) {
     if (item.isYouTube) {
       Navigator.push(
@@ -25,6 +27,9 @@ class VideoLauncher {
                 title: item.title,
                 subtitle: item.subtitle,
                 primary: primary,
+                publishedAt: item.publishedAt,
+                playlist: playlist,
+                initialIndex: initialIndex,
               ),
         ),
       );
@@ -56,7 +61,13 @@ class VideoLauncher {
     if (directVideos.isEmpty) {
       final ytFallback = videos.where((v) => v.hasVideo && v.isYouTube).toList();
       if (ytFallback.isNotEmpty) {
-        openSingle(context: context, item: ytFallback.first, primary: primary);
+        openSingle(
+          context: context,
+          item: ytFallback.first,
+          primary: primary,
+          playlist: ytFallback,
+          initialIndex: 0,
+        );
       }
       return;
     }
