@@ -76,8 +76,14 @@ class OfflineRadioService extends ChangeNotifier {
     if (_initialized) return;
     _initialized = true;
     _player.playerStateStream.listen((state) {
-      _isPlaying = state.playing;
-      notifyListeners();
+      final newPlaying =
+          state.playing &&
+          state.processingState != ProcessingState.idle &&
+          state.processingState != ProcessingState.completed;
+      if (newPlaying != _isPlaying) {
+        _isPlaying = newPlaying;
+        notifyListeners();
+      }
     });
 
     DateTime lastPositionNotify = DateTime.now();
@@ -317,6 +323,14 @@ class OfflineRadioService extends ChangeNotifier {
   Future<void> resume() async {
     final reqId = ++_playRequestId;
     _error = null;
+    if (_player.processingState == ProcessingState.completed) {
+      try {
+        await _player.seek(Duration.zero);
+      } catch (e) {
+        debugPrint('❌ OfflineRadio.resume seek error: $e');
+      }
+      if (reqId != _playRequestId) return;
+    }
     unawaited(
       _player.play().catchError((Object e) {
         debugPrint('❌ OfflineRadio.resume error: $e');

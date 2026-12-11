@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../../../services/native_adhan_bridge.dart';
 import '../../prayer/more/services/radio_services.dart';
 import '../data/quran_data.dart';
+import '../data/radio_data.dart';
 import '../models/player_snapshot.dart';
 import '../models/radio_station.dart';
 import '../widgets_recitations_screen/services/playlist_service.dart';
@@ -37,7 +38,7 @@ class AudioCoordinator extends ChangeNotifier {
   final OnlineSurahService _onlineSurah = OnlineSurahService();
 
   ActivePlayer _activePlayer = ActivePlayer.none;
-  bool _initialized = false;
+  Future<void>? _initFuture;
   bool _isSwitching = false;
   bool _usesPlaylist = false;
   bool _autoPlayPlaylist = true;
@@ -62,9 +63,14 @@ class AudioCoordinator extends ChangeNotifier {
 
   bool _isLatest(int requestId) => requestId == _requestId;
 
-  Future<void> init() async {
-    if (_initialized) return;
-    _initialized = true;
+  Future<void> init() {
+    return _initFuture ??= _doInit().catchError((Object e, StackTrace st) {
+      _initFuture = null;
+      Error.throwWithStackTrace(e, st);
+    });
+  }
+
+  Future<void> _doInit() async {
 
     await Future.wait([
       _onlineRadio.init(),
@@ -150,6 +156,8 @@ class AudioCoordinator extends ChangeNotifier {
       case ActivePlayer.online:
         final station = _onlineRadio.currentStation;
         if (station == null) return PlayerSnapshot.empty;
+        final canNavigate =
+            _usesPlaylist || RadioStationsData.byId(station.id) != null;
         return PlayerSnapshot(
           hasActivePlayer: true,
           name: station.name,
@@ -162,8 +170,8 @@ class AudioCoordinator extends ChangeNotifier {
           isOnline: true,
           sourceKey: 'online',
           error: _onlineRadio.error,
-          canGoNext: _usesPlaylist || _onlineRadio.currentStation != null,
-          canGoPrevious: _usesPlaylist || _onlineRadio.currentStation != null,
+          canGoNext: canNavigate,
+          canGoPrevious: canNavigate,
         );
 
       case ActivePlayer.offlineRadio:

@@ -195,6 +195,7 @@ class RadioAudioHandler extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> stop() async {
     await (_coordinator ?? AudioCoordinator()).stopAll();
+    await super.stop();
   }
 
   @override

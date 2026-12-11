@@ -40,7 +40,7 @@ class RecitationCategory {
       emoji: _str(json['emoji']),
       description: _str(json['description']),
       gradientColors: _parseColors(json['gradientColors']),
-      imageUrl: _strOrNull(json['imageUrl']),
+      imageUrl: sanitizeImageUrl(_strOrNull(json['imageUrl'])),
       items: _parseList(
         json['items'],
             (e) => RecitationItem.fromJson(e),
@@ -184,19 +184,26 @@ class RecitationItem {
   factory RecitationItem.fromJson(Map<String, dynamic> json) {
     final rawSubItems = json['subItems'] as List?;
     final rawSubSections = json['subSections'] as List?;
-    final videoUrl = _strOrNull(json['videoUrl']);
+    final audioUrl = _strOrNull(json['audioUrl']);
+    final rawVideoUrl = _strOrNull(json['videoUrl']);
+    final isYt = _isYouTubeUrl(rawVideoUrl) || _isYouTubeUrl(audioUrl);
+    final effectiveVideoUrl = rawVideoUrl ?? (isYt ? audioUrl : null);
+    final videoSource =
+        isYt ? VideoSource.youtube : _parseVideoSource(json['videoSource']);
 
     return RecitationItem(
       title: _str(json['title']),
       subtitle: _str(json['subtitle']),
       emoji: _str(json['emoji']),
-      imageUrl: _strOrNull(json['imageUrl']) ?? youtubeThumbnailUrl(videoUrl),
+      imageUrl:
+          sanitizeImageUrl(_strOrNull(json['imageUrl'])) ??
+          youtubeThumbnailUrl(effectiveVideoUrl),
       imageAsset: _strOrNull(json['imageAsset']),
       station: null, // JSON لا يحمل station — يُضاف برمجيًا إذا لزم
-      audioUrl: _strOrNull(json['audioUrl']),
+      audioUrl: audioUrl,
       playlistUrl: _strOrNull(json['playlistUrl']),
-      videoUrl: videoUrl,
-      videoSource: _parseVideoSource(json['videoSource']),
+      videoUrl: effectiveVideoUrl,
+      videoSource: videoSource,
       mediaType: _parseMediaType(json['mediaType']),
       subItems: rawSubItems == null || rawSubItems.isEmpty
           ? null
@@ -287,21 +294,30 @@ class RecitationSubItem {
   }
 
   factory RecitationSubItem.fromJson(Map<String, dynamic> json) {
-    final videoUrl = _strOrNull(json['videoUrl']);
+    final audioUrl = _str(json['audioUrl']);
+    final rawVideoUrl = _strOrNull(json['videoUrl']);
+    final isYt = _isYouTubeUrl(rawVideoUrl) || _isYouTubeUrl(audioUrl);
+    final effectiveVideoUrl =
+        rawVideoUrl ?? (isYt && audioUrl.isNotEmpty ? audioUrl : null);
+    final videoSource =
+        isYt ? VideoSource.youtube : _parseVideoSource(json['videoSource']);
+
     return RecitationSubItem(
       title: _str(json['title']),
       subtitle: _str(json['subtitle']),
       emoji: _str(json['emoji']),
-      audioUrl: _str(json['audioUrl']),
-      imageUrl: _strOrNull(json['imageUrl']) ?? youtubeThumbnailUrl(videoUrl),
+      audioUrl: audioUrl,
+      imageUrl:
+          sanitizeImageUrl(_strOrNull(json['imageUrl'])) ??
+          youtubeThumbnailUrl(effectiveVideoUrl),
       durationSeconds: json['durationSeconds'] == null
           ? null
           : (json['durationSeconds'] is int
           ? json['durationSeconds']
           : int.tryParse(json['durationSeconds'].toString())),
       isLive: json['isLive'] == true,
-      videoUrl: videoUrl,
-      videoSource: _parseVideoSource(json['videoSource']),
+      videoUrl: effectiveVideoUrl,
+      videoSource: videoSource,
       mediaType: _parseMediaType(json['mediaType']),
     );
   }
@@ -334,6 +350,60 @@ String? _strOrNull(dynamic value) {
   if (value == null) return null;
   final text = value.toString().trim();
   return text.isEmpty ? null : text;
+}
+
+bool _isYouTubeUrl(String? url) {
+  if (url == null || url.isEmpty) return false;
+  final lower = url.toLowerCase();
+  return lower.contains('youtube.com') || lower.contains('youtu.be');
+}
+
+/// ينظّف روابط الصور من علامات الاقتباس الزائدة، يستبدل روابط hozifa460 الميتة
+/// بصور موثقة أو null، ويرفض أي رابط لا يبدأ بـ https://.
+String? sanitizeImageUrl(String? rawUrl) {
+  if (rawUrl == null) return null;
+  var cleaned = rawUrl.trim();
+  while (cleaned.isNotEmpty &&
+      (cleaned.startsWith("'") || cleaned.startsWith('"'))) {
+    cleaned = cleaned.substring(1).trimLeft();
+  }
+  while (cleaned.isNotEmpty &&
+      (cleaned.endsWith("'") || cleaned.endsWith('"'))) {
+    cleaned = cleaned.substring(0, cleaned.length - 1).trimRight();
+  }
+  if (cleaned.isEmpty) return null;
+
+  final lower = cleaned.toLowerCase();
+  if (lower.contains('hozifa460')) {
+    if (lower.contains('abd_elbaset')) {
+      return 'https://ar.assabile.com/media/portraits/2-200.webp';
+    }
+    if (lower.contains('menshaw')) {
+      return 'https://ar.assabile.com/media/portraits/3-200.webp';
+    }
+    if (lower.contains('alhosary')) {
+      return 'https://ar.assabile.com/media/portraits/27-200.webp';
+    }
+    if (lower.contains('mshary') || lower.contains('alefasy')) {
+      return 'https://ar.assabile.com/media/portraits/1-200.webp';
+    }
+    if (lower.contains('maher')) {
+      return 'https://ar.assabile.com/media/portraits/33-200.webp';
+    }
+    if (lower.contains('shuraim') || lower.contains('sherim')) {
+      return 'https://ar.assabile.com/media/portraits/11-200.webp';
+    }
+    if (lower.contains('ajamy')) {
+      return 'https://ar.assabile.com/media/portraits/13-200.webp';
+    }
+    if (lower.contains('dosari')) {
+      return 'https://ar.assabile.com/media/portraits/52-200.webp';
+    }
+    return null;
+  }
+
+  if (!cleaned.startsWith('https://')) return null;
+  return cleaned;
 }
 
 List<T> _parseList<T>(dynamic raw, T Function(dynamic) mapper) {

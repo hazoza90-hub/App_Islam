@@ -86,6 +86,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
     )..repeat();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       _attachPlayerBindings();
     });
   }

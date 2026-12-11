@@ -65,7 +65,10 @@ class RadioIntillegence extends ChangeNotifier {
     await _loadRecentlyPlayed();
 
     _player.playerStateStream.listen((state) {
-      final newPlaying = state.playing;
+      final newPlaying =
+          state.playing &&
+          state.processingState != ProcessingState.idle &&
+          state.processingState != ProcessingState.completed;
       final newBuffering =
           state.processingState == ProcessingState.buffering ||
               state.processingState == ProcessingState.loading;
@@ -74,11 +77,6 @@ class RadioIntillegence extends ChangeNotifier {
       if (newPlaying != _isPlaying || newBuffering != _isBuffering) {
         _isPlaying = newPlaying;
         _isBuffering = newBuffering;
-
-        if (state.processingState == ProcessingState.idle) {
-          _isPlaying = false;
-        }
-
         notifyListeners();
       }
     });
@@ -253,6 +251,10 @@ class RadioIntillegence extends ChangeNotifier {
     final reqId = ++_playRequestId;
     try {
       _error = null;
+      if (_player.processingState == ProcessingState.completed) {
+        await _player.seek(Duration.zero);
+        if (reqId != _playRequestId) return;
+      }
       unawaited(
         _player.play().catchError((Object e) {
           debugPrint('⚠️ resume fallback: $e');

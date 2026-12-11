@@ -3,9 +3,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
@@ -16,25 +16,30 @@ import 'radio_data.dart';
 class RecitationCategoriesData {
   RecitationCategoriesData._();
 
-  static const String _indexUrl =
-      'https://raw.githubusercontent.com/hozifa460/fatawa_database/refs/heads/main/radio_database/index.json';
-  static const String _baseUrl =
-      'https://raw.githubusercontent.com/hozifa460/fatawa_database/refs/heads/main/radio_database/';
-  static const String _indexUrl1 =
-      'https://raw.githubusercontent.com/hozifa460/noor-database/refs/heads/main/radio_database/index.json';
-  static const String _baseUrl1 =
-      'https://raw.githubusercontent.com/hozifa460/noor-database/refs/heads/main/radio_database/';
-  static const String _gitLabIndexUrl =
-      'https://gitlab.com/hazozahz-islamway/hazozahz-islamway/-/raw/main/radio_islam/index.json';
-  static const String _gitLabBaseUrl =
-      'https://gitlab.com/hazozahz-islamway/hazozahz-islamway/-/raw/main/radio_islam/';
-  static const String _localJsonFolder = 'assets/json/recitations/';
+  static const String _hfIndexUrl =
+      'https://huggingface.co/datasets/hozifa1/Telewat_Daawa_And_Channels/resolve/main/Dawah_And_Channels/index.json';
+  static const String _hfBaseUrl =
+      'https://huggingface.co/datasets/hozifa1/Telewat_Daawa_And_Channels/resolve/main/Dawah_And_Channels/';
+  static const String _hfYouTubeManifestUrl =
+      'https://huggingface.co/datasets/hozifa1/Telewat_Daawa_And_Channels/resolve/main/Dawah_And_Channels/youtube_channels.json';
   static const String _cacheDir = 'recitations_cache';
+  static const String _etagsFileName = 'etags.json';
+  static const String _hfIndexCacheFileName = 'hf_index.json';
+  static const String _hfYouTubeManifestCacheFileName =
+      'hf_youtube_manifest.json';
+  static const Set<String> _metaCacheFiles = {
+    _etagsFileName,
+    _hfIndexCacheFileName,
+    _hfYouTubeManifestCacheFileName,
+  };
+  static const int _maxConcurrentRequests = 4;
 
   static const int _maxCategories = 500;
 
   // ✅ القائمة الحية - تُحدَّث واحدة واحدة
   static final List<RecitationCategory> _liveList = [];
+  static final Set<String> _loadedCacheFiles = <String>{};
+  static int _loadedYouTubeCacheCount = 0;
   static bool _initialized = false;
   static bool _initializing = false;
   static Completer<void>? _initCompleter;
@@ -62,6 +67,8 @@ class RecitationCategoriesData {
     _liveList
       ..clear()
       ..addAll(categories);
+    _loadedCacheFiles.clear();
+    _loadedYouTubeCacheCount = 0;
     _initialized = initialized;
     _initializing = false;
     _initCompleter = null;
@@ -108,7 +115,6 @@ class RecitationCategoriesData {
 
     try {
       await _loadCachedCategoriesStreaming();
-      await _loadLocalAssetsStreaming();
       await _loadCachedYouTubeCategories();
 
       _initialized = true;
@@ -206,6 +212,12 @@ class RecitationCategoriesData {
       if (files.isEmpty) return false;
 
       for (final file in files) {
+        final name = file.path.split(Platform.pathSeparator).last;
+        if (_metaCacheFiles.contains(name) ||
+            name.startsWith('youtube_') ||
+            name.startsWith('hf_yt_')) {
+          continue;
+        }
         try {
           final raw = await file.readAsString();
           if (raw.trim().isEmpty) continue; // ✅ تخطي الملفات الفارغة
@@ -213,6 +225,7 @@ class RecitationCategoriesData {
           final cats = _parseJson(decoded);
           if (cats.isNotEmpty) {
             _addCategories(cats);
+            _loadedCacheFiles.add(name);
             await Future.delayed(const Duration(milliseconds: 16));
           }
         } catch (e) {
@@ -232,6 +245,7 @@ class RecitationCategoriesData {
   // ✅ تحميل كاش يوتيوب (بعد assets — يتجاوز القديم)
   // ══════════════════════════════════════════════════════
   static Future<void> _loadCachedYouTubeCategories() async {
+    _loadedYouTubeCacheCount = 0;
     try {
       final dir = await _getCacheDir();
       if (!await dir.exists()) return;
@@ -244,7 +258,10 @@ class RecitationCategoriesData {
           if (raw.trim().isEmpty) continue;
           final decoded = jsonDecode(raw);
           final cats = _parseJson(decoded);
-          if (cats.isNotEmpty) _addCategories(cats);
+          if (cats.isNotEmpty) {
+            _addCategories(cats);
+            _loadedYouTubeCacheCount++;
+          }
         } catch (e) {
           debugPrint('⚠️ YouTube cache load failed [$name]: $e');
         }
@@ -255,157 +272,150 @@ class RecitationCategoriesData {
   }
 
   // ══════════════════════════════════════════════════════
-  // ✅ تحميل الـ Assets تدريجياً
+  // ✅ المزامنة مع Hugging Face باستخدام ETag (304 Not Modified)
   // ══════════════════════════════════════════════════════
-  static Future<void> _loadLocalAssetsStreaming() async {
-    List<String> files = [];
-
-    // ✅ الطريقة الأولى: AssetManifest
-    try {
-      final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
-      files =
-          manifest
-              .listAssets()
-              .where(
-                (p) => p.startsWith(_localJsonFolder) && p.endsWith('.json'),
-              )
-              .toList()
-            ..sort();
-    } catch (e) {
-      debugPrint('⚠️ AssetManifest failed: $e');
-    }
-
-    // لا نطلب ملفات غير مضمنة في التطبيق: قد يزيل إصدار ما بيانات
-    // التلاوات المحلية، بينما يبقى الكاش والمصدر البعيد هما المصدرين السليمين.
-    if (files.isEmpty) {
-      debugPrint('ℹ️ No bundled recitation JSON assets found.');
-      return;
-    }
-
-    for (final path in files) {
-      try {
-        final raw = await rootBundle.loadString(path);
-        if (raw.trim().isEmpty) continue; // ✅ تخطي الملفات الفارغة
-        final decoded = jsonDecode(raw);
-        final cats = _parseJson(decoded);
-        if (cats.isNotEmpty) {
-          _addCategories(cats);
-          await Future.delayed(const Duration(milliseconds: 16));
-        }
-      } catch (e) {
-        debugPrint('⚠️ Asset load failed [$path]: $e');
-      }
-    }
-    debugPrint('📂 From assets: ${_liveList.length}');
+  static bool _isYouTubeJsonFile(String fileName) {
+    return fileName.endsWith('.youtube.json') ||
+        fileName.endsWith('.live.json') ||
+        fileName.endsWith('.videos.json') ||
+        fileName.endsWith('.shorts.json');
   }
 
-  // ══════════════════════════════════════════════════════
-  // ✅ المزامنة مع الإنترنت - تدريجية تماماً
-  // ══════════════════════════════════════════════════════
-  static Future<void> _syncWithRemoteStreaming() async {
-    final sources = [
-      {'key': 'github', 'indexUrl': _indexUrl, 'baseUrl': _baseUrl},
-      {'key': 'github2', 'indexUrl': _indexUrl1, 'baseUrl': _baseUrl1},
-      {'key': 'gitlab', 'indexUrl': _gitLabIndexUrl, 'baseUrl': _gitLabBaseUrl},
-    ];
+  static List<String> _extractIndexFileNames(dynamic decoded) {
+    List<dynamic> raw;
+    if (decoded is Map<String, dynamic>) {
+      raw = decoded['files'] as List? ?? const [];
+    } else if (decoded is List) {
+      raw = decoded;
+    } else {
+      return const [];
+    }
+    return raw.map((e) => e.toString()).where((s) => s.isNotEmpty).toList();
+  }
 
+  static Future<void> _syncWithRemoteStreaming() async {
+    final client = http.Client();
+    final etags = await _loadEtags();
+    var etagsModified = false;
     final currentFiles = <String>[];
 
-    for (final source in sources) {
-      final sourceKey = source['key']!;
-      final indexUrl = source['indexUrl']!;
-      final baseUrl = source['baseUrl']!;
+    try {
+      final indexRes = await _fetchWithEtag(
+        client: client,
+        url: _hfIndexUrl,
+        cacheFileName: _hfIndexCacheFileName,
+        etags: etags,
+        timeout: const Duration(seconds: 20),
+      );
+      if (indexRes.etagUpdated) etagsModified = true;
 
-      try {
-        final indexResponse = await http
-            .get(
-              // ✅ cache-busting: timestamp يضمن URL فريد في كل طلب
-              Uri.parse('$indexUrl?t=${DateTime.now().millisecondsSinceEpoch}'),
-              headers: {
-                'Accept': 'application/json',
-                'Cache-Control': 'no-cache, no-store, must-revalidate',
-                'Pragma': 'no-cache',
-              },
-            )
-            .timeout(Duration(seconds: sourceKey == 'gitlab' ? 20 : 10));
-
-        if (indexResponse.statusCode != 200) continue;
-
-        final decoded = await compute(jsonDecode, indexResponse.body);
-        List<dynamic> fileNames;
-
-        if (decoded is Map<String, dynamic>) {
-          fileNames = decoded['files'] as List? ?? [];
-        } else if (decoded is List) {
-          fileNames = decoded;
-        } else {
-          continue;
-        }
-
-        debugPrint('📋 [$sourceKey] ${fileNames.length} files');
-
-        // ✅ حمّل كل ملف على حدة وأضفه فوراً
-        for (final name in fileNames) {
-          final fileName = name.toString();
-
-          // ✅ ملفات YouTube تتولاها _fetchYouTubeChannels (دمج صحيح)
-          // تتخطى 3 ملفات الجديدة: .live.json / .videos.json / .shorts.json
-          // + القديمة .youtube.json (لفترة انتقالية)
-          if (fileName.endsWith('.youtube.json') ||
-              fileName.endsWith('.live.json') ||
-              fileName.endsWith('.videos.json') ||
-              fileName.endsWith('.shorts.json')) {
-            continue;
-          }
-
-          final url = '$baseUrl$fileName';
-          final safeName = '${sourceKey}_${fileName.replaceAll('/', '_')}';
-          currentFiles.add(safeName);
-
-          try {
-            final response = await http
-                .get(
-                  Uri.parse(url),
-                  headers: {
-                    'Accept': 'application/json',
-                    'Cache-Control': 'no-cache, no-store',
-                  },
-                )
-                .timeout(Duration(seconds: sourceKey == 'gitlab' ? 40 : 15));
-
-            if (response.statusCode == 200) {
-              try {
-                final fileDecoded = await compute(jsonDecode, response.body);
-                final cats = _parseJson(fileDecoded);
-
-                // ✅ أضف فوراً بدون انتظار
-                _addCategories(cats);
-                await _cacheFile(safeName, response.body);
-                debugPrint('✅ [$sourceKey] $safeName (+${cats.length})');
-              } catch (e) {
-                // parse error → جرب الكاش
-                final cached = await _loadSingleCacheFile(safeName);
-                if (cached != null) _addCategories(cached);
-              }
-            } else {
-              final cached = await _loadSingleCacheFile(safeName);
-              if (cached != null) _addCategories(cached);
-            }
-          } catch (e) {
-            debugPrint('❌ [$sourceKey] $safeName: $e');
-            final cached = await _loadSingleCacheFile(safeName);
-            if (cached != null) _addCategories(cached);
-          }
-
-          // ✅ إعطاء Flutter فرصة للرسم بين كل ملف
-          await Future.delayed(const Duration(milliseconds: 8));
-        }
-      } catch (e) {
-        debugPrint('❌ [$sourceKey] Sync error: $e');
+      String? indexRaw;
+      if (indexRes.statusCode == 200) {
+        indexRaw = indexRes.body;
+      } else {
+        indexRaw = await _readCacheFileRaw(_hfIndexCacheFileName);
       }
-    }
 
-    await _cleanupRemovedFiles(currentFiles);
+      if (indexRaw == null || indexRaw.trim().isEmpty) {
+        debugPrint('⚠️ [hf] Index unavailable (status=${indexRes.statusCode})');
+        return;
+      }
+
+      final decoded = await compute(jsonDecode, indexRaw);
+      final fileNames = _extractIndexFileNames(decoded);
+      final contentFiles =
+          fileNames.where((f) => !_isYouTubeJsonFile(f)).toList();
+
+      debugPrint(
+        '📋 [hf] ${contentFiles.length} content file(s) (index status=${indexRes.statusCode})',
+      );
+
+      for (var i = 0; i < contentFiles.length; i += _maxConcurrentRequests) {
+        final end =
+            (i + _maxConcurrentRequests < contentFiles.length)
+                ? i + _maxConcurrentRequests
+                : contentFiles.length;
+        final batch = contentFiles.sublist(i, end);
+
+        await Future.wait(
+          batch.map((fileName) async {
+            final safeName = 'hf_${fileName.replaceAll('/', '_')}';
+            currentFiles.add(safeName);
+            final url = '$_hfBaseUrl$fileName';
+
+            try {
+              final res = await _fetchWithEtag(
+                client: client,
+                url: url,
+                cacheFileName: safeName,
+                etags: etags,
+                timeout: const Duration(seconds: 20),
+              );
+              if (res.etagUpdated) etagsModified = true;
+
+              if (res.statusCode == 304) {
+                if (!_loadedCacheFiles.contains(safeName)) {
+                  final cached = await _loadSingleCacheFile(safeName);
+                  if (cached != null && cached.isNotEmpty) {
+                    _addCategories(cached);
+                    _loadedCacheFiles.add(safeName);
+                  }
+                }
+                return;
+              }
+
+              if (res.statusCode == 200 && res.body != null) {
+                try {
+                  final fileDecoded = await compute(jsonDecode, res.body!);
+                  final cats = _parseJson(fileDecoded);
+                  _addCategories(cats);
+                  _loadedCacheFiles.add(safeName);
+                  debugPrint('✅ [hf] $safeName (+${cats.length})');
+                } catch (e) {
+                  debugPrint('⚠️ [hf] parse error $safeName: $e');
+                  if (!_loadedCacheFiles.contains(safeName)) {
+                    final cached = await _loadSingleCacheFile(safeName);
+                    if (cached != null && cached.isNotEmpty) {
+                      _addCategories(cached);
+                      _loadedCacheFiles.add(safeName);
+                    }
+                  }
+                }
+              } else if (!_loadedCacheFiles.contains(safeName)) {
+                final cached = await _loadSingleCacheFile(safeName);
+                if (cached != null && cached.isNotEmpty) {
+                  _addCategories(cached);
+                  _loadedCacheFiles.add(safeName);
+                }
+              }
+            } catch (e) {
+              debugPrint('❌ [hf] $safeName: $e');
+              if (!_loadedCacheFiles.contains(safeName)) {
+                final cached = await _loadSingleCacheFile(safeName);
+                if (cached != null && cached.isNotEmpty) {
+                  _addCategories(cached);
+                  _loadedCacheFiles.add(safeName);
+                }
+              }
+            }
+          }),
+        );
+
+        await Future.delayed(const Duration(milliseconds: 8));
+      }
+
+      if (currentFiles.isNotEmpty) {
+        final cleanedEtags = await _cleanupRemovedFiles(currentFiles, etags);
+        if (cleanedEtags) etagsModified = true;
+      }
+    } catch (e) {
+      debugPrint('❌ [hf] Sync error: $e');
+    } finally {
+      if (etagsModified) {
+        await _saveEtags(etags);
+      }
+      client.close();
+    }
   }
 
   // ══════════════════════════════════════════════════════
@@ -437,6 +447,8 @@ class RecitationCategoriesData {
   static Future<void> reload() async {
     _initialized = false;
     _liveList.clear();
+    _loadedCacheFiles.clear();
+    _loadedYouTubeCacheCount = 0;
     await initialize(refreshRemote: true);
   }
 
@@ -447,17 +459,40 @@ class RecitationCategoriesData {
     } catch (_) {}
     _initialized = false;
     _liveList.clear();
+    _loadedCacheFiles.clear();
+    _loadedYouTubeCacheCount = 0;
     await initialize(refreshRemote: true);
   }
 
   // ══════════════════════════════════════════════════════
-  // Cache helpers (نفس الكود القديم)
+  // Cache + ETag helpers
   // ══════════════════════════════════════════════════════
   static Future<Directory> _getCacheDir() async {
     final base = await getApplicationDocumentsDirectory();
     final dir = Directory('${base.path}/$_cacheDir');
     if (!await dir.exists()) await dir.create(recursive: true);
     return dir;
+  }
+
+  static Future<bool> _cacheFileExists(String name) async {
+    try {
+      final dir = await _getCacheDir();
+      final file = File('${dir.path}/$name');
+      return await file.exists() && await file.length() > 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<String?> _readCacheFileRaw(String name) async {
+    try {
+      final dir = await _getCacheDir();
+      final file = File('${dir.path}/$name');
+      if (!await file.exists()) return null;
+      return await file.readAsString();
+    } catch (_) {
+      return null;
+    }
   }
 
   static Future<void> _cacheFile(String name, String content) async {
@@ -467,14 +502,75 @@ class RecitationCategoriesData {
     } catch (_) {}
   }
 
+  static Future<Map<String, String>> _loadEtags() async {
+    try {
+      final raw = await _readCacheFileRaw(_etagsFileName);
+      if (raw == null || raw.trim().isEmpty) return <String, String>{};
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        return decoded.map(
+          (k, v) => MapEntry(k.toString(), v?.toString() ?? ''),
+        )..removeWhere((_, v) => v.isEmpty);
+      }
+    } catch (e) {
+      debugPrint('⚠️ Failed loading $_etagsFileName: $e');
+    }
+    return <String, String>{};
+  }
+
+  static Future<void> _saveEtags(Map<String, String> etags) async {
+    try {
+      await _cacheFile(_etagsFileName, jsonEncode(etags));
+    } catch (e) {
+      debugPrint('⚠️ Failed saving $_etagsFileName: $e');
+    }
+  }
+
+  static Future<({int statusCode, String? body, bool etagUpdated})>
+  _fetchWithEtag({
+    required http.Client client,
+    required String url,
+    required String cacheFileName,
+    required Map<String, String> etags,
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    final headers = <String, String>{'Accept': 'application/json'};
+    final savedEtag = etags[cacheFileName];
+    if (savedEtag != null &&
+        savedEtag.isNotEmpty &&
+        await _cacheFileExists(cacheFileName)) {
+      headers['If-None-Match'] = savedEtag;
+    }
+
+    final response = await client
+        .get(Uri.parse(url), headers: headers)
+        .timeout(timeout);
+
+    if (response.statusCode == 304) {
+      return (statusCode: 304, body: null, etagUpdated: false);
+    }
+
+    if (response.statusCode == 200) {
+      await _cacheFile(cacheFileName, response.body);
+      final newEtag = response.headers['etag']?.trim();
+      var etagUpdated = false;
+      if (newEtag != null && newEtag.isNotEmpty && newEtag != savedEtag) {
+        etags[cacheFileName] = newEtag;
+        etagUpdated = true;
+      }
+      return (statusCode: 200, body: response.body, etagUpdated: etagUpdated);
+    }
+
+    return (statusCode: response.statusCode, body: null, etagUpdated: false);
+  }
+
   static Future<List<RecitationCategory>?> _loadSingleCacheFile(
     String name,
   ) async {
     try {
-      final dir = await _getCacheDir();
-      final file = File('${dir.path}/$name');
-      if (!await file.exists()) return null;
-      final decoded = await compute(jsonDecode, await file.readAsString());
+      final raw = await _readCacheFileRaw(name);
+      if (raw == null || raw.trim().isEmpty) return null;
+      final decoded = await compute(jsonDecode, raw);
       return _parseJson(decoded);
     } catch (_) {
       return null;
@@ -487,24 +583,36 @@ class RecitationCategoriesData {
       if (idx < 0) return;
       final json = jsonEncode(_liveList[idx].toJson());
       await _cacheFile('youtube_$categoryId.json', json);
+      _loadedYouTubeCacheCount++;
     } catch (_) {}
   }
 
-  static Future<void> _cleanupRemovedFiles(List<dynamic> currentFiles) async {
+  static Future<bool> _cleanupRemovedFiles(
+    List<dynamic> currentFiles,
+    Map<String, String> etags,
+  ) async {
+    var etagsChanged = false;
     try {
       final dir = await _getCacheDir();
-      if (!await dir.exists()) return;
+      if (!await dir.exists()) return false;
       final current = currentFiles.map((f) => f.toString()).toSet();
       final entities = await dir.list().toList();
       for (final file in entities.whereType<File>()) {
         final name = file.path.split(Platform.pathSeparator).last;
-        if (name.startsWith('youtube_')) continue; // يحتفظ بكاش يوتيوب
+        if (_metaCacheFiles.contains(name) ||
+            name.startsWith('youtube_') ||
+            name.startsWith('hf_yt_') ||
+            name.startsWith('local_')) {
+          continue;
+        }
         if (!current.contains(name)) {
           await file.delete();
+          if (etags.remove(name) != null) etagsChanged = true;
           debugPrint('🗑️ $name');
         }
       }
     } catch (_) {}
+    return etagsChanged;
   }
 
   // ══════════════════════════════════════════════════════
@@ -832,128 +940,170 @@ class RecitationCategoriesData {
   }
 
   // ══════════════════════════════════════════════════════
-  // YouTube sync — يقرأ <categoryId>.youtube.json من index.json
+  // YouTube sync — يقرأ ملفات YouTube من Hugging Face مع دعم ETag 304
   // ويدمجها مع الكاتيغوري الموجودة (نفس الـ id) بدلاً من استبدالها
   // ══════════════════════════════════════════════════════
-  static Future<bool> _fetchYouTubeChannels() async {
-    var totalAdded = 0;
-    final sources = [
-      {'key': 'github', 'indexUrl': _indexUrl, 'baseUrl': _baseUrl},
-      {'key': 'github2', 'indexUrl': _indexUrl1, 'baseUrl': _baseUrl1},
-      {'key': 'gitlab', 'indexUrl': _gitLabIndexUrl, 'baseUrl': _gitLabBaseUrl},
-    ];
+  static Future<void> _mergeYouTubeCategory(RecitationCategory youTubeCat) async {
+    final idx = _liveList.indexWhere((c) => c.id == youTubeCat.id);
+    if (idx < 0) {
+      _liveList.add(youTubeCat);
+      _trimIfNeeded();
+      await _cacheYouTubeCategory(youTubeCat.id);
+    } else {
+      final existing = _liveList[idx];
+      final nonYouTubeItems =
+          existing.items.where((i) => !_isYouTubeGroupItem(i)).toList();
+      final existingYouTubeGroups =
+          existing.items.where((i) => _isYouTubeGroupItem(i)).toList();
 
-    for (final source in sources) {
-      final sourceKey = source['key']!;
-      final indexUrl = source['indexUrl']!;
-      final baseUrl = source['baseUrl']!;
-
-      // 1) اقرأ index.json من المصدر الحالي
-      final indexData = await _fetchJsonFromSources([indexUrl]);
-      if (indexData == null) continue;
-
-      final files = (indexData['files'] as List?)?.cast<String>() ?? [];
-      // ✅ 3 ملفات لكل قناة YouTube (جميعها نفس الـ categoryId)
-      // .live.json / .videos.json / .shorts.json
-      // + .youtube.json (القديم — فترة انتقالية)
-      final youtubeFiles =
-          files
-              .where(
-                (f) =>
-                    f.endsWith('.youtube.json') ||
-                    f.endsWith('.live.json') ||
-                    f.endsWith('.videos.json') ||
-                    f.endsWith('.shorts.json'),
-              )
-              .toList();
-      if (youtubeFiles.isEmpty) continue;
-
-      debugPrint(
-        '🎥 [$sourceKey] ${youtubeFiles.length} YouTube file(s) in index',
-      );
-
-      // 2) لكل ملف YouTube، حمّله وادمج
-      for (final file in youtubeFiles) {
-        final url = '$baseUrl$file';
-        final data = await _fetchJsonFromSources([url]);
-        if (data == null) continue;
-
-        final cats = _parseJson(data);
-        if (cats.isEmpty) continue;
-        final youTubeCat = cats.first;
-
-        // 3) ادمج مع الكاتيغوري الموجودة (نفس الـ id)
-        // 3 ملفات (live/videos/shorts) لها نفس الـ id → concatenate items
-        final idx = _liveList.indexWhere((c) => c.id == youTubeCat.id);
-        if (idx < 0) {
-          _liveList.add(youTubeCat);
-          _trimIfNeeded();
-          totalAdded += youTubeCat.items.length;
-          await _cacheYouTubeCategory(youTubeCat.id);
-        } else {
-          final existing = _liveList[idx];
-          final nonYouTubeItems =
-              existing.items.where((i) => !_isYouTubeGroupItem(i)).toList();
-          final existingYouTubeGroups =
-              existing.items.where((i) => _isYouTubeGroupItem(i)).toList();
-
-          final mergedGroups = <RecitationItem>[];
-          for (final newGroup in youTubeCat.items) {
-            final oldGroup = existingYouTubeGroups.firstWhere(
-              (g) => g.emoji == newGroup.emoji,
-              orElse: () => newGroup,
-            );
-            final mergedSubs = _mergeGroupSubItems(
-              oldSubItems:
-                  (oldGroup.emoji == newGroup.emoji)
-                      ? (oldGroup.subItems ?? const [])
-                      : const [],
-              newSubItems: newGroup.subItems ?? const [],
-            );
-            mergedGroups.add(
-              RecitationItem(
-                title: newGroup.title,
-                subtitle: newGroup.subtitle,
-                emoji: newGroup.emoji,
-                imageUrl: newGroup.imageUrl,
-                audioUrl: newGroup.audioUrl,
-                subItems: mergedSubs,
-              ),
-            );
-          }
-          // احتفظ بمجموعات يوتيوب القديمة التي ليس لها نظير في الجديد
-          for (final oldGroup in existingYouTubeGroups) {
-            final hasMatch = youTubeCat.items.any(
-              (g) => g.emoji == oldGroup.emoji,
-            );
-            if (!hasMatch) mergedGroups.add(oldGroup);
-          }
-
-          final combined = <RecitationItem>[
-            ...mergedGroups,
-            ...nonYouTubeItems,
-          ];
-          _liveList[idx] = RecitationCategory(
-            id: existing.id,
-            title: existing.title,
-            emoji: existing.emoji,
-            description: existing.description,
-            gradientColors: existing.gradientColors,
-            imageUrl: existing.imageUrl,
-            items: combined,
-          );
-          totalAdded += youTubeCat.items.length;
-          await _cacheYouTubeCategory(existing.id);
-        }
-
-        if (!_streamController.isClosed) {
-          _streamController.add(List.unmodifiable(_liveList));
-        }
-        debugPrint(
-          '🎥 [$sourceKey] ${youTubeCat.id} (+${youTubeCat.items.length} group) ← $file',
+      final mergedGroups = <RecitationItem>[];
+      for (final newGroup in youTubeCat.items) {
+        final oldGroup = existingYouTubeGroups.firstWhere(
+          (g) => g.emoji == newGroup.emoji,
+          orElse: () => newGroup,
+        );
+        final mergedSubs = _mergeGroupSubItems(
+          oldSubItems:
+              (oldGroup.emoji == newGroup.emoji)
+                  ? (oldGroup.subItems ?? const [])
+                  : const [],
+          newSubItems: newGroup.subItems ?? const [],
+        );
+        mergedGroups.add(
+          RecitationItem(
+            title: newGroup.title,
+            subtitle: newGroup.subtitle,
+            emoji: newGroup.emoji,
+            imageUrl: newGroup.imageUrl,
+            audioUrl: newGroup.audioUrl,
+            subItems: mergedSubs,
+          ),
         );
       }
+      // احتفظ بمجموعات يوتيوب القديمة التي ليس لها نظير في الجديد
+      for (final oldGroup in existingYouTubeGroups) {
+        final hasMatch = youTubeCat.items.any((g) => g.emoji == oldGroup.emoji);
+        if (!hasMatch) mergedGroups.add(oldGroup);
+      }
+
+      final combined = <RecitationItem>[...mergedGroups, ...nonYouTubeItems];
+      _liveList[idx] = RecitationCategory(
+        id: existing.id,
+        title: existing.title,
+        emoji: existing.emoji,
+        description: existing.description,
+        gradientColors: existing.gradientColors,
+        imageUrl: existing.imageUrl,
+        items: combined,
+      );
+      await _cacheYouTubeCategory(existing.id);
     }
+
+    if (!_streamController.isClosed) {
+      _streamController.add(List.unmodifiable(_liveList));
+    }
+  }
+
+  static Future<bool> _fetchYouTubeChannels() async {
+    var totalAdded = 0;
+    final client = http.Client();
+    final etags = await _loadEtags();
+    var etagsModified = false;
+
+    try {
+      // 1) اقرأ index.json من Hugging Face مع دعم ETag 304
+      final indexRes = await _fetchWithEtag(
+        client: client,
+        url: _hfIndexUrl,
+        cacheFileName: _hfIndexCacheFileName,
+        etags: etags,
+        timeout: const Duration(seconds: 20),
+      );
+      if (indexRes.etagUpdated) etagsModified = true;
+
+      String? indexRaw;
+      if (indexRes.statusCode == 200) {
+        indexRaw = indexRes.body;
+      } else {
+        indexRaw = await _readCacheFileRaw(_hfIndexCacheFileName);
+      }
+      if (indexRaw == null || indexRaw.trim().isEmpty) return false;
+
+      final indexDecoded = await compute(jsonDecode, indexRaw);
+      final youtubeFiles =
+          _extractIndexFileNames(indexDecoded).where(_isYouTubeJsonFile).toList();
+      if (youtubeFiles.isEmpty) return false;
+
+      debugPrint(
+        '🎥 [hf] ${youtubeFiles.length} YouTube file(s) in index',
+      );
+
+      // 2) حمّل ملفات YouTube على دفعات متوازية (بحد أقصى 4) مع ETag 304
+      for (var i = 0; i < youtubeFiles.length; i += _maxConcurrentRequests) {
+        final end =
+            (i + _maxConcurrentRequests < youtubeFiles.length)
+                ? i + _maxConcurrentRequests
+                : youtubeFiles.length;
+        final batch = youtubeFiles.sublist(i, end);
+
+        final batchPayloads = await Future.wait(
+          batch.map((file) async {
+            final safeName = 'hf_yt_${file.replaceAll('/', '_')}';
+            final url = '$_hfBaseUrl$file';
+            try {
+              final res = await _fetchWithEtag(
+                client: client,
+                url: url,
+                cacheFileName: safeName,
+                etags: etags,
+                timeout: const Duration(seconds: 20),
+              );
+              if (res.etagUpdated) etagsModified = true;
+
+              if (res.statusCode == 304) {
+                if (_loadedYouTubeCacheCount > 0 ||
+                    _loadedCacheFiles.contains(safeName)) {
+                  return null; // ✅ محمّل من الكاش بالفعل — لا داعي لإعادة فك JSON
+                }
+                final cached = await _loadSingleCacheFile(safeName);
+                if (cached == null || cached.isEmpty) return null;
+                return (file: file, safeName: safeName, cat: cached.first);
+              }
+
+              if (res.statusCode == 200 && res.body != null) {
+                final decoded = await compute(jsonDecode, res.body!);
+                final cats = _parseJson(decoded);
+                if (cats.isEmpty) return null;
+                return (file: file, safeName: safeName, cat: cats.first);
+              }
+            } catch (e) {
+              debugPrint('❌ [hf] YouTube fetch fail $safeName: $e');
+            }
+            return null;
+          }),
+        );
+
+        for (final item in batchPayloads) {
+          if (item == null) continue;
+          await _mergeYouTubeCategory(item.cat);
+          _loadedCacheFiles.add(item.safeName);
+          totalAdded += item.cat.items.length;
+          debugPrint(
+            '🎥 [hf] ${item.cat.id} (+${item.cat.items.length} group) ← ${item.file}',
+          );
+        }
+
+        await Future.delayed(const Duration(milliseconds: 8));
+      }
+    } catch (e) {
+      debugPrint('❌ [hf] _fetchYouTubeChannels error: $e');
+    } finally {
+      if (etagsModified) {
+        await _saveEtags(etags);
+      }
+      client.close();
+    }
+
     return totalAdded > 0;
   }
 
@@ -964,204 +1114,195 @@ class RecitationCategoriesData {
         false;
   }
 
-  // جلب JSON من قائمة URLs (الأول ينجح يكفي)
-  static Future<Map<String, dynamic>?> _fetchJsonFromSources(
-    List<String> urls,
-  ) async {
-    // ✅ cache-busting: timestamp فريد لكل طلب
-    final cb = DateTime.now().millisecondsSinceEpoch;
-    for (final url in urls) {
-      try {
-        final sep = url.contains('?') ? '&' : '?';
-        final response = await http
-            .get(
-              Uri.parse('$url${sep}t=$cb'),
-              headers: {
-                'Accept': 'application/json',
-                'Cache-Control': 'no-cache, no-store, must-revalidate',
-                'Pragma': 'no-cache',
-              },
-            )
-            .timeout(const Duration(seconds: 15));
-        if (response.statusCode != 200) continue;
-        final decoded = jsonDecode(response.body);
-        if (decoded is Map<String, dynamic>) {
-          debugPrint('  ✓ YouTube fetch OK: $url');
-          return decoded;
-        }
-      } catch (e) {
-        debugPrint('  ✗ YouTube fetch fail: $url ($e)');
-        // تخطي — جرب المصدر التالي
-      }
-    }
-    return null;
-  }
-
   // ══════════════════════════════════════════════════════
   // Force refresh — يجلب YouTube الآن (يتجاوز الـ cooldown)
   // يرجع true لو تم جلب عنصر واحد على الأقل، false في حالة الفشل الكامل
   // ══════════════════════════════════════════════════════
 
-  // عناوين manifest القنوات (يُستخدم للـ live refresh فقط)
-  static const String _youTubeManifestUrl =
-      'https://raw.githubusercontent.com/hozifa460/fatawa_database/refs/heads/main/radio_database/youtube_channels.json';
-  static const String _gitLabYouTubeManifestUrl =
-      'https://gitlab.com/hazozahz-islamway/hazozahz-islamway/-/raw/main/radio_islam/youtube_channels.json';
-
   // ✅ LIVE refresh — يجلب RSS لكل قناة في الـ manifest مباشرة
   // يُحدّث الكاتيغوريز في الذاكرة فوراً (لا يعتمد على CI)
   static Future<bool> _refreshLiveYouTube({int limit = 15}) async {
     var totalAdded = 0;
+    final client = http.Client();
+    final etags = await _loadEtags();
+    var etagsModified = false;
 
-    // 1) اقرأ manifest (قائمة القنوات)
-    final manifest = await _fetchJsonFromSources([
-      _youTubeManifestUrl,
-      _gitLabYouTubeManifestUrl,
-    ]);
-    if (manifest == null) {
-      debugPrint('❌ YouTube live: manifest not found');
-      return false;
-    }
+    try {
+      // 1) اقرأ manifest (قائمة القنوات) من Hugging Face مع دعم ETag
+      final manifestRes = await _fetchWithEtag(
+        client: client,
+        url: _hfYouTubeManifestUrl,
+        cacheFileName: _hfYouTubeManifestCacheFileName,
+        etags: etags,
+        timeout: const Duration(seconds: 20),
+      );
+      if (manifestRes.etagUpdated) etagsModified = true;
 
-    final channels = (manifest['channels'] as List?) ?? [];
-    if (channels.isEmpty) {
-      debugPrint('ℹ️  YouTube live: no channels in manifest');
-      return false;
-    }
-    debugPrint('🎥 YouTube live: ${channels.length} channel(s) in manifest');
-
-    // 2) لكل قناة: اجلب RSS مباشرة، حلّل، ادمج
-    for (final raw in channels) {
-      if (raw is! Map) continue;
-      final ch = Map<String, dynamic>.from(raw);
-      final categoryId = ch['categoryId']?.toString() ?? '';
-      final channelId = ch['channelId']?.toString() ?? '';
-      final channelName = ch['channelName']?.toString() ?? categoryId;
-
-      if (categoryId.isEmpty ||
-          channelId.isEmpty ||
-          channelId.contains('xxxxx')) {
-        debugPrint('⏭️  $categoryId: incomplete config, skipping');
-        continue;
+      String? manifestRaw;
+      if (manifestRes.statusCode == 200) {
+        manifestRaw = manifestRes.body;
+      } else {
+        manifestRaw = await _readCacheFileRaw(_hfYouTubeManifestCacheFileName);
       }
 
-      try {
-        final rssUrl =
-            'https://www.youtube.com/feeds/videos.xml?channel_id=$channelId';
-        final cb = DateTime.now().millisecondsSinceEpoch;
-        final response = await http
-            .get(
-              Uri.parse('$rssUrl&t=$cb'),
-              headers: const {
-                'Accept': 'application/atom+xml, application/xml, text/xml',
-                'Cache-Control': 'no-cache, no-store, must-revalidate',
-                'Pragma': 'no-cache',
-              },
-            )
-            .timeout(const Duration(seconds: 15));
-        if (response.statusCode != 200) {
-          debugPrint(
-            '❌ $categoryId: RSS fetch failed (${response.statusCode})',
-          );
+      if (manifestRaw == null || manifestRaw.trim().isEmpty) {
+        debugPrint('❌ YouTube live: manifest not found');
+        return false;
+      }
+
+      final manifest = jsonDecode(manifestRaw);
+      if (manifest is! Map<String, dynamic>) {
+        debugPrint('❌ YouTube live: invalid manifest format');
+        return false;
+      }
+
+      final channels = (manifest['channels'] as List?) ?? [];
+      if (channels.isEmpty) {
+        debugPrint('ℹ️  YouTube live: no channels in manifest');
+        return false;
+      }
+      debugPrint('🎥 YouTube live: ${channels.length} channel(s) in manifest');
+
+      // 2) لكل قناة: اجلب RSS مباشرة، حلّل، ادمج
+      for (final raw in channels) {
+        if (raw is! Map) continue;
+        final ch = Map<String, dynamic>.from(raw);
+        final categoryId = ch['categoryId']?.toString() ?? '';
+        final channelId = ch['channelId']?.toString() ?? '';
+        final channelName = ch['channelName']?.toString() ?? categoryId;
+
+        if (categoryId.isEmpty ||
+            channelId.isEmpty ||
+            channelId.contains('xxxxx')) {
+          debugPrint('⏭️  $categoryId: incomplete config, skipping');
           continue;
         }
 
-        final items = parseYouTubeRss(
-          xmlBody: response.body,
-          channelName: channelName,
-          limit: limit,
-        );
-        if (items.isEmpty) {
-          debugPrint('⚠️  $categoryId: RSS returned 0 videos');
-          continue;
-        }
-
-        // ادمج في الكاتيغوري (لكل نوع: live/videos/shorts على حدة)
-        final idx = _liveList.indexWhere((c) => c.id == categoryId);
-        if (idx < 0) {
-          _liveList.add(
-            RecitationCategory(
-              id: categoryId,
-              title: channelName,
-              emoji: '🎥',
-              description: 'فيديوهات يوتيوب',
-              gradientColors: const [Color(0xFF8B0000), Color(0xFFFF6347)],
-              items: items,
-            ),
-          );
-          _trimIfNeeded();
-          await _cacheYouTubeCategory(categoryId);
-        } else {
-          final existing = _liveList[idx];
-          final nonYouTubeItems =
-              existing.items.where((i) => !_isYouTubeGroupItem(i)).toList();
-
-          final mergedGroups = <RecitationItem>[];
-          for (final newGroup in items) {
-            final oldGroup = existing.items.firstWhere(
-              (i) => _isYouTubeGroupItem(i) && i.emoji == newGroup.emoji,
-              orElse: () => newGroup, // fallback إذا ما في old
+        try {
+          final rssUrl =
+              'https://www.youtube.com/feeds/videos.xml?channel_id=$channelId';
+          final cb = DateTime.now().millisecondsSinceEpoch;
+          final response = await client
+              .get(
+                Uri.parse('$rssUrl&t=$cb'),
+                headers: const {
+                  'Accept': 'application/atom+xml, application/xml, text/xml',
+                  'Cache-Control': 'no-cache, no-store, must-revalidate',
+                  'Pragma': 'no-cache',
+                },
+              )
+              .timeout(const Duration(seconds: 15));
+          if (response.statusCode != 200) {
+            debugPrint(
+              '❌ $categoryId: RSS fetch failed (${response.statusCode})',
             );
-            final mergedSubs = _mergeGroupSubItems(
-              oldSubItems:
-                  (oldGroup.emoji == newGroup.emoji)
-                      ? (oldGroup.subItems ?? const [])
-                      : const [],
-              newSubItems: newGroup.subItems ?? const [],
-            );
-            mergedGroups.add(
-              RecitationItem(
-                title: newGroup.title,
-                subtitle: newGroup.subtitle,
-                emoji: newGroup.emoji,
-                imageUrl: newGroup.imageUrl,
-                audioUrl: newGroup.audioUrl,
-                subItems: mergedSubs,
-              ),
-            );
+            continue;
           }
 
-          final combined = <RecitationItem>[
-            ...mergedGroups,
-            ...nonYouTubeItems,
-          ];
-          _liveList[idx] = RecitationCategory(
-            id: existing.id,
-            title: existing.title,
-            emoji: existing.emoji,
-            description: existing.description,
-            gradientColors: existing.gradientColors,
-            imageUrl: existing.imageUrl,
-            items: combined,
+          final items = parseYouTubeRss(
+            xmlBody: response.body,
+            channelName: channelName,
+            limit: limit,
           );
-          await _cacheYouTubeCategory(existing.id);
+          if (items.isEmpty) {
+            debugPrint('⚠️  $categoryId: RSS returned 0 videos');
+            continue;
+          }
+
+          // ادمج في الكاتيغوري (لكل نوع: live/videos/shorts على حدة)
+          final idx = _liveList.indexWhere((c) => c.id == categoryId);
+          if (idx < 0) {
+            _liveList.add(
+              RecitationCategory(
+                id: categoryId,
+                title: channelName,
+                emoji: '🎥',
+                description: 'فيديوهات يوتيوب',
+                gradientColors: const [Color(0xFF8B0000), Color(0xFFFF6347)],
+                items: items,
+              ),
+            );
+            _trimIfNeeded();
+            await _cacheYouTubeCategory(categoryId);
+          } else {
+            final existing = _liveList[idx];
+            final nonYouTubeItems =
+                existing.items.where((i) => !_isYouTubeGroupItem(i)).toList();
+
+            final mergedGroups = <RecitationItem>[];
+            for (final newGroup in items) {
+              final oldGroup = existing.items.firstWhere(
+                (i) => _isYouTubeGroupItem(i) && i.emoji == newGroup.emoji,
+                orElse: () => newGroup, // fallback إذا ما في old
+              );
+              final mergedSubs = _mergeGroupSubItems(
+                oldSubItems:
+                    (oldGroup.emoji == newGroup.emoji)
+                        ? (oldGroup.subItems ?? const [])
+                        : const [],
+                newSubItems: newGroup.subItems ?? const [],
+              );
+              mergedGroups.add(
+                RecitationItem(
+                  title: newGroup.title,
+                  subtitle: newGroup.subtitle,
+                  emoji: newGroup.emoji,
+                  imageUrl: newGroup.imageUrl,
+                  audioUrl: newGroup.audioUrl,
+                  subItems: mergedSubs,
+                ),
+              );
+            }
+
+            final combined = <RecitationItem>[
+              ...mergedGroups,
+              ...nonYouTubeItems,
+            ];
+            _liveList[idx] = RecitationCategory(
+              id: existing.id,
+              title: existing.title,
+              emoji: existing.emoji,
+              description: existing.description,
+              gradientColors: existing.gradientColors,
+              imageUrl: existing.imageUrl,
+              items: combined,
+            );
+            await _cacheYouTubeCategory(existing.id);
+          }
+          if (!_streamController.isClosed) {
+            _streamController.add(List.unmodifiable(_liveList));
+          }
+          final newSubCount = items.fold<int>(
+            0,
+            (acc, g) => acc + (g.subItems?.length ?? 0),
+          );
+          final totalSubCount =
+              idx >= 0
+                  ? _liveList[idx].items.fold<int>(
+                    0,
+                    (acc, g) => acc + (g.subItems?.length ?? 0),
+                  )
+                  : newSubCount;
+          totalAdded += newSubCount;
+          debugPrint(
+            '🎥 $categoryId: +$newSubCount new, total now $totalSubCount across ${items.length} group(s)',
+          );
+        } catch (e) {
+          debugPrint('❌ $categoryId: live fetch exception: $e');
         }
-        if (!_streamController.isClosed) {
-          _streamController.add(List.unmodifiable(_liveList));
-        }
-        final newSubCount = items.fold<int>(
-          0,
-          (acc, g) => acc + (g.subItems?.length ?? 0),
-        );
-        final totalSubCount =
-            idx >= 0
-                ? _liveList[idx].items.fold<int>(
-                  0,
-                  (acc, g) => acc + (g.subItems?.length ?? 0),
-                )
-                : newSubCount;
-        totalAdded += newSubCount;
-        debugPrint(
-          '🎥 $categoryId: +$newSubCount new, total now $totalSubCount across ${items.length} group(s)',
-        );
-      } catch (e) {
-        debugPrint('❌ $categoryId: live fetch exception: $e');
       }
+    } catch (e) {
+      debugPrint('❌ YouTube live error: $e');
+    } finally {
+      if (etagsModified) {
+        await _saveEtags(etags);
+      }
+      client.close();
     }
 
     if (totalAdded > 0) {
       debugPrint(
-        '✅ YouTube live: $totalAdded videos added across ${channels.length} channel(s)',
+        '✅ YouTube live: $totalAdded videos added across manifest channels',
       );
     }
     return totalAdded > 0;
