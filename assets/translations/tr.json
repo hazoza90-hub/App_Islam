@@ -1024,5 +1024,9 @@
   "radioYoutubeEmbedBlocked": "Bu video uygulama içinde oynatılamadı. Doğrudan YouTube'da izleyebilirsiniz.",
   "radioSeekForward10": "+10sn",
   "radioSeekBackward10": "-10sn",
-  "radioUpNext": "Sıradaki"
+  "radioUpNext": "Sıradaki",
+  "radioConnectingVideoServer": "Video sunucusuna bağlanılıyor...",
+  "radioReconnectingVideoServer": "Video sunucusuna yeniden bağlanılıyor...",
+  "radioDownloadForSmoothPlayback": "Kesintisiz izlemek için indir",
+  "radioDownloadingPercent": "İndiriliyor: %{percent}"
 }

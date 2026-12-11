@@ -1024,5 +1024,9 @@
   "radioYoutubeEmbedBlocked": "Video hii haikuweza kucheza ndani ya programu. Unaweza kuitazama moja kwa moja kwenye YouTube.",
   "radioSeekForward10": "+10s",
   "radioSeekBackward10": "-10s",
-  "radioUpNext": "Inayofuata"
+  "radioUpNext": "Inayofuata",
+  "radioConnectingVideoServer": "Inaunganisha na seva ya video...",
+  "radioReconnectingVideoServer": "Inaunganisha tena na seva ya video...",
+  "radioDownloadForSmoothPlayback": "Pakua ili utazame bila kukwama",
+  "radioDownloadingPercent": "Inapakua: {percent}%"
 }

@@ -1024,5 +1024,9 @@
   "radioYoutubeEmbedBlocked": "ይህን ቪዲዮ በመተግበሪያው ውስጥ ማጫወት አልተቻለም። በቀጥታ YouTube ላይ ማየት ይችላሉ።",
   "radioSeekForward10": "+10ሴ",
   "radioSeekBackward10": "-10ሴ",
-  "radioUpNext": "ቀጣይ"
+  "radioUpNext": "ቀጣይ",
+  "radioConnectingVideoServer": "ከቪዲዮ አገልጋይ ጋር በመገናኘት ላይ...",
+  "radioReconnectingVideoServer": "ከቪዲዮ አገልጋይ ጋር እንደገና በመገናኘት ላይ...",
+  "radioDownloadForSmoothPlayback": "ያለ መቆራረጥ ለማየት ያውርዱ",
+  "radioDownloadingPercent": "በማውረድ ላይ: {percent}%"
 }

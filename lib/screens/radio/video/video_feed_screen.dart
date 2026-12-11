@@ -400,7 +400,7 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
                                           size: 18,
                                         ),
                                         label: Text(
-                                          'تحميل للمشاهدة بدون تقطيع',
+                                          context.tr.radioDownloadForSmoothPlayback,
                                           style: GoogleFonts.cairo(
                                             fontWeight: FontWeight.w700,
                                             fontSize: 12,

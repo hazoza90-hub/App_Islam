@@ -310,7 +310,8 @@ class AppBootstrap extends StatefulWidget {
   State<AppBootstrap> createState() => _AppBootstrapState();
 }
 
-class _AppBootstrapState extends State<AppBootstrap> {
+class _AppBootstrapState extends State<AppBootstrap>
+    with WidgetsBindingObserver {
   final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
   late final Future<AppStartupData> _startupFuture;
@@ -340,6 +341,8 @@ class _AppBootstrapState extends State<AppBootstrap> {
   @override
   void initState() {
     super.initState();
+    // التسجيل قبل بناء MaterialApp يضمن اعتراض زر الرجوع قبل Navigator
+    WidgetsBinding.instance.addObserver(this);
     _loadPrefs();
 
     _startupFuture = _initializeApp();
@@ -356,6 +359,21 @@ class _AppBootstrapState extends State<AppBootstrap> {
           if (!mounted) return;
           setState(() => _startupError = error);
         });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Future<bool> didPopRoute() async =>
+      YouTubePlayerSession().handleBackNavigation();
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    YouTubePlayerSession().handleAppLifecycleState(state);
   }
 
   Future<void> _loadPrefs() async {

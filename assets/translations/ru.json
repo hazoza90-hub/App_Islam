@@ -1024,5 +1024,9 @@
   "radioYoutubeEmbedBlocked": "Не удалось воспроизвести это видео в приложении. Вы можете посмотреть его на YouTube.",
   "radioSeekForward10": "+10с",
   "radioSeekBackward10": "-10с",
-  "radioUpNext": "Далее"
+  "radioUpNext": "Далее",
+  "radioConnectingVideoServer": "Подключение к видеосерверу...",
+  "radioReconnectingVideoServer": "Повторное подключение к видеосерверу...",
+  "radioDownloadForSmoothPlayback": "Скачать для плавного просмотра",
+  "radioDownloadingPercent": "Загрузка: {percent}%"
 }

@@ -1024,5 +1024,9 @@
   "radioYoutubeEmbedBlocked": "アプリ内でこの動画を再生できませんでした。YouTubeで直接視聴できます。",
   "radioSeekForward10": "+10秒",
   "radioSeekBackward10": "-10秒",
-  "radioUpNext": "次の動画"
+  "radioUpNext": "次の動画",
+  "radioConnectingVideoServer": "動画サーバーに接続中...",
+  "radioReconnectingVideoServer": "動画サーバーに再接続中...",
+  "radioDownloadForSmoothPlayback": "スムーズな再生のためダウンロード",
+  "radioDownloadingPercent": "ダウンロード中: {percent}%"
 }

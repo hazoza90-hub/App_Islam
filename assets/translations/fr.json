@@ -1024,5 +1024,9 @@
   "radioYoutubeEmbedBlocked": "Cette vidéo n'a pas pu être lue dans l'application. Vous pouvez la regarder directement sur YouTube.",
   "radioSeekForward10": "+10s",
   "radioSeekBackward10": "-10s",
-  "radioUpNext": "À suivre"
+  "radioUpNext": "À suivre",
+  "radioConnectingVideoServer": "Connexion au serveur vidéo...",
+  "radioReconnectingVideoServer": "Reconnexion au serveur vidéo...",
+  "radioDownloadForSmoothPlayback": "Télécharger pour une lecture fluide",
+  "radioDownloadingPercent": "Téléchargement : {percent}%"
 }

@@ -320,8 +320,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
             const SizedBox(height: 16),
             Text(
               _isRetrying
-                  ? 'جاري إعادة الاتصال بخادم الفيديو...'
-                  : 'جاري الاتصال بخادم الفيديو...',
+                  ? context.tr.radioReconnectingVideoServer
+                  : context.tr.radioConnectingVideoServer,
               textAlign: TextAlign.center,
               style: GoogleFonts.cairo(color: Colors.white70, fontSize: 14),
             ),
@@ -333,7 +333,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                   final pr = dl.getProgress(vidId);
                   if (st == VideoDownloadStatus.downloading) {
                     return Text(
-                      'جاري التحميل: ${(pr * 100).toInt()}%',
+                      context.tr.radioDownloadingPercent((pr * 100).toInt()),
                       style: GoogleFonts.cairo(
                         color: Colors.orange,
                         fontSize: 12,
@@ -353,7 +353,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                     },
                     icon: const Icon(Icons.download_rounded, size: 17),
                     label: Text(
-                      'تحميل للمشاهدة بدون تقطيع',
+                      context.tr.radioDownloadForSmoothPlayback,
                       style: GoogleFonts.cairo(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
@@ -489,7 +489,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                         },
                         icon: const Icon(Icons.download_rounded, size: 18),
                         label: Text(
-                          'تحميل للمشاهدة بدون تقطيع',
+                          context.tr.radioDownloadForSmoothPlayback,
                           style: GoogleFonts.cairo(
                             fontSize: 12,
                             fontWeight: FontWeight.w700,

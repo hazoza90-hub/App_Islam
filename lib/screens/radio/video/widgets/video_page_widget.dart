@@ -277,7 +277,7 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      'جاري الاتصال بخادم الفيديو...',
+                      context.tr.radioConnectingVideoServer,
                       style: GoogleFonts.cairo(
                         color: Colors.white70,
                         fontSize: 13,

@@ -1024,5 +1024,9 @@
   "radioYoutubeEmbedBlocked": "Ba a iya kunna wannan bidiyon a cikin manhajar ba. Za ka iya kallonsa kai tsaye a YouTube.",
   "radioSeekForward10": "+10s",
   "radioSeekBackward10": "-10s",
-  "radioUpNext": "Na Gaba"
+  "radioUpNext": "Na Gaba",
+  "radioConnectingVideoServer": "Ana haɗawa da sabar bidiyo...",
+  "radioReconnectingVideoServer": "Ana sake haɗawa da sabar bidiyo...",
+  "radioDownloadForSmoothPlayback": "Sauke don kallo ba tare da yankewa ba",
+  "radioDownloadingPercent": "Ana saukewa: {percent}%"
 }

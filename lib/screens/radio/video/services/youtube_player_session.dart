@@ -43,6 +43,9 @@ class YouTubePlayerSession extends ChangeNotifier {
   bool _isPageLoading = false;
   bool _isReady = false;
   bool _hasError = false;
+  bool _isSpeedMenuOpen = false;
+  bool _isJsSwitchPending = false;
+  int _loadGeneration = 0;
   int _ytState = -1; // -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued
   double _currentSeconds = 0;
   double _durationSeconds = 0;
@@ -50,6 +53,9 @@ class YouTubePlayerSession extends ChangeNotifier {
   bool _isMuted = false;
 
   Timer? _readyTimeoutTimer;
+  int? _pendingTimeoutGeneration;
+  String? _pendingTimeoutVideoId;
+  bool _pendingTimeoutAllowHtmlFallback = false;
 
   // Test mode flags & counters
   bool _testMode = false;
@@ -76,6 +82,7 @@ class YouTubePlayerSession extends ChangeNotifier {
   bool get isPageLoading => _isPageLoading;
   bool get isReady => _isReady;
   bool get hasError => _hasError;
+  bool get isSpeedMenuOpen => _isSpeedMenuOpen;
   bool get isPlaying => _ytState == 1;
   bool get isBuffering => _isPageLoading || _ytState == 3;
   double get currentSeconds => _currentSeconds;
@@ -165,18 +172,43 @@ class YouTubePlayerSession extends ChangeNotifier {
   void simulateReadyForTest({double duration = 120}) {
     _isIframeApiLoaded = true;
     _isReady = true;
+    _isJsSwitchPending = false;
     _isPageLoading = false;
     _hasError = false;
     _ytState = 1;
     _durationSeconds = duration;
-    _readyTimeoutTimer?.cancel();
+    _cancelReadyTimeout();
     notifyListeners();
   }
 
   @visibleForTesting
+  void simulateErrorForTest() {
+    _cancelReadyTimeout();
+    _isIframeApiLoaded = false;
+    _isReady = false;
+    _isJsSwitchPending = false;
+    _isPageLoading = false;
+    _hasError = true;
+    _ytState = -1;
+    notifyListeners();
+  }
+
+  @visibleForTesting
+  void triggerReadyTimeoutForTest() {
+    final gen = _pendingTimeoutGeneration;
+    final vid = _pendingTimeoutVideoId;
+    if (gen == null || vid == null) return;
+    _onReadyTimeoutFired(
+      generation: gen,
+      videoId: vid,
+      allowHtmlFallback: _pendingTimeoutAllowHtmlFallback,
+    );
+  }
+
+  @visibleForTesting
   void resetForTesting() {
-    _readyTimeoutTimer?.cancel();
-    _readyTimeoutTimer = null;
+    _cancelReadyTimeout();
+    _loadGeneration++;
     _controller = null;
     _viewMode = YouTubePlayerViewMode.hidden;
     _playlist = const [];
@@ -190,6 +222,8 @@ class YouTubePlayerSession extends ChangeNotifier {
     _isPageLoading = false;
     _isReady = false;
     _hasError = false;
+    _isSpeedMenuOpen = false;
+    _isJsSwitchPending = false;
     _ytState = -1;
     _currentSeconds = 0;
     _durationSeconds = 0;
@@ -254,10 +288,14 @@ class YouTubePlayerSession extends ChangeNotifier {
     _publishedAt = activeItem.publishedAt ?? publishedAt;
 
     if (newId == null || newId.isEmpty) {
+      _cancelReadyTimeout();
+      _loadGeneration++;
       _videoId = null;
       _hasError = true;
       _isPageLoading = false;
       _isReady = false;
+      _isSpeedMenuOpen = false;
+      _isJsSwitchPending = false;
       _viewMode = YouTubePlayerViewMode.expanded;
       notifyListeners();
       return;
@@ -270,6 +308,7 @@ class YouTubePlayerSession extends ChangeNotifier {
       if (_viewMode == YouTubePlayerViewMode.fullscreen) {
         _restorePortraitMode();
       }
+      _isSpeedMenuOpen = false;
       _viewMode = YouTubePlayerViewMode.expanded;
       notifyListeners();
       return;
@@ -281,29 +320,35 @@ class YouTubePlayerSession extends ChangeNotifier {
 
     _videoId = newId;
     _hasError = false;
+    _isSpeedMenuOpen = false;
     _currentSeconds = 0;
     _durationSeconds = 0;
     _viewMode = YouTubePlayerViewMode.expanded;
     _enableWakelock();
 
-    // إذا كان YT.Player محمّلاً وجاهزاً: بدّل الفيديو فوراً بـ ytLoadVideo بدون إعادة بناء WebView
+    // إذا كان YT.Player محمّلاً وجاهزاً: بدّل الفيديو فوراً بـ ytLoadVideo مع مهلة أمان وfallback تلقائي
     if (_isIframeApiLoaded && (_controller != null || _testMode)) {
-      _ytState = 3;
-      _isPageLoading = false;
-      _loadVideoByIdCountForTest++;
-      notifyListeners();
-      _runJs('window.ytLoadVideo && window.ytLoadVideo(${jsonEncode(newId)});');
+      _switchVideoViaJs(newId);
       return;
     }
 
     await _loadPlayerHtml(newId);
   }
 
+  void setSpeedMenuOpen(bool open) {
+    if (_isSpeedMenuOpen == open) return;
+    _isSpeedMenuOpen = open;
+    notifyListeners();
+  }
+
+  void closeSpeedMenu() => setSpeedMenuOpen(false);
+
   void enterFullscreen() {
     if (_viewMode == YouTubePlayerViewMode.hidden ||
         _viewMode == YouTubePlayerViewMode.fullscreen) {
       return;
     }
+    _isSpeedMenuOpen = false;
     _viewMode = YouTubePlayerViewMode.fullscreen;
     if (!_testMode) {
       unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky));
@@ -319,6 +364,7 @@ class YouTubePlayerSession extends ChangeNotifier {
 
   void exitFullscreen() {
     if (_viewMode != YouTubePlayerViewMode.fullscreen) return;
+    _isSpeedMenuOpen = false;
     _viewMode = YouTubePlayerViewMode.expanded;
     _restorePortraitMode();
     notifyListeners();
@@ -340,6 +386,7 @@ class YouTubePlayerSession extends ChangeNotifier {
     if (_viewMode == YouTubePlayerViewMode.fullscreen) {
       _restorePortraitMode();
     }
+    _isSpeedMenuOpen = false;
     _viewMode = YouTubePlayerViewMode.minimized;
     notifyListeners();
   }
@@ -349,14 +396,15 @@ class YouTubePlayerSession extends ChangeNotifier {
     if (_viewMode == YouTubePlayerViewMode.fullscreen) {
       _restorePortraitMode();
     }
+    _isSpeedMenuOpen = false;
     _viewMode = YouTubePlayerViewMode.expanded;
     notifyListeners();
   }
 
   Future<void> close() async {
     if (_viewMode == YouTubePlayerViewMode.hidden && _videoId == null) return;
-    _readyTimeoutTimer?.cancel();
-    _readyTimeoutTimer = null;
+    _cancelReadyTimeout();
+    _loadGeneration++;
 
     _runJs('window.ytPause && window.ytPause();');
     if (!_testMode && _controller != null) {
@@ -371,6 +419,8 @@ class YouTubePlayerSession extends ChangeNotifier {
     _isPageLoading = false;
     _isReady = false;
     _hasError = false;
+    _isSpeedMenuOpen = false;
+    _isJsSwitchPending = false;
     _ytState = -1;
     _currentSeconds = 0;
     _durationSeconds = 0;
@@ -384,10 +434,15 @@ class YouTubePlayerSession extends ChangeNotifier {
   }
 
   /// معالجة زر الرجوع في أندرويد:
+  /// قائمة السرعة مفتوحة -> إغلاقها (true)
   /// fullscreen -> expanded (true)
   /// expanded -> minimized (true)
   /// minimized / hidden -> false (يتنقل التطبيق بشكل طبيعي)
   bool handleBackNavigation() {
+    if (_isSpeedMenuOpen) {
+      closeSpeedMenu();
+      return true;
+    }
     switch (_viewMode) {
       case YouTubePlayerViewMode.fullscreen:
         exitFullscreen();
@@ -488,13 +543,81 @@ class YouTubePlayerSession extends ChangeNotifier {
     if ((!_testMode && _controller == null) || hadError || !_isIframeApiLoaded) {
       unawaited(_loadPlayerHtml(nextId));
     } else {
-      _ytState = 3;
-      _loadVideoByIdCountForTest++;
-      notifyListeners();
-      _runJs(
-        'window.ytLoadVideo && window.ytLoadVideo(${jsonEncode(nextId)});',
-      );
+      _switchVideoViaJs(nextId);
     }
+  }
+
+  void _switchVideoViaJs(String videoId) {
+    final gen = ++_loadGeneration;
+    _isReady = false;
+    _isJsSwitchPending = true;
+    _isPageLoading = false;
+    _hasError = false;
+    _ytState = 3;
+    _loadVideoByIdCountForTest++;
+    notifyListeners();
+
+    _runJs('window.ytLoadVideo && window.ytLoadVideo(${jsonEncode(videoId)});');
+    _startReadyTimeout(
+      generation: gen,
+      videoId: videoId,
+      allowHtmlFallback: true,
+    );
+  }
+
+  void _cancelReadyTimeout() {
+    _readyTimeoutTimer?.cancel();
+    _readyTimeoutTimer = null;
+    _pendingTimeoutGeneration = null;
+    _pendingTimeoutVideoId = null;
+    _pendingTimeoutAllowHtmlFallback = false;
+  }
+
+  void _startReadyTimeout({
+    required int generation,
+    required String videoId,
+    required bool allowHtmlFallback,
+  }) {
+    _cancelReadyTimeout();
+    _pendingTimeoutGeneration = generation;
+    _pendingTimeoutVideoId = videoId;
+    _pendingTimeoutAllowHtmlFallback = allowHtmlFallback;
+    if (_testMode) return;
+
+    _readyTimeoutTimer = Timer(const Duration(seconds: 12), () {
+      _onReadyTimeoutFired(
+        generation: generation,
+        videoId: videoId,
+        allowHtmlFallback: allowHtmlFallback,
+      );
+    });
+  }
+
+  void _onReadyTimeoutFired({
+    required int generation,
+    required String videoId,
+    required bool allowHtmlFallback,
+  }) {
+    _pendingTimeoutGeneration = null;
+    _pendingTimeoutVideoId = null;
+    _pendingTimeoutAllowHtmlFallback = false;
+    if (generation != _loadGeneration ||
+        _isReady ||
+        _hasError ||
+        _viewMode == YouTubePlayerViewMode.hidden) {
+      return;
+    }
+    if (allowHtmlFallback) {
+      _isJsSwitchPending = false;
+      unawaited(_loadPlayerHtml(videoId));
+      return;
+    }
+    _disableWakelock();
+    _hasError = true;
+    _isPageLoading = false;
+    _isJsSwitchPending = false;
+    _ytState = -1;
+    notifyListeners();
   }
 
   void retryCurrent() {
@@ -564,9 +687,11 @@ class YouTubePlayerSession extends ChangeNotifier {
   }
 
   Future<void> _loadPlayerHtml(String videoId) async {
+    final gen = ++_loadGeneration;
     _isPageLoading = true;
     _isReady = false;
     _isIframeApiLoaded = false;
+    _isJsSwitchPending = false;
     _hasError = false;
     _ytState = 3;
     _currentSeconds = 0;
@@ -574,7 +699,14 @@ class YouTubePlayerSession extends ChangeNotifier {
     _webViewFullLoadCountForTest++;
     notifyListeners();
 
-    if (_testMode) return;
+    if (_testMode) {
+      _startReadyTimeout(
+        generation: gen,
+        videoId: videoId,
+        allowHtmlFallback: false,
+      );
+      return;
+    }
 
     final ctrl = _ensureController();
     final safeId = jsonEncode(videoId);
@@ -697,17 +829,11 @@ class YouTubePlayerSession extends ChangeNotifier {
       ctrl.loadHtmlString(html, baseUrl: 'https://www.youtube-nocookie.com'),
     );
 
-    _readyTimeoutTimer?.cancel();
-    _readyTimeoutTimer = Timer(const Duration(seconds: 12), () {
-      if (_isReady || _hasError || _viewMode == YouTubePlayerViewMode.hidden) {
-        return;
-      }
-      _disableWakelock();
-      _hasError = true;
-      _isPageLoading = false;
-      _ytState = -1;
-      notifyListeners();
-    });
+    _startReadyTimeout(
+      generation: gen,
+      videoId: videoId,
+      allowHtmlFallback: false,
+    );
   }
 
   void _handleBridgeMessage(JavaScriptMessage msg) {
@@ -718,10 +844,11 @@ class YouTubePlayerSession extends ChangeNotifier {
       final type = data['type']?.toString() ?? '';
 
       if (type == 'error') {
-        _readyTimeoutTimer?.cancel();
+        _cancelReadyTimeout();
         _disableWakelock();
         _isReady = false;
         _isIframeApiLoaded = false;
+        _isJsSwitchPending = false;
         _hasError = true;
         _isPageLoading = false;
         _ytState = -1;
@@ -729,13 +856,18 @@ class YouTubePlayerSession extends ChangeNotifier {
         return;
       }
 
-      if (type == 'ready' || data['state'] is num) {
+      final parsedState = (data['state'] as num?)?.toInt();
+      if (type == 'ready' ||
+          parsedState == 1 ||
+          parsedState == 2 ||
+          (!_isJsSwitchPending && parsedState != null)) {
         _isReady = true;
         _isIframeApiLoaded = true;
-        _readyTimeoutTimer?.cancel();
+        _isJsSwitchPending = false;
+        _cancelReadyTimeout();
       }
 
-      final newState = (data['state'] as num?)?.toInt() ?? _ytState;
+      final newState = parsedState ?? _ytState;
       final newTime =
           (data['currentTime'] as num?)?.toDouble() ?? _currentSeconds;
       final newDuration =

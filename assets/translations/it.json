@@ -1024,5 +1024,9 @@
   "radioYoutubeEmbedBlocked": "Impossibile riprodurre questo video nell'app. Puoi guardarlo direttamente su YouTube.",
   "radioSeekForward10": "+10s",
   "radioSeekBackward10": "-10s",
-  "radioUpNext": "Successivo"
+  "radioUpNext": "Successivo",
+  "radioConnectingVideoServer": "Connessione al server video...",
+  "radioReconnectingVideoServer": "Riconnessione al server video...",
+  "radioDownloadForSmoothPlayback": "Scarica per una riproduzione fluida",
+  "radioDownloadingPercent": "Download: {percent}%"
 }

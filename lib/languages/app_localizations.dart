@@ -1049,6 +1049,12 @@ Future<void> load() async {
   String get radioSeekForward10 => t('radioSeekForward10');
   String get radioSeekBackward10 => t('radioSeekBackward10');
   String get radioUpNext => t('radioUpNext');
+  String get radioConnectingVideoServer => t('radioConnectingVideoServer');
+  String get radioReconnectingVideoServer => t('radioReconnectingVideoServer');
+  String get radioDownloadForSmoothPlayback =>
+      t('radioDownloadForSmoothPlayback');
+  String radioDownloadingPercent(int percent) =>
+      t('radioDownloadingPercent').replaceAll('{percent}', '$percent');
 
   // ═══ Salawat Reminder ═══
   String get previewSalawatFailed => t('previewSalawatFailed');

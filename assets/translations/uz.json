@@ -1024,5 +1024,9 @@
   "radioYoutubeEmbedBlocked": "Bu videoni ilova ichida ijro etib bo‘lmadi. Uni bevosita YouTube’da tomosha qilishingiz mumkin.",
   "radioSeekForward10": "+10s",
   "radioSeekBackward10": "-10s",
-  "radioUpNext": "Keyingi"
+  "radioUpNext": "Keyingi",
+  "radioConnectingVideoServer": "Video serverga ulanmoqda...",
+  "radioReconnectingVideoServer": "Video serverga qayta ulanmoqda...",
+  "radioDownloadForSmoothPlayback": "Uzluksiz ko‘rish uchun yuklab olish",
+  "radioDownloadingPercent": "Yuklanmoqda: {percent}%"
 }

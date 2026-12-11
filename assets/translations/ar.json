@@ -1089,5 +1089,9 @@
   "radioYoutubeEmbedBlocked": "تعذّر تشغيل هذا الفيديو داخل التطبيق. يمكنك مشاهدته مباشرة في يوتيوب.",
   "radioSeekForward10": "+10 ثوانٍ",
   "radioSeekBackward10": "-10 ثوانٍ",
-  "radioUpNext": "التالي"
+  "radioUpNext": "التالي",
+  "radioConnectingVideoServer": "جاري الاتصال بخادم الفيديو...",
+  "radioReconnectingVideoServer": "جاري إعادة الاتصال بخادم الفيديو...",
+  "radioDownloadForSmoothPlayback": "تحميل للمشاهدة بدون تقطيع",
+  "radioDownloadingPercent": "جاري التحميل: {percent}%"
 }

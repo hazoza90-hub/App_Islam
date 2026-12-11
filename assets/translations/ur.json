@@ -1024,5 +1024,9 @@
   "radioYoutubeEmbedBlocked": "یہ ویڈیو ایپ میں نہیں چل سکی۔ آپ اسے براہِ راست یوٹیوب پر دیکھ سکتے ہیں۔",
   "radioSeekForward10": "+10 سیکنڈ",
   "radioSeekBackward10": "-10 سیکنڈ",
-  "radioUpNext": "اگلا"
+  "radioUpNext": "اگلا",
+  "radioConnectingVideoServer": "ویڈیو سرور سے رابطہ ہو رہا ہے...",
+  "radioReconnectingVideoServer": "ویڈیو سرور سے دوبارہ رابطہ ہو رہا ہے...",
+  "radioDownloadForSmoothPlayback": "بغیر رکاوٹ دیکھنے کے لیے ڈاؤن لوڈ کریں",
+  "radioDownloadingPercent": "ڈاؤن لوڈ ہو رہا ہے: {percent}%"
 }

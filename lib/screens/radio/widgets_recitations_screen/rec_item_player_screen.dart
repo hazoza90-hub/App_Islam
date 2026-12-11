@@ -2866,12 +2866,26 @@ class _AudioDownloadInviteState extends State<_AudioDownloadInvite> {
   @override
   void initState() {
     super.initState();
-    _loadSize();
+    _initSize();
   }
 
-  Future<void> _loadSize() async {
+  void _initSize() {
     final url = widget.item.audioUrl;
     if (url == null || url.isEmpty) return;
+
+    final cached = VideoSizeService().getCachedSizeSync(url);
+    if (cached != null) {
+      _size = cached;
+      return;
+    }
+
+    // تأجيل طلب HEAD ثانيتين حتى لا ينافس بدء تدفق الصوت من archive.org
+    unawaited(_loadSizeDeferred(url));
+  }
+
+  Future<void> _loadSizeDeferred(String url) async {
+    await Future.delayed(const Duration(seconds: 2));
+    if (!mounted) return;
 
     final size = await VideoSizeService().getSize(url);
     if (mounted && size != null) {

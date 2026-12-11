@@ -1024,5 +1024,9 @@
   "radioYoutubeEmbedBlocked": "无法在应用内播放此视频，您可以直接在 YouTube 上观看。",
   "radioSeekForward10": "+10秒",
   "radioSeekBackward10": "-10秒",
-  "radioUpNext": "接下来"
+  "radioUpNext": "接下来",
+  "radioConnectingVideoServer": "正在连接视频服务器...",
+  "radioReconnectingVideoServer": "正在重新连接视频服务器...",
+  "radioDownloadForSmoothPlayback": "下载以流畅播放",
+  "radioDownloadingPercent": "正在下载：{percent}%"
 }

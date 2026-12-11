@@ -16,7 +16,7 @@ import '../services/youtube_player_session.dart';
 /// طبقة مشغل اليوتيوب العامة الموحّدة فوق شجرة التطبيق.
 /// تُبقي WebViewWidget في نفس المكان الثابت في الـ Stack داخل AnimatedPositioned
 /// في الأوضاع الثلاثة (expanded / fullscreen / minimized) فلا يُعاد بناء PlatformView أبداً.
-class GlobalYouTubePlayerOverlay extends StatefulWidget {
+class GlobalYouTubePlayerOverlay extends StatelessWidget {
   final Widget child;
   final GlobalKey<NavigatorState> navigatorKey;
 
@@ -27,17 +27,70 @@ class GlobalYouTubePlayerOverlay extends StatefulWidget {
   });
 
   @override
-  State<GlobalYouTubePlayerOverlay> createState() =>
-      _GlobalYouTubePlayerOverlayState();
+  Widget build(BuildContext context) {
+    final isHidden = context.select<YouTubePlayerSession, bool>(
+      (s) => s.isHidden,
+    );
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        KeyedSubtree(
+          key: const ValueKey('yt_app_root'),
+          child: child,
+        ),
+        if (!isHidden)
+          const Positioned.fill(
+            key: ValueKey('yt_overlay_host'),
+            child: _YtOverlayHost(),
+          ),
+      ],
+    );
+  }
 }
 
-class _GlobalYouTubePlayerOverlayState extends State<GlobalYouTubePlayerOverlay>
-    with WidgetsBindingObserver {
+/// يوفر Overlay مستقلاً لطبقة اليوتيوب حتى تعمل Slider و ChoiceChip و Tooltip
+/// بسلاسة فوق MaterialApp.builder بدون الحاجة لـ Navigator.
+class _YtOverlayHost extends StatefulWidget {
+  const _YtOverlayHost();
+
+  @override
+  State<_YtOverlayHost> createState() => _YtOverlayHostState();
+}
+
+class _YtOverlayHostState extends State<_YtOverlayHost> {
+  late final OverlayEntry _entry;
+
+  @override
+  void initState() {
+    super.initState();
+    _entry = OverlayEntry(
+      builder: (_) => const _YouTubeOverlayContent(),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Overlay(
+      initialEntries: [_entry],
+    );
+  }
+}
+
+class _YouTubeOverlayContent extends StatefulWidget {
+  const _YouTubeOverlayContent();
+
+  @override
+  State<_YouTubeOverlayContent> createState() =>
+      _YouTubeOverlayContentState();
+}
+
+class _YouTubeOverlayContentState extends State<_YouTubeOverlayContent> {
   static const List<double> _speeds = [0.75, 1.0, 1.25, 1.5, 2.0];
   static const double _expandedTopBarHeight = 44.0;
-  static const double _miniPlayerHeight = 68.0;
-  static const double _miniPreviewWidth = 118.0;
-  static const double _miniPreviewHeight = 66.0;
+  static const double _miniPlayerHeight = 70.0;
+  static const double _miniPreviewWidth = 114.0;
+  static const double _miniPreviewHeight = 64.0;
 
   bool _showControls = true;
   Timer? _hideControlsTimer;
@@ -49,43 +102,19 @@ class _GlobalYouTubePlayerOverlayState extends State<GlobalYouTubePlayerOverlay>
   bool _seekBadgeForward = true;
   Timer? _seekBadgeTimer;
 
-  bool _showSpeedMenu = false;
-
   YouTubePlayerViewMode? _lastMode;
   bool _wasPlaying = false;
 
   @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-  }
-
-  @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
     _hideControlsTimer?.cancel();
     _seekBadgeTimer?.cancel();
     super.dispose();
   }
 
-  @override
-  Future<bool> didPopRoute() async {
-    if (_showSpeedMenu) {
-      setState(() => _showSpeedMenu = false);
-      return true;
-    }
-    return YouTubePlayerSession().handleBackNavigation();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    YouTubePlayerSession().handleAppLifecycleState(state);
-  }
-
   void _syncTimersWithSession(YouTubePlayerSession session) {
     if (_lastMode != session.viewMode) {
       _lastMode = session.viewMode;
-      _showSpeedMenu = false;
       if (session.isExpanded || session.isFullscreen) {
         _showControls = true;
         _resetAutoHideTimer(session);
@@ -108,7 +137,7 @@ class _GlobalYouTubePlayerOverlayState extends State<GlobalYouTubePlayerOverlay>
       if (mounted &&
           session.isPlaying &&
           !_isDraggingSlider &&
-          !_showSpeedMenu) {
+          !session.isSpeedMenuOpen) {
         setState(() => _showControls = false);
       }
     });
@@ -207,7 +236,7 @@ class _GlobalYouTubePlayerOverlayState extends State<GlobalYouTubePlayerOverlay>
         final miniBarTop = (screenH - miniBottomOffset - _miniPlayerHeight)
             .clamp(safeTop + 12.0, screenH - _miniPlayerHeight);
         final miniPreviewLeft =
-            isRtl ? (screenW - 12.0 - _miniPreviewWidth - 1.0) : 13.0;
+            isRtl ? (screenW - 12.0 - _miniPreviewWidth - 2.0) : (12.0 + 2.0);
 
         late final double videoTop;
         late final double videoLeft;
@@ -222,7 +251,7 @@ class _GlobalYouTubePlayerOverlayState extends State<GlobalYouTubePlayerOverlay>
             videoHeight = screenH;
             break;
           case YouTubePlayerViewMode.minimized:
-            videoTop = miniBarTop + 1.0;
+            videoTop = miniBarTop + 2.0;
             videoLeft = miniPreviewLeft;
             videoWidth = _miniPreviewWidth;
             videoHeight = _miniPreviewHeight;
@@ -236,64 +265,76 @@ class _GlobalYouTubePlayerOverlayState extends State<GlobalYouTubePlayerOverlay>
             break;
         }
 
+        final showSpeedOverlay =
+            session.isSpeedMenuOpen &&
+            (session.isExpanded || session.isFullscreen);
+
         return Stack(
           fit: StackFit.expand,
           children: [
-            // 1. التطبيق الأساسي دائماً في الفهرس 0
-            widget.child,
-
-            if (!session.isHidden) ...[
-              // 2. خلفية وتفاصيل الصفحة الموسعة (تبقى Offstage في fullscreen/minimized)
-              Positioned.fill(
-                child: IgnorePointer(
-                  ignoring: !session.isExpanded,
-                  child: Offstage(
-                    offstage: !session.isExpanded,
-                    child: _buildExpandedBody(
-                      context,
-                      session,
-                      safeTop: safeTop,
-                      safeBottom: safeBottom,
-                      videoHeight: expandedVideoH,
-                    ),
+            // 1. خلفية وتفاصيل الصفحة الموسعة (تبقى Offstage في fullscreen/minimized)
+            Positioned.fill(
+              key: const ValueKey('yt_expanded_body'),
+              child: IgnorePointer(
+                ignoring: !session.isExpanded,
+                child: Offstage(
+                  offstage: !session.isExpanded,
+                  child: _buildExpandedBody(
+                    context,
+                    session,
+                    safeTop: safeTop,
+                    safeBottom: safeBottom,
+                    videoHeight: expandedVideoH,
                   ),
                 ),
               ),
+            ),
 
-              // 3. شريط النافذة المصغرة العائمة (أسفل الشاشة فوق شريط التنقل)
-              if (session.isMinimized)
-                Positioned(
-                  left: 12,
-                  right: 12,
-                  bottom: miniBottomOffset,
-                  height: _miniPlayerHeight,
+            // 2. شريط النافذة المصغرة العائمة (ثابت المكان بمفتاح ثابت)
+            Positioned(
+              key: const ValueKey('yt_minimized_chrome'),
+              left: 12,
+              right: 12,
+              bottom: miniBottomOffset,
+              height: _miniPlayerHeight,
+              child: IgnorePointer(
+                ignoring: !session.isMinimized,
+                child: Offstage(
+                  offstage: !session.isMinimized,
                   child: _buildMinimizedChrome(context, session, isRtl),
                 ),
-
-              // 4. حاوية WebView الموحدة الثابتة عبر AnimatedPositioned (لا يُدمّر أبداً)
-              AnimatedPositioned(
-                duration: const Duration(milliseconds: 240),
-                curve: Curves.easeOutCubic,
-                top: videoTop,
-                left: videoLeft,
-                width: videoWidth,
-                height: videoHeight,
-                child: ClipRRect(
-                  borderRadius:
-                      session.isMinimized
-                          ? BorderRadius.circular(12)
-                          : BorderRadius.zero,
-                  child: _buildPersistentVideoViewport(context, session),
-                ),
               ),
+            ),
 
-              // 5. قائمة اختيار السرعة داخل الـ Overlay (بدون الاعتماد على Navigator)
-              if (_showSpeedMenu &&
-                  (session.isExpanded || session.isFullscreen))
-                Positioned.fill(
+            // 3. حاوية WebView الموحدة الثابتة عبر AnimatedPositioned (لا يُدمّر أبداً)
+            AnimatedPositioned(
+              key: const ValueKey('yt_persistent_video_slot'),
+              duration: const Duration(milliseconds: 240),
+              curve: Curves.easeOutCubic,
+              top: videoTop,
+              left: videoLeft,
+              width: videoWidth,
+              height: videoHeight,
+              child: ClipRRect(
+                borderRadius:
+                    session.isMinimized
+                        ? BorderRadius.circular(10)
+                        : BorderRadius.zero,
+                child: _buildPersistentVideoViewport(context, session),
+              ),
+            ),
+
+            // 4. قائمة اختيار السرعة داخل الـ Overlay
+            Positioned.fill(
+              key: const ValueKey('yt_speed_menu_overlay'),
+              child: IgnorePointer(
+                ignoring: !showSpeedOverlay,
+                child: Offstage(
+                  offstage: !showSpeedOverlay,
                   child: _buildSpeedMenuOverlay(context, session),
                 ),
-            ],
+              ),
+            ),
           ],
         );
       },
@@ -306,139 +347,152 @@ class _GlobalYouTubePlayerOverlayState extends State<GlobalYouTubePlayerOverlay>
   ) {
     final ctrl = session.controller;
 
-    return ColoredBox(
+    return Material(
       color: Colors.black,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          // الـ WebViewWidget نفسه بمفتاح ثابت دائماً ولا يبتلع نقرات اللمس
-          if (ctrl != null && !session.hasError)
-            IgnorePointer(
-              ignoring: true,
-              child: WebViewWidget(key: session.webViewKey, controller: ctrl),
-            ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // إخفاء أزرار التحكم الكاملة أثناء صغر الإطار (في التصغير أو بداية أنيميشن التكبير)
+          // لمنع أي RenderFlex overflow أثناء حركة AnimatedPositioned.
+          final isCompactViewport =
+              session.isMinimized ||
+              constraints.maxWidth < 240 ||
+              constraints.maxHeight < 140;
 
-          if (session.isMinimized)
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: session.expand,
-              onVerticalDragEnd: (details) {
-                if ((details.primaryVelocity ?? 0) > 250) {
-                  unawaited(session.close());
-                } else if ((details.primaryVelocity ?? 0) < -250) {
-                  session.expand();
-                }
-              },
-              child: Container(
-                color: Colors.transparent,
-                alignment: Alignment.center,
-                child:
-                    session.hasError
-                        ? const Icon(
-                          Icons.error_outline_rounded,
-                          color: Colors.redAccent,
-                          size: 22,
-                        )
-                        : session.isBuffering
-                        ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white70,
-                          ),
-                        )
-                        : null,
-              ),
-            )
-          else ...[
-            // مناطق الضغط المزدوج (-10 / +10) والسحب للأسفل للتصغير
-            if (!session.hasError)
-              GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onVerticalDragEnd: (details) {
-                  final v = details.primaryVelocity ?? 0;
-                  if (v > 320) {
-                    if (session.isFullscreen) {
-                      session.exitFullscreen();
-                    } else if (session.isExpanded) {
-                      session.minimize();
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              // الـ WebViewWidget نفسه بمفتاح ثابت دائماً ولا يبتلع نقرات اللمس
+              if (ctrl != null && !session.hasError)
+                IgnorePointer(
+                  ignoring: true,
+                  child: WebViewWidget(key: session.webViewKey, controller: ctrl),
+                ),
+
+              if (session.isMinimized)
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: session.expand,
+                  onVerticalDragEnd: (details) {
+                    if ((details.primaryVelocity ?? 0) > 250) {
+                      unawaited(session.close());
+                    } else if ((details.primaryVelocity ?? 0) < -250) {
+                      session.expand();
                     }
-                  }
-                },
-                child: Directionality(
-                  textDirection: TextDirection.ltr,
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.translucent,
-                          onTap: () => _toggleControls(session),
-                          onDoubleTap: () => _handleRelativeSeek(session, -10),
-                        ),
-                      ),
-                      Expanded(
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.translucent,
-                          onTap: () => _toggleControls(session),
-                          onDoubleTap: () => _handleRelativeSeek(session, 10),
-                        ),
-                      ),
-                    ],
+                  },
+                  child: Container(
+                    color: Colors.transparent,
+                    alignment: Alignment.center,
+                    child:
+                        session.hasError
+                            ? const Icon(
+                              Icons.error_outline_rounded,
+                              color: Colors.redAccent,
+                              size: 22,
+                            )
+                            : session.isBuffering
+                            ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white70,
+                              ),
+                            )
+                            : null,
                   ),
-                ),
-              ),
+                )
+              else if (!isCompactViewport) ...[
+                // مناطق الضغط المزدوج (-10 / +10) والسحب للأسفل للتصغير
+                if (!session.hasError)
+                  GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onVerticalDragEnd: (details) {
+                      final v = details.primaryVelocity ?? 0;
+                      if (v > 320) {
+                        if (session.isFullscreen) {
+                          session.exitFullscreen();
+                        } else if (session.isExpanded) {
+                          session.minimize();
+                        }
+                      }
+                    },
+                    child: Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.translucent,
+                              onTap: () => _toggleControls(session),
+                              onDoubleTap:
+                                  () => _handleRelativeSeek(session, -10),
+                            ),
+                          ),
+                          Expanded(
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.translucent,
+                              onTap: () => _toggleControls(session),
+                              onDoubleTap:
+                                  () => _handleRelativeSeek(session, 10),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
 
-            if (_showSeekBadge)
-              Center(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.72),
-                    borderRadius: BorderRadius.circular(24),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        _seekBadgeForward
-                            ? Icons.forward_10_rounded
-                            : Icons.replay_10_rounded,
-                        color: Colors.white,
-                        size: 22,
+                if (_showSeekBadge)
+                  Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 8,
                       ),
-                      const SizedBox(width: 6),
-                      Text(
-                        _seekBadgeForward
-                            ? context.tr.radioSeekForward10
-                            : context.tr.radioSeekBackward10,
-                        style: GoogleFonts.cairo(
-                          color: Colors.white,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                        ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.72),
+                        borderRadius: BorderRadius.circular(24),
                       ),
-                    ],
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            _seekBadgeForward
+                                ? Icons.forward_10_rounded
+                                : Icons.replay_10_rounded,
+                            color: Colors.white,
+                            size: 22,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            _seekBadgeForward
+                                ? context.tr.radioSeekForward10
+                                : context.tr.radioSeekBackward10,
+                            style: GoogleFonts.cairo(
+                              color: Colors.white,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
-              ),
 
-            if (!session.hasError)
-              IgnorePointer(
-                ignoring: !_showControls,
-                child: AnimatedOpacity(
-                  opacity: _showControls ? 1.0 : 0.0,
-                  duration: const Duration(milliseconds: 200),
-                  child: _buildVideoControlsOverlay(context, session),
-                ),
-              ),
+                if (!session.hasError)
+                  IgnorePointer(
+                    ignoring: !_showControls,
+                    child: AnimatedOpacity(
+                      opacity: _showControls ? 1.0 : 0.0,
+                      duration: const Duration(milliseconds: 200),
+                      child: _buildVideoControlsOverlay(context, session),
+                    ),
+                  ),
 
-            if (session.hasError) _buildErrorOverlay(context, session),
-          ],
-        ],
+                if (session.hasError) _buildErrorOverlay(context, session),
+              ],
+            ],
+          );
+        },
       ),
     );
   }
@@ -569,7 +623,7 @@ class _GlobalYouTubePlayerOverlayState extends State<GlobalYouTubePlayerOverlay>
                   child: Row(
                     children: [
                       // حجز مساحة المعاينة الحية في الطرف البادئ (تُعرض فوقها WebViewWidget)
-                      const SizedBox(width: _miniPreviewWidth),
+                      const SizedBox(width: _miniPreviewWidth + 2.0),
                       infoAndControls,
                     ],
                   ),
@@ -620,7 +674,6 @@ class _GlobalYouTubePlayerOverlayState extends State<GlobalYouTubePlayerOverlay>
               children: [
                 IconButton(
                   onPressed: session.minimize,
-                  tooltip: context.tr.radioMinimize,
                   icon: const Icon(
                     Icons.keyboard_arrow_down_rounded,
                     color: Colors.white,
@@ -815,7 +868,6 @@ class _GlobalYouTubePlayerOverlayState extends State<GlobalYouTubePlayerOverlay>
                     ),
                     IconButton(
                       onPressed: session.toggleFullscreen,
-                      tooltip: context.tr.radioFullscreen,
                       icon: Icon(
                         session.isFullscreen
                             ? Icons.fullscreen_exit_rounded
@@ -983,7 +1035,7 @@ class _GlobalYouTubePlayerOverlayState extends State<GlobalYouTubePlayerOverlay>
                           InkWell(
                             onTap: () {
                               _hideControlsTimer?.cancel();
-                              setState(() => _showSpeedMenu = true);
+                              session.setSpeedMenuOpen(true);
                             },
                             borderRadius: BorderRadius.circular(12),
                             child: Container(
@@ -1147,79 +1199,82 @@ class _GlobalYouTubePlayerOverlayState extends State<GlobalYouTubePlayerOverlay>
     YouTubePlayerSession session,
   ) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    return GestureDetector(
-      onTap: () => setState(() => _showSpeedMenu = false),
-      child: Container(
-        color: Colors.black.withValues(alpha: 0.55),
-        alignment: Alignment.bottomCenter,
-        child: GestureDetector(
-          onTap: () {},
-          child: Container(
-            width: double.infinity,
-            padding: EdgeInsets.fromLTRB(
-              16,
-              14,
-              16,
-              MediaQuery.of(context).padding.bottom + 20,
-            ),
-            decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF1A1F2E) : Colors.white,
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(20),
+    return Material(
+      type: MaterialType.transparency,
+      child: GestureDetector(
+        onTap: session.closeSpeedMenu,
+        child: Container(
+          color: Colors.black.withValues(alpha: 0.55),
+          alignment: Alignment.bottomCenter,
+          child: GestureDetector(
+            onTap: () {},
+            child: Container(
+              width: double.infinity,
+              padding: EdgeInsets.fromLTRB(
+                16,
+                14,
+                16,
+                MediaQuery.of(context).padding.bottom + 20,
               ),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 40,
-                  height: 4,
-                  margin: const EdgeInsets.only(bottom: 12),
-                  decoration: BoxDecoration(
-                    color: Colors.grey.withValues(alpha: 0.35),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF1A1F2E) : Colors.white,
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(20),
                 ),
-                Text(
-                  context.tr.radioSpeedLabel,
-                  style: GoogleFonts.cairo(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                    color: isDark ? Colors.white : Colors.black87,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 12),
+                    decoration: BoxDecoration(
+                      color: Colors.grey.withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children:
-                      _speeds.map((s) {
-                        final selected =
-                            (session.playbackRate - s).abs() < 0.05;
-                        return ChoiceChip(
-                          label: Text(
-                            '${s == 1.0 ? '1' : s}x',
-                            style: GoogleFonts.poppins(
-                              fontWeight: FontWeight.w700,
-                              color:
-                                  selected
-                                      ? Colors.white
-                                      : (isDark
-                                          ? Colors.white70
-                                          : Colors.black87),
+                  Text(
+                    context.tr.radioSpeedLabel,
+                    style: GoogleFonts.cairo(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: isDark ? Colors.white : Colors.black87,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children:
+                        _speeds.map((s) {
+                          final selected =
+                              (session.playbackRate - s).abs() < 0.05;
+                          return ChoiceChip(
+                            label: Text(
+                              '${s == 1.0 ? '1' : s}x',
+                              style: GoogleFonts.poppins(
+                                fontWeight: FontWeight.w700,
+                                color:
+                                    selected
+                                        ? Colors.white
+                                        : (isDark
+                                            ? Colors.white70
+                                            : Colors.black87),
+                              ),
                             ),
-                          ),
-                          selected: selected,
-                          selectedColor: session.primaryColor,
-                          onSelected: (_) {
-                            session.setPlaybackRate(s);
-                            setState(() => _showSpeedMenu = false);
-                            _resetAutoHideTimer(session);
-                          },
-                        );
-                      }).toList(),
-                ),
-              ],
+                            selected: selected,
+                            selectedColor: session.primaryColor,
+                            onSelected: (_) {
+                              session.setPlaybackRate(s);
+                              session.closeSpeedMenu();
+                              _resetAutoHideTimer(session);
+                            },
+                          );
+                        }).toList(),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -1338,7 +1393,7 @@ class _GlobalYouTubePlayerOverlayState extends State<GlobalYouTubePlayerOverlay>
             cardBg: cardBg,
             textColor: textColor,
             borderColor: borderColor,
-            onTap: () => setState(() => _showSpeedMenu = true),
+            onTap: () => session.setSpeedMenuOpen(true),
           ),
           const SizedBox(width: 8),
           _OverlayActionPill(

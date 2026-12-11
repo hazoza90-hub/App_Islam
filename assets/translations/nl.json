@@ -1024,5 +1024,9 @@
   "radioYoutubeEmbedBlocked": "Deze video kon niet in de app worden afgespeeld. Je kunt hem rechtstreeks op YouTube bekijken.",
   "radioSeekForward10": "+10s",
   "radioSeekBackward10": "-10s",
-  "radioUpNext": "Volgende"
+  "radioUpNext": "Volgende",
+  "radioConnectingVideoServer": "Verbinden met videoserver...",
+  "radioReconnectingVideoServer": "Opnieuw verbinden met videoserver...",
+  "radioDownloadForSmoothPlayback": "Downloaden voor vloeiend afspelen",
+  "radioDownloadingPercent": "Downloaden: {percent}%"
 }

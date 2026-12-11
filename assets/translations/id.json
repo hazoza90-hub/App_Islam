@@ -1024,5 +1024,9 @@
   "radioYoutubeEmbedBlocked": "Video ini tidak dapat diputar di dalam aplikasi. Anda dapat menontonnya langsung di YouTube.",
   "radioSeekForward10": "+10d",
   "radioSeekBackward10": "-10d",
-  "radioUpNext": "Berikutnya"
+  "radioUpNext": "Berikutnya",
+  "radioConnectingVideoServer": "Menghubungkan ke server video...",
+  "radioReconnectingVideoServer": "Menghubungkan ulang ke server video...",
+  "radioDownloadForSmoothPlayback": "Unduh untuk pemutaran lancar",
+  "radioDownloadingPercent": "Mengunduh: {percent}%"
 }

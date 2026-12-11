@@ -1024,5 +1024,9 @@
   "radioYoutubeEmbedBlocked": "Video ini tidak dapat dimainkan dalam aplikasi. Anda boleh menontonnya terus di YouTube.",
   "radioSeekForward10": "+10s",
   "radioSeekBackward10": "-10s",
-  "radioUpNext": "Seterusnya"
+  "radioUpNext": "Seterusnya",
+  "radioConnectingVideoServer": "Menyambung ke pelayan video...",
+  "radioReconnectingVideoServer": "Menyambung semula ke pelayan video...",
+  "radioDownloadForSmoothPlayback": "Muat turun untuk tontonan lancar",
+  "radioDownloadingPercent": "Memuat turun: {percent}%"
 }
