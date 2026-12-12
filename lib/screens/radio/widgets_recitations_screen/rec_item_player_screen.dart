@@ -2862,11 +2862,41 @@ class _AudioDownloadInvite extends StatefulWidget {
 
 class _AudioDownloadInviteState extends State<_AudioDownloadInvite> {
   int? _size;
+  Timer? _sizeDelayTimer;
+  VoidCallback? _coordinatorListener;
+  bool _sizeRequested = false;
 
   @override
   void initState() {
     super.initState();
     _initSize();
+  }
+
+  @override
+  void didUpdateWidget(covariant _AudioDownloadInvite oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.item.audioUrl != widget.item.audioUrl) {
+      _cancelPendingSizeProbe();
+      _size = null;
+      _sizeRequested = false;
+      _initSize();
+    }
+  }
+
+  @override
+  void dispose() {
+    _cancelPendingSizeProbe();
+    super.dispose();
+  }
+
+  void _cancelPendingSizeProbe() {
+    _sizeDelayTimer?.cancel();
+    _sizeDelayTimer = null;
+    final listener = _coordinatorListener;
+    if (listener != null) {
+      AudioCoordinator().removeListener(listener);
+      _coordinatorListener = null;
+    }
   }
 
   void _initSize() {
@@ -2879,14 +2909,44 @@ class _AudioDownloadInviteState extends State<_AudioDownloadInvite> {
       return;
     }
 
-    // تأجيل طلب HEAD ثانيتين حتى لا ينافس بدء تدفق الصوت من archive.org
-    unawaited(_loadSizeDeferred(url));
+    // عدم منافسة تدفق الصوت أثناء البداية: الانتظار 8 ثوانٍ حتى يستقر التشغيل بدون buffering
+    _sizeDelayTimer = Timer(const Duration(seconds: 8), () {
+      _sizeDelayTimer = null;
+      if (!mounted || _sizeRequested) return;
+      _tryFetchSizeIfStable(url);
+    });
   }
 
-  Future<void> _loadSizeDeferred(String url) async {
-    await Future.delayed(const Duration(seconds: 2));
-    if (!mounted) return;
+  void _tryFetchSizeIfStable(String url) {
+    if (!mounted || _sizeRequested) return;
+    final coordinator = AudioCoordinator();
+    if (coordinator.isCurrentlyPlaying && !coordinator.isCurrentlyBuffering) {
+      _sizeRequested = true;
+      _cancelPendingSizeProbe();
+      unawaited(_fetchSize(url));
+      return;
+    }
 
+    if (_coordinatorListener == null) {
+      void onAudioStateChanged() {
+        if (!mounted || _sizeRequested) {
+          _cancelPendingSizeProbe();
+          return;
+        }
+        final c = AudioCoordinator();
+        if (c.isCurrentlyPlaying && !c.isCurrentlyBuffering) {
+          _sizeRequested = true;
+          _cancelPendingSizeProbe();
+          unawaited(_fetchSize(url));
+        }
+      }
+
+      _coordinatorListener = onAudioStateChanged;
+      coordinator.addListener(onAudioStateChanged);
+    }
+  }
+
+  Future<void> _fetchSize(String url) async {
     final size = await VideoSizeService().getSize(url);
     if (mounted && size != null) {
       setState(() => _size = size);

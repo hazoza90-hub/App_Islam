@@ -1,8 +1,3 @@
-import 'dart:async';
-import 'dart:io';
-import 'dart:math';
-import 'dart:typed_data';
-
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -11,7 +6,6 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/models/recitation_models.dart';
 import 'package:islamic_app/screens/radio/services/audio_player_factory.dart';
-import 'package:islamic_app/screens/radio/video/services/local_streaming_proxy.dart';
 import 'package:islamic_app/screens/radio/video/services/video_cache_manager.dart';
 import 'package:islamic_app/screens/radio/video/services/video_size_service.dart';
 import 'package:islamic_app/screens/radio/video/services/youtube_player_session.dart';
@@ -19,8 +13,6 @@ import 'package:islamic_app/screens/radio/video/widgets/global_youtube_player_ov
 import 'package:islamic_app/screens/radio/video/widgets/smart_video_thumbnail.dart';
 import 'package:islamic_app/screens/radio/widgets/cached_image_widget.dart';
 import 'package:provider/provider.dart';
-
-class _RealHttpOverrides extends HttpOverrides {}
 
 class _TestBootstrapHost extends StatefulWidget {
   final GlobalKey<NavigatorState> navigatorKey;
@@ -678,22 +670,29 @@ void main() {
   });
 
   group('AudioPlayerFactory & direct video/size configuration', () {
-    test('AudioLoadConfiguration uses fast rolling chunked streaming window', () {
+    test('AudioLoadConfiguration uses 1s fast start and 25s-60s archive.org buffer', () {
       final android =
           AudioPlayerFactory.defaultLoadConfiguration.androidLoadControl;
+      final darwin =
+          AudioPlayerFactory.defaultLoadConfiguration.darwinLoadControl;
       expect(android, isNotNull);
       expect(
         android!.bufferForPlaybackDuration,
-        const Duration(milliseconds: 250),
+        const Duration(milliseconds: 1000),
       );
       expect(
         android.bufferForPlaybackAfterRebufferDuration,
-        const Duration(milliseconds: 1200),
+        const Duration(milliseconds: 2500),
       );
-      expect(android.minBufferDuration, const Duration(seconds: 5));
-      expect(android.maxBufferDuration, const Duration(seconds: 15));
-      expect(android.backBufferDuration, const Duration(seconds: 10));
-      expect(android.prioritizeTimeOverSizeThresholds, isFalse);
+      expect(android.minBufferDuration, const Duration(seconds: 25));
+      expect(android.maxBufferDuration, const Duration(seconds: 60));
+      expect(android.backBufferDuration, const Duration(seconds: 15));
+      expect(android.prioritizeTimeOverSizeThresholds, isTrue);
+      expect(darwin, isNotNull);
+      expect(
+        darwin!.preferredForwardBufferDuration,
+        const Duration(seconds: 30),
+      );
     });
 
     test('VideoCacheManager uses 35s network timeout and VideoSizeService sync cache returns null uncached', () {
@@ -705,336 +704,5 @@ void main() {
         isNull,
       );
     });
-
-    test(
-      'LocalRangeStreamingProxy streams full 4 MB with 64 KB probe, prefix cache hit at bytes=32-, and bounded upstream chunks',
-      () async {
-        await HttpOverrides.runWithHttpOverrides(() async {
-          const totalSize = 4 * 1024 * 1024;
-          final payload = Uint8List.fromList(
-            List<int>.generate(totalSize, (i) => i & 0xff),
-          );
-          final upstreamRanges = <({int start, int end, bool openEnded})>[];
-
-          final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-          upstream.listen((HttpRequest req) async {
-            final rangeHeader = req.headers.value(HttpHeaders.rangeHeader);
-            if (rangeHeader != null && rangeHeader.startsWith('bytes=')) {
-              final parts = rangeHeader.substring(6).split('-');
-              final start = int.parse(parts[0]);
-              final openEnded = parts.length < 2 || parts[1].isEmpty;
-              final end =
-                  openEnded
-                      ? totalSize - 1
-                      : int.parse(parts[1]).clamp(start, totalSize - 1);
-              upstreamRanges.add((start: start, end: end, openEnded: openEnded));
-              req.response.statusCode = HttpStatus.partialContent;
-              req.response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
-              req.response.headers.set(
-                HttpHeaders.contentRangeHeader,
-                'bytes $start-$end/$totalSize',
-              );
-              req.response.contentLength = end - start + 1;
-              req.response.add(payload.sublist(start, end + 1));
-            } else {
-              req.response.statusCode = HttpStatus.ok;
-              req.response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
-              req.response.contentLength = totalSize;
-              req.response.add(payload);
-            }
-            await req.response.close();
-          });
-
-          final proxy = LocalRangeStreamingProxy();
-          await proxy.resetForTesting();
-          final client = HttpClient();
-
-          try {
-            final remoteUrl = 'http://127.0.0.1:${upstream.port}/video.mp4';
-            final proxyUri = await proxy.getProxyUri(remoteUrl);
-            expect(proxyUri.host, '127.0.0.1');
-
-            // 1. Seek to byte 32 right after metadata probe (0..65535):
-            // must hit prefix cache for 32..65535 and start upstream at 65536!
-            final seekReq = await client.getUrl(proxyUri);
-            seekReq.headers.set(HttpHeaders.rangeHeader, 'bytes=32-');
-            final seekRes = await seekReq.close();
-            final seekBytes = await seekRes.fold<List<int>>(
-              <int>[],
-              (acc, chunk) => acc..addAll(chunk),
-            );
-
-            expect(seekRes.statusCode, HttpStatus.partialContent);
-            expect(
-              seekRes.headers.value(HttpHeaders.contentRangeHeader),
-              'bytes 32-${totalSize - 1}/$totalSize',
-            );
-            expect(seekBytes.length, totalSize - 32);
-            expect(seekBytes, equals(payload.sublist(32)));
-
-            // Upstream never received an open-ended request, and after the 64 KB probe (0..65535),
-            // there was ZERO upstream request starting inside 1..65535 (prefix cache hit!).
-            expect(upstreamRanges, isNotEmpty);
-            expect(upstreamRanges.every((r) => !r.openEnded), isTrue);
-            expect(
-              upstreamRanges.first.end - upstreamRanges.first.start + 1,
-              LocalRangeStreamingProxy.metadataProbeBytes,
-            );
-            expect(
-              upstreamRanges
-                  .skip(1)
-                  .any((r) => r.start < LocalRangeStreamingProxy.metadataProbeBytes),
-              isFalse,
-            );
-            for (final r in upstreamRanges.skip(1)) {
-              expect(
-                r.end - r.start + 1,
-                lessThanOrEqualTo(LocalRangeStreamingProxy.subsequentChunkBytes),
-              );
-            }
-
-            await proxy.cancelStream(remoteUrl);
-          } finally {
-            client.close(force: true);
-            await proxy.resetForTesting();
-            await upstream.close(force: true);
-          }
-        }, _RealHttpOverrides());
-      },
-    );
-
-    test(
-      'LocalRangeStreamingProxy delivers pass-through bytes before upstream finishes the chunk and aborts on client socket close',
-      () async {
-        await HttpOverrides.runWithHttpOverrides(() async {
-          const totalSize = 2 * 1024 * 1024;
-          final payload = Uint8List.fromList(
-            List<int>.generate(totalSize, (i) => (i * 13) & 0xff),
-          );
-          final releaseRestOfChunk = Completer<void>();
-          final upstreamChunkAborted = Completer<void>();
-          int upstreamCount = 0;
-
-          final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-          upstream.listen((HttpRequest req) async {
-            upstreamCount++;
-            final rangeHeader = req.headers.value(HttpHeaders.rangeHeader);
-            if (rangeHeader != null && rangeHeader.startsWith('bytes=')) {
-              final parts = rangeHeader.substring(6).split('-');
-              final start = int.parse(parts[0]);
-              final end =
-                  parts.length > 1 && parts[1].isNotEmpty
-                      ? int.parse(parts[1]).clamp(start, totalSize - 1)
-                      : totalSize - 1;
-              req.response.statusCode = HttpStatus.partialContent;
-              req.response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
-              req.response.headers.set(
-                HttpHeaders.contentRangeHeader,
-                'bytes $start-$end/$totalSize',
-              );
-              req.response.contentLength = end - start + 1;
-              req.response.bufferOutput = false;
-
-              if (start == 0) {
-                // Metadata 64 KB probe returns immediately
-                req.response.add(payload.sublist(start, end + 1));
-                await req.response.close();
-              } else {
-                // Use detached socket so upstream immediately sees proxy-initiated abort even while paused
-                req.response.headers.set(HttpHeaders.connectionHeader, 'close');
-                final upstreamSock = await req.response.detachSocket(
-                  writeHeaders: true,
-                );
-                upstreamSock.listen(
-                  (_) {},
-                  onDone: () {
-                    if (!upstreamChunkAborted.isCompleted) {
-                      upstreamChunkAborted.complete();
-                    }
-                  },
-                  onError: (_) {
-                    if (!upstreamChunkAborted.isCompleted) {
-                      upstreamChunkAborted.complete();
-                    }
-                  },
-                );
-
-                // Send first 32 KB immediately and flush, then wait for gate!
-                final firstPieceEnd = min(end + 1, start + 32 * 1024);
-                upstreamSock.add(payload.sublist(start, firstPieceEnd));
-                await upstreamSock.flush();
-                await releaseRestOfChunk.future.timeout(
-                  const Duration(seconds: 3),
-                  onTimeout: () {},
-                );
-                try {
-                  upstreamSock.destroy();
-                } catch (_) {}
-              }
-            }
-          });
-
-          final proxy = LocalRangeStreamingProxy();
-          await proxy.resetForTesting();
-          Socket? rawClientSock;
-
-          try {
-            final remoteUrl = 'http://127.0.0.1:${upstream.port}/passthrough.mp4';
-            final proxyUri = await proxy.getProxyUri(remoteUrl);
-
-            rawClientSock = await Socket.connect('127.0.0.1', proxyUri.port);
-            rawClientSock.write(
-              'GET ${proxyUri.path}?${proxyUri.query} HTTP/1.1\r\n'
-              'Host: 127.0.0.1:${proxyUri.port}\r\n'
-              'Range: bytes=0-\r\n'
-              'Connection: close\r\n\r\n',
-            );
-            await rawClientSock.flush();
-
-            // Must receive metadata 64 KB + first 32 KB network packet BEFORE releaseRestOfChunk completes!
-            int bodyReceived = 0;
-            bool headersParsed = false;
-            final headerBuf = <int>[];
-            final gotPassThroughBytes = Completer<void>();
-            rawClientSock.listen(
-              (chunk) {
-                if (!headersParsed) {
-                  headerBuf.addAll(chunk);
-                  for (int i = 0; i <= headerBuf.length - 4; i++) {
-                    if (headerBuf[i] == 13 &&
-                        headerBuf[i + 1] == 10 &&
-                        headerBuf[i + 2] == 13 &&
-                        headerBuf[i + 3] == 10) {
-                      headersParsed = true;
-                      bodyReceived += headerBuf.length - (i + 4);
-                      break;
-                    }
-                  }
-                } else {
-                  bodyReceived += chunk.length;
-                }
-                if (headersParsed &&
-                    bodyReceived >=
-                        LocalRangeStreamingProxy.metadataProbeBytes +
-                            32 * 1024 &&
-                    !gotPassThroughBytes.isCompleted) {
-                  gotPassThroughBytes.complete();
-                }
-              },
-              onError: (_) {},
-              onDone: () {},
-            );
-
-            await gotPassThroughBytes.future.timeout(const Duration(seconds: 3));
-            expect(releaseRestOfChunk.isCompleted, isFalse);
-
-            // Real TCP disconnect on client socket while upstream is paused mid-chunk:
-            // proxy detects idle client FIN/RST via detachSocket and aborts upstream immediately!
-            rawClientSock.destroy();
-            rawClientSock = null;
-            await upstreamChunkAborted.future.timeout(const Duration(seconds: 3));
-            expect(upstreamCount, 2);
-          } finally {
-            rawClientSock?.destroy();
-            if (!releaseRestOfChunk.isCompleted) {
-              releaseRestOfChunk.complete();
-            }
-            await proxy.resetForTesting();
-            await upstream.close(force: true);
-          }
-        }, _RealHttpOverrides());
-      },
-    );
-
-    test(
-      'LocalRangeStreamingProxy stops upstream fetches on cancelStream and returns 503 until new getProxyUri',
-      () async {
-        await HttpOverrides.runWithHttpOverrides(() async {
-          const totalSize = 6 * 1024 * 1024;
-          final payload = Uint8List.fromList(
-            List<int>.generate(totalSize, (i) => (i * 7) & 0xff),
-          );
-          int upstreamRequestCount = 0;
-
-          final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-          upstream.listen((HttpRequest req) async {
-            upstreamRequestCount++;
-            final rangeHeader = req.headers.value(HttpHeaders.rangeHeader);
-            if (rangeHeader != null && rangeHeader.startsWith('bytes=')) {
-              final parts = rangeHeader.substring(6).split('-');
-              final start = int.parse(parts[0]);
-              final end =
-                  parts.length > 1 && parts[1].isNotEmpty
-                      ? int.parse(parts[1]).clamp(start, totalSize - 1)
-                      : totalSize - 1;
-              if (start > 0) {
-                await Future<void>.delayed(const Duration(milliseconds: 60));
-              }
-              req.response.statusCode = HttpStatus.partialContent;
-              req.response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
-              req.response.headers.set(
-                HttpHeaders.contentRangeHeader,
-                'bytes $start-$end/$totalSize',
-              );
-              req.response.contentLength = end - start + 1;
-              req.response.add(payload.sublist(start, end + 1));
-            }
-            try {
-              await req.response.close();
-            } catch (_) {}
-          });
-
-          final proxy = LocalRangeStreamingProxy();
-          await proxy.resetForTesting();
-          final client = HttpClient();
-
-          try {
-            final remoteUrl = 'http://127.0.0.1:${upstream.port}/long_video.mp4';
-            final proxyUri = await proxy.getProxyUri(remoteUrl);
-
-            final request = await client.getUrl(proxyUri);
-            request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-');
-            final response = await request.close();
-
-            int received = 0;
-            final doneCompleter = Completer<void>();
-            late final StreamSubscription<List<int>> sub;
-            sub = response.listen(
-              (chunk) {
-                received += chunk.length;
-                if (received >= LocalRangeStreamingProxy.firstChunkBytes) {
-                  sub.cancel();
-                  unawaited(proxy.cancelStream(remoteUrl));
-                  if (!doneCompleter.isCompleted) doneCompleter.complete();
-                }
-              },
-              onDone: () {
-                if (!doneCompleter.isCompleted) doneCompleter.complete();
-              },
-              onError: (_) {
-                if (!doneCompleter.isCompleted) doneCompleter.complete();
-              },
-            );
-
-            await doneCompleter.future;
-            await Future<void>.delayed(const Duration(milliseconds: 120));
-            final countAfterCancel = upstreamRequestCount;
-            expect(countAfterCancel, lessThan(4));
-
-            // Subsequent request while still cancelled must return 503 (never reset cancelled in _handleRequest)
-            final retryReq = await client.getUrl(proxyUri);
-            retryReq.headers.set(HttpHeaders.rangeHeader, 'bytes=0-');
-            final retryRes = await retryReq.close();
-            await retryRes.drain<void>();
-            expect(retryRes.statusCode, HttpStatus.serviceUnavailable);
-            expect(upstreamRequestCount, countAfterCancel);
-          } finally {
-            client.close(force: true);
-            await proxy.resetForTesting();
-            await upstream.close(force: true);
-          }
-        }, _RealHttpOverrides());
-      },
-    );
   });
 }

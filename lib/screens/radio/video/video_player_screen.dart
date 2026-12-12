@@ -13,7 +13,6 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../data/recitation_categories_data.dart';
 import '../services/audio_coordinator.dart';
 import '../widgets/global_radio_mini_bar.dart';
-import 'services/local_streaming_proxy.dart';
 import 'services/video_cache_manager.dart';
 import 'services/video_download_service.dart';
 import 'services/youtube_player_session.dart';
@@ -59,7 +58,6 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     with WidgetsBindingObserver {
   VideoPlayerController? _videoController;
   ChewieController? _chewieController;
-  String? _activeNetworkUrl;
   bool _initialized = false;
   bool _hasError = false;
   bool _isRetrying = false;
@@ -119,9 +117,6 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     if (useNetwork) {
       // ضمان عدم وجود أي مشغل شبكي آخر يقتسم الباندويث
       VideoCacheManager().disposeNetworkControllers();
-      _activeNetworkUrl = url;
-    } else {
-      _activeNetworkUrl = null;
     }
 
     final timeout =
@@ -139,14 +134,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         if (resolvedLocalPath != null) {
           controller = VideoPlayerController.file(File(resolvedLocalPath));
         } else {
-          Uri playUri = Uri.parse(url);
-          try {
-            playUri = await LocalRangeStreamingProxy().getProxyUri(url);
-          } catch (e) {
-            debugPrint('⚠️ VideoPlayerScreen proxy fallback: $e');
-          }
           controller = VideoPlayerController.networkUrl(
-            playUri,
+            Uri.parse(url),
             httpHeaders: const {
               'User-Agent':
                   'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
@@ -220,9 +209,6 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   void dispose() {
     RadioOverlayController.exitRadioScreen();
     WidgetsBinding.instance.removeObserver(this);
-    if (_activeNetworkUrl != null) {
-      unawaited(LocalRangeStreamingProxy().cancelStream(_activeNetworkUrl!));
-    }
     _chewieController?.dispose();
     _chewieController = null;
     _videoController?.dispose();

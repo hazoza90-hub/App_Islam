@@ -5,7 +5,6 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:video_player/video_player.dart';
-import 'local_streaming_proxy.dart';
 
 class VideoCacheManager {
   static final VideoCacheManager _instance = VideoCacheManager._internal();
@@ -63,7 +62,6 @@ class VideoCacheManager {
         completer.complete();
       }
       _accessOrder.remove(key);
-      unawaited(LocalRangeStreamingProxy().cancelStream(key));
       if (controller != null) {
         try {
           controller.pause();
@@ -79,14 +77,8 @@ class VideoCacheManager {
     if (!isNetworkUrl(url)) {
       return VideoPlayerController.file(File(url));
     }
-    Uri playUri = Uri.parse(url);
-    try {
-      playUri = await LocalRangeStreamingProxy().getProxyUri(url);
-    } catch (e) {
-      debugPrint('⚠️ LocalRangeStreamingProxy fallback to direct URL: $e');
-    }
     return VideoPlayerController.networkUrl(
-      playUri,
+      Uri.parse(url),
       httpHeaders: const {
         'User-Agent':
             'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
@@ -285,9 +277,6 @@ class VideoCacheManager {
   }
 
   void disposeUrl(String url) {
-    if (isNetworkUrl(url)) {
-      unawaited(LocalRangeStreamingProxy().cancelStream(url));
-    }
     if (!_cache.containsKey(url)) return;
     try {
       _cache[url]!.dispose();
@@ -304,7 +293,6 @@ class VideoCacheManager {
   }
 
   void disposeAll() {
-    unawaited(LocalRangeStreamingProxy().cancelAll());
     for (final c in _cache.values) {
       try {
         c.dispose();
