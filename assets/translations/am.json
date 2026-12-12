@@ -1028,5 +1028,7 @@
   "radioConnectingVideoServer": "ከቪዲዮ አገልጋይ ጋር በመገናኘት ላይ...",
   "radioReconnectingVideoServer": "ከቪዲዮ አገልጋይ ጋር እንደገና በመገናኘት ላይ...",
   "radioDownloadForSmoothPlayback": "ያለ መቆራረጥ ለማየት ያውርዱ",
-  "radioDownloadingPercent": "በማውረድ ላይ: {percent}%"
+  "radioDownloadingPercent": "በማውረድ ላይ: {percent}%",
+  "radioQualityLabel": "ጥራት",
+  "radioQualityAuto": "ራስ-ሰር"
 }

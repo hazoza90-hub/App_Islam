@@ -1028,5 +1028,7 @@
   "radioConnectingVideoServer": "Inaunganisha na seva ya video...",
   "radioReconnectingVideoServer": "Inaunganisha tena na seva ya video...",
   "radioDownloadForSmoothPlayback": "Pakua ili utazame bila kukwama",
-  "radioDownloadingPercent": "Inapakua: {percent}%"
+  "radioDownloadingPercent": "Inapakua: {percent}%",
+  "radioQualityLabel": "Ubora",
+  "radioQualityAuto": "Otomatiki"
 }

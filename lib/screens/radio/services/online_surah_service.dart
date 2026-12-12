@@ -194,7 +194,7 @@ class OnlineSurahService extends ChangeNotifier {
             headers: _httpHeaders,
           );
           await _player!
-              .setAudioSource(source, preload: true)
+              .setAudioSource(source, preload: false)
               .timeout(const Duration(seconds: 22));
           loaded = true;
           break;

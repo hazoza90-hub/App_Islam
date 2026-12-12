@@ -1028,5 +1028,7 @@
   "radioConnectingVideoServer": "Подключение к видеосерверу...",
   "radioReconnectingVideoServer": "Повторное подключение к видеосерверу...",
   "radioDownloadForSmoothPlayback": "Скачать для плавного просмотра",
-  "radioDownloadingPercent": "Загрузка: {percent}%"
+  "radioDownloadingPercent": "Загрузка: {percent}%",
+  "radioQualityLabel": "Качество",
+  "radioQualityAuto": "Авто"
 }

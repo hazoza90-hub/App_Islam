@@ -1028,5 +1028,7 @@
   "radioConnectingVideoServer": "正在连接视频服务器...",
   "radioReconnectingVideoServer": "正在重新连接视频服务器...",
   "radioDownloadForSmoothPlayback": "下载以流畅播放",
-  "radioDownloadingPercent": "正在下载：{percent}%"
+  "radioDownloadingPercent": "正在下载：{percent}%",
+  "radioQualityLabel": "画质",
+  "radioQualityAuto": "自动"
 }

@@ -989,7 +989,7 @@ class RecitationCategoriesData {
         subtitle: channelName,
         emoji: '',
         audioUrl: '',
-        imageUrl: 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg',
+        imageUrl: youtubeHdThumbnail(videoId),
         videoUrl: youtubeUrl,
         videoSource: VideoSource.youtube,
         mediaType: MediaType.video,

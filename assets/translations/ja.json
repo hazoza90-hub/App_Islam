@@ -1028,5 +1028,7 @@
   "radioConnectingVideoServer": "動画サーバーに接続中...",
   "radioReconnectingVideoServer": "動画サーバーに再接続中...",
   "radioDownloadForSmoothPlayback": "スムーズな再生のためダウンロード",
-  "radioDownloadingPercent": "ダウンロード中: {percent}%"
+  "radioDownloadingPercent": "ダウンロード中: {percent}%",
+  "radioQualityLabel": "画質",
+  "radioQualityAuto": "自動"
 }

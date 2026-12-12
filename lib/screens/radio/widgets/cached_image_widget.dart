@@ -6,6 +6,7 @@ import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
 class CachedImageWidget extends StatelessWidget {
   final String? imageUrl;
+  final String? fallbackImageUrl;
   final String? imageAsset;
   final double? width;
   final double? height;
@@ -26,6 +27,7 @@ class CachedImageWidget extends StatelessWidget {
   const CachedImageWidget({
     super.key,
     this.imageUrl,
+    this.fallbackImageUrl,
     this.imageAsset,
     this.width,
     this.height,
@@ -40,6 +42,7 @@ class CachedImageWidget extends StatelessWidget {
   const CachedImageWidget.network(
     String url, {
     super.key,
+    this.fallbackImageUrl,
     this.width,
     this.height,
     this.fit = BoxFit.cover,
@@ -63,20 +66,20 @@ class CachedImageWidget extends StatelessWidget {
     return uri != null && uri.host.isNotEmpty;
   }
 
-  /// حساب أبعاد فك التشفير في الذاكرة لتقليل استهلاك RAM وتسريع العرض.
+  /// حساب عرض فك التشفير في الذاكرة فقط (بدون memCacheHeight لتجنب تشويه نسبة العرض إلى الارتفاع).
+  /// السقف يصل إلى 1080px للحفاظ على جودة حادة وممتازة، وعند غياب العرض المحدد يُرجع null.
   static int? computeMemCacheDimension(
-    double? logicalSize,
+    double? logicalWidth,
     double devicePixelRatio,
   ) {
-    if (logicalSize == null || !logicalSize.isFinite || logicalSize <= 0) {
+    if (logicalWidth == null || !logicalWidth.isFinite || logicalWidth <= 0) {
       return null;
     }
     final safeDpr =
         devicePixelRatio.isFinite && devicePixelRatio > 0
             ? devicePixelRatio
             : 2.0;
-    final maxCap = logicalSize <= 72 ? 220 : 400;
-    return (logicalSize * safeDpr).round().clamp(48, maxCap);
+    return (logicalWidth * safeDpr).round().clamp(240, 1080);
   }
 
   @override
@@ -95,11 +98,7 @@ class CachedImageWidget extends StatelessWidget {
 
   Widget _buildContent(BuildContext context) {
     final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
-    int? memW = computeMemCacheDimension(width, dpr);
-    final int? memH = computeMemCacheDimension(height, dpr);
-    if (memW == null && memH == null) {
-      memW = 400;
-    }
+    final int? memW = computeMemCacheDimension(width, dpr);
 
     // 1. Asset
     if (imageAsset != null && imageAsset!.isNotEmpty) {
@@ -110,35 +109,72 @@ class CachedImageWidget extends StatelessWidget {
         fit: fit,
         alignment: alignment,
         cacheWidth: memW,
-        cacheHeight: memH,
+        filterQuality: FilterQuality.medium,
         errorBuilder: (_, _, _) => _buildError(),
       );
     }
 
-    // 2. Network with immediate invalid/dead-host filtering
-    if (!isValidImageUrl(imageUrl)) {
+    final primaryUrl = imageUrl?.trim();
+    final fallbackUrl = fallbackImageUrl?.trim();
+    final hasPrimary = isValidImageUrl(primaryUrl);
+    final hasFallback =
+        isValidImageUrl(fallbackUrl) && fallbackUrl != primaryUrl;
+
+    // 2. Network with immediate invalid/dead-host filtering + fallback support
+    if (!hasPrimary) {
+      if (hasFallback) {
+        return _buildNetworkImage(
+          context,
+          url: fallbackUrl!,
+          memWidth: memW,
+          nextFallbackUrl: null,
+        );
+      }
       return _buildError();
     }
 
+    return _buildNetworkImage(
+      context,
+      url: primaryUrl!,
+      memWidth: memW,
+      nextFallbackUrl: hasFallback ? fallbackUrl : null,
+    );
+  }
+
+  Widget _buildNetworkImage(
+    BuildContext context, {
+    required String url,
+    required int? memWidth,
+    required String? nextFallbackUrl,
+  }) {
     final resolvedAlignment = alignment.resolve(
       Directionality.maybeOf(context) ?? TextDirection.rtl,
     );
 
     return CachedNetworkImage(
-      imageUrl: imageUrl!.trim(),
+      imageUrl: url,
       cacheManager: radioCacheManager,
       width: width,
       height: height,
       fit: fit,
       alignment: resolvedAlignment,
-      memCacheWidth: memW,
-      memCacheHeight: memH,
+      memCacheWidth: memWidth,
       fadeInDuration: const Duration(milliseconds: 120),
       fadeOutDuration: const Duration(milliseconds: 80),
-      filterQuality: FilterQuality.low,
+      filterQuality: FilterQuality.medium,
       httpHeaders: const {'User-Agent': 'Mozilla/5.0'},
       placeholder: (_, _) => _buildPlaceholder(),
-      errorWidget: (_, _, _) => _buildError(),
+      errorWidget: (_, _, _) {
+        if (nextFallbackUrl != null) {
+          return _buildNetworkImage(
+            context,
+            url: nextFallbackUrl,
+            memWidth: memWidth,
+            nextFallbackUrl: null,
+          );
+        }
+        return _buildError();
+      },
     );
   }
 

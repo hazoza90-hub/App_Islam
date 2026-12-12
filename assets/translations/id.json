@@ -1028,5 +1028,7 @@
   "radioConnectingVideoServer": "Menghubungkan ke server video...",
   "radioReconnectingVideoServer": "Menghubungkan ulang ke server video...",
   "radioDownloadForSmoothPlayback": "Unduh untuk pemutaran lancar",
-  "radioDownloadingPercent": "Mengunduh: {percent}%"
+  "radioDownloadingPercent": "Mengunduh: {percent}%",
+  "radioQualityLabel": "Kualitas",
+  "radioQualityAuto": "Otomatis"
 }

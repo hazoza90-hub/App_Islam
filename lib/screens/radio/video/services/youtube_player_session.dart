@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 // ignore: depend_on_referenced_packages
@@ -39,12 +40,25 @@ class YouTubePlayerSession extends ChangeNotifier {
   String? _publishedAt;
   Color _primaryColor = const Color(0xFF123C33);
 
+  static const String _qualityPrefKey = 'yt_selected_quality';
+  static const List<String> availableQualities = [
+    'auto',
+    'hd1080',
+    'hd720',
+    'large',
+    'medium',
+    'small',
+  ];
+
   bool _isIframeApiLoaded = false;
   bool _isPageLoading = false;
   bool _isReady = false;
   bool _hasError = false;
   bool _isSpeedMenuOpen = false;
+  bool _isQualityMenuOpen = false;
   bool _isJsSwitchPending = false;
+  bool _qualityLoaded = false;
+  String _selectedQuality = 'auto';
   int _loadGeneration = 0;
   int _ytState = -1; // -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued
   double _currentSeconds = 0;
@@ -53,6 +67,8 @@ class YouTubePlayerSession extends ChangeNotifier {
   bool _isMuted = false;
 
   Timer? _readyTimeoutTimer;
+  Timer? _resizeTimer120;
+  Timer? _resizeTimer350;
   int? _pendingTimeoutGeneration;
   String? _pendingTimeoutVideoId;
   bool _pendingTimeoutAllowHtmlFallback = false;
@@ -83,6 +99,8 @@ class YouTubePlayerSession extends ChangeNotifier {
   bool get isReady => _isReady;
   bool get hasError => _hasError;
   bool get isSpeedMenuOpen => _isSpeedMenuOpen;
+  bool get isQualityMenuOpen => _isQualityMenuOpen;
+  String get selectedQuality => _selectedQuality;
   bool get isPlaying => _ytState == 1;
   bool get isBuffering => _isPageLoading || _ytState == 3;
   double get currentSeconds => _currentSeconds;
@@ -208,6 +226,7 @@ class YouTubePlayerSession extends ChangeNotifier {
   @visibleForTesting
   void resetForTesting() {
     _cancelReadyTimeout();
+    _cancelResizeTimers();
     _loadGeneration++;
     _controller = null;
     _viewMode = YouTubePlayerViewMode.hidden;
@@ -223,7 +242,10 @@ class YouTubePlayerSession extends ChangeNotifier {
     _isReady = false;
     _hasError = false;
     _isSpeedMenuOpen = false;
+    _isQualityMenuOpen = false;
     _isJsSwitchPending = false;
+    _qualityLoaded = false;
+    _selectedQuality = 'auto';
     _ytState = -1;
     _currentSeconds = 0;
     _durationSeconds = 0;
@@ -248,6 +270,7 @@ class YouTubePlayerSession extends ChangeNotifier {
     int initialIndex = 0,
   }) async {
     if (!_testMode) {
+      await _ensureQualityLoaded();
       await AudioCoordinator().stopAll();
     }
 
@@ -295,6 +318,7 @@ class YouTubePlayerSession extends ChangeNotifier {
       _isPageLoading = false;
       _isReady = false;
       _isSpeedMenuOpen = false;
+      _isQualityMenuOpen = false;
       _isJsSwitchPending = false;
       _viewMode = YouTubePlayerViewMode.expanded;
       notifyListeners();
@@ -309,7 +333,9 @@ class YouTubePlayerSession extends ChangeNotifier {
         _restorePortraitMode();
       }
       _isSpeedMenuOpen = false;
+      _isQualityMenuOpen = false;
       _viewMode = YouTubePlayerViewMode.expanded;
+      _scheduleWebViewResize();
       notifyListeners();
       return;
     }
@@ -321,6 +347,7 @@ class YouTubePlayerSession extends ChangeNotifier {
     _videoId = newId;
     _hasError = false;
     _isSpeedMenuOpen = false;
+    _isQualityMenuOpen = false;
     _currentSeconds = 0;
     _durationSeconds = 0;
     _viewMode = YouTubePlayerViewMode.expanded;
@@ -336,12 +363,48 @@ class YouTubePlayerSession extends ChangeNotifier {
   }
 
   void setSpeedMenuOpen(bool open) {
-    if (_isSpeedMenuOpen == open) return;
+    if (_isSpeedMenuOpen == open && (!open || !_isQualityMenuOpen)) return;
     _isSpeedMenuOpen = open;
+    if (open) _isQualityMenuOpen = false;
     notifyListeners();
   }
 
   void closeSpeedMenu() => setSpeedMenuOpen(false);
+
+  void setQualityMenuOpen(bool open) {
+    if (_isQualityMenuOpen == open && (!open || !_isSpeedMenuOpen)) return;
+    _isQualityMenuOpen = open;
+    if (open) _isSpeedMenuOpen = false;
+    notifyListeners();
+  }
+
+  void closeQualityMenu() => setQualityMenuOpen(false);
+
+  Future<void> _ensureQualityLoaded() async {
+    if (_qualityLoaded) return;
+    _qualityLoaded = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(_qualityPrefKey);
+      if (saved != null && availableQualities.contains(saved)) {
+        _selectedQuality = saved;
+      }
+    } catch (_) {}
+  }
+
+  Future<void> setQuality(String quality) async {
+    if (!availableQualities.contains(quality)) return;
+    _selectedQuality = quality;
+    _isQualityMenuOpen = false;
+    notifyListeners();
+    _runJs('window.ytSetQuality && window.ytSetQuality(${jsonEncode(quality)});');
+    if (!_testMode) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_qualityPrefKey, quality);
+      } catch (_) {}
+    }
+  }
 
   void enterFullscreen() {
     if (_viewMode == YouTubePlayerViewMode.hidden ||
@@ -349,6 +412,7 @@ class YouTubePlayerSession extends ChangeNotifier {
       return;
     }
     _isSpeedMenuOpen = false;
+    _isQualityMenuOpen = false;
     _viewMode = YouTubePlayerViewMode.fullscreen;
     if (!_testMode) {
       unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky));
@@ -359,14 +423,17 @@ class YouTubePlayerSession extends ChangeNotifier {
         ]),
       );
     }
+    _scheduleWebViewResize();
     notifyListeners();
   }
 
   void exitFullscreen() {
     if (_viewMode != YouTubePlayerViewMode.fullscreen) return;
     _isSpeedMenuOpen = false;
+    _isQualityMenuOpen = false;
     _viewMode = YouTubePlayerViewMode.expanded;
     _restorePortraitMode();
+    _scheduleWebViewResize();
     notifyListeners();
   }
 
@@ -387,7 +454,9 @@ class YouTubePlayerSession extends ChangeNotifier {
       _restorePortraitMode();
     }
     _isSpeedMenuOpen = false;
+    _isQualityMenuOpen = false;
     _viewMode = YouTubePlayerViewMode.minimized;
+    _scheduleWebViewResize();
     notifyListeners();
   }
 
@@ -397,13 +466,16 @@ class YouTubePlayerSession extends ChangeNotifier {
       _restorePortraitMode();
     }
     _isSpeedMenuOpen = false;
+    _isQualityMenuOpen = false;
     _viewMode = YouTubePlayerViewMode.expanded;
+    _scheduleWebViewResize();
     notifyListeners();
   }
 
   Future<void> close() async {
     if (_viewMode == YouTubePlayerViewMode.hidden && _videoId == null) return;
     _cancelReadyTimeout();
+    _cancelResizeTimers();
     _loadGeneration++;
 
     _runJs('window.ytPause && window.ytPause();');
@@ -420,6 +492,7 @@ class YouTubePlayerSession extends ChangeNotifier {
     _isReady = false;
     _hasError = false;
     _isSpeedMenuOpen = false;
+    _isQualityMenuOpen = false;
     _isJsSwitchPending = false;
     _ytState = -1;
     _currentSeconds = 0;
@@ -434,13 +507,17 @@ class YouTubePlayerSession extends ChangeNotifier {
   }
 
   /// معالجة زر الرجوع في أندرويد:
-  /// قائمة السرعة مفتوحة -> إغلاقها (true)
+  /// قائمة السرعة/الجودة مفتوحة -> إغلاقها (true)
   /// fullscreen -> expanded (true)
   /// expanded -> minimized (true)
   /// minimized / hidden -> false (يتنقل التطبيق بشكل طبيعي)
   bool handleBackNavigation() {
     if (_isSpeedMenuOpen) {
       closeSpeedMenu();
+      return true;
+    }
+    if (_isQualityMenuOpen) {
+      closeQualityMenu();
       return true;
     }
     switch (_viewMode) {
@@ -710,6 +787,7 @@ class YouTubePlayerSession extends ChangeNotifier {
 
     final ctrl = _ensureController();
     final safeId = jsonEncode(videoId);
+    final safeQuality = jsonEncode(_selectedQuality);
     final html = '''
 <!DOCTYPE html>
 <html>
@@ -718,8 +796,8 @@ class YouTubePlayerSession extends ChangeNotifier {
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
-    html, body { width: 100%; height: 100%; background: #000000; overflow: hidden; }
-    #player { width: 100%; height: 100%; pointer-events: none; }
+    html, body { width: 100vw; height: 100vh; margin: 0; padding: 0; background: #000000; overflow: hidden; }
+    #player, iframe { position: fixed; inset: 0; width: 100vw !important; height: 100vh !important; border: 0; display: block; pointer-events: none; }
   </style>
 </head>
 <body>
@@ -728,6 +806,7 @@ class YouTubePlayerSession extends ChangeNotifier {
     var player = null;
     var tickTimer = null;
     var initialVideoId = $safeId;
+    var preferredQuality = $safeQuality;
 
     function sendBridge(payload) {
       try {
@@ -750,6 +829,29 @@ class YouTubePlayerSession extends ChangeNotifier {
         });
       } catch (e) {}
     }
+
+    window.ytResize = function() {
+      try {
+        window.dispatchEvent(new Event('resize'));
+        if (player && player.setSize) {
+          player.setSize(window.innerWidth, window.innerHeight);
+        }
+      } catch (e) {}
+    };
+
+    window.ytSetQuality = function(q) {
+      preferredQuality = q || 'auto';
+      try {
+        if (!player) return;
+        if (!q || q === 'auto') {
+          if (player.setPlaybackQualityRange) player.setPlaybackQualityRange('small', 'highres');
+          if (player.setPlaybackQuality) player.setPlaybackQuality('default');
+          return;
+        }
+        if (player.setPlaybackQualityRange) player.setPlaybackQualityRange(q, q);
+        if (player.setPlaybackQuality) player.setPlaybackQuality(q);
+      } catch (e) {}
+    };
 
     var tag = document.createElement('script');
     tag.src = 'https://www.youtube.com/iframe_api';
@@ -782,14 +884,21 @@ class YouTubePlayerSession extends ChangeNotifier {
               if (ifr) {
                 ifr.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
               }
+              if (preferredQuality && preferredQuality !== 'auto') {
+                window.ytSetQuality(preferredQuality);
+              }
               if (e.target && e.target.playVideo) {
                 e.target.playVideo();
               }
+              window.ytResize();
               sendStateSnapshot('ready');
               if (tickTimer) clearInterval(tickTimer);
               tickTimer = setInterval(function() { sendStateSnapshot('tick'); }, 500);
             },
             onStateChange: function() {
+              if (preferredQuality && preferredQuality !== 'auto') {
+                window.ytSetQuality(preferredQuality);
+              }
               sendStateSnapshot('state');
             },
             onPlaybackRateChange: function() {
@@ -817,6 +926,9 @@ class YouTubePlayerSession extends ChangeNotifier {
     window.ytLoadVideo = function(id) {
       if (player && player.loadVideoById) {
         player.loadVideoById({ videoId: id });
+        if (preferredQuality && preferredQuality !== 'auto') {
+          window.ytSetQuality(preferredQuality);
+        }
         sendStateSnapshot('state');
       }
     };
@@ -902,6 +1014,24 @@ class YouTubePlayerSession extends ChangeNotifier {
         playAtIndex(_currentIndex + 1);
       }
     } catch (_) {}
+  }
+
+  void _cancelResizeTimers() {
+    _resizeTimer120?.cancel();
+    _resizeTimer120 = null;
+    _resizeTimer350?.cancel();
+    _resizeTimer350 = null;
+  }
+
+  void _scheduleWebViewResize() {
+    if (_testMode) return;
+    _cancelResizeTimers();
+    _resizeTimer120 = Timer(const Duration(milliseconds: 120), () {
+      _runJs('window.ytResize && window.ytResize();');
+    });
+    _resizeTimer350 = Timer(const Duration(milliseconds: 350), () {
+      _runJs('window.ytResize && window.ytResize();');
+    });
   }
 
   void _runJs(String script) {

@@ -1028,5 +1028,7 @@
   "radioConnectingVideoServer": "वीडियो सर्वर से कनेक्ट हो रहा है...",
   "radioReconnectingVideoServer": "वीडियो सर्वर से फिर से कनेक्ट हो रहा है...",
   "radioDownloadForSmoothPlayback": "बिना रुकावट देखने के लिए डाउनलोड करें",
-  "radioDownloadingPercent": "डाउनलोड हो रहा है: {percent}%"
+  "radioDownloadingPercent": "डाउनलोड हो रहा है: {percent}%",
+  "radioQualityLabel": "गुणवत्ता",
+  "radioQualityAuto": "ऑटो"
 }

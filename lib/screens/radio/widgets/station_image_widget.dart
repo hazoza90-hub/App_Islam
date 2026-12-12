@@ -74,40 +74,28 @@ class StationImageWidget extends StatelessWidget {
   Widget _buildImage() {
     if (_hasNetworkImage) {
       return CachedImageWidget(
-          imageUrl: imageUrl,
-          fit: fit,
-          alignment: alignment,
-          errorWidget: _buildFallback(),
+        imageUrl: imageUrl,
+        width: width,
+        height: height,
+        fit: fit,
+        alignment: alignment,
+        errorWidget: _buildFallback(),
       );
     }
 
     if (_hasAssetImage) {
       return Image.asset(
         imageAsset!,
+        width: width,
+        height: height,
         fit: fit,
         alignment: alignment,
-        filterQuality: FilterQuality.low,
-        errorBuilder: (_, __, ___) => _buildFallback(),
+        filterQuality: FilterQuality.medium,
+        errorBuilder: (_, _, _) => _buildFallback(),
       );
     }
 
     return _buildFallback();
-  }
-
-  Widget _buildLoadingPlaceholder() {
-    return Container(
-      color: primaryColor.withValues(alpha: 0.08),
-      child: Center(
-        child: SizedBox(
-          width: 18,
-          height: 18,
-          child: CircularProgressIndicator(
-            strokeWidth: 1.8,
-            color: primaryColor.withValues(alpha: 0.45),
-          ),
-        ),
-      ),
-    );
   }
 
   Widget _buildFallback() {

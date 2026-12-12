@@ -1028,5 +1028,7 @@
   "radioConnectingVideoServer": "Ana haɗawa da sabar bidiyo...",
   "radioReconnectingVideoServer": "Ana sake haɗawa da sabar bidiyo...",
   "radioDownloadForSmoothPlayback": "Sauke don kallo ba tare da yankewa ba",
-  "radioDownloadingPercent": "Ana saukewa: {percent}%"
+  "radioDownloadingPercent": "Ana saukewa: {percent}%",
+  "radioQualityLabel": "Inganci",
+  "radioQualityAuto": "Kai tsaye"
 }

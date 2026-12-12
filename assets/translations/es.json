@@ -1028,5 +1028,7 @@
   "radioConnectingVideoServer": "Conectando al servidor de video...",
   "radioReconnectingVideoServer": "Reconectando al servidor de video...",
   "radioDownloadForSmoothPlayback": "Descargar para ver sin cortes",
-  "radioDownloadingPercent": "Descargando: {percent}%"
+  "radioDownloadingPercent": "Descargando: {percent}%",
+  "radioQualityLabel": "Calidad",
+  "radioQualityAuto": "Auto"
 }

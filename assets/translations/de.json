@@ -1028,5 +1028,7 @@
   "radioConnectingVideoServer": "Verbindung zum Videoserver wird hergestellt...",
   "radioReconnectingVideoServer": "Erneute Verbindung zum Videoserver...",
   "radioDownloadForSmoothPlayback": "Für flüssige Wiedergabe herunterladen",
-  "radioDownloadingPercent": "Wird heruntergeladen: {percent}%"
+  "radioDownloadingPercent": "Wird heruntergeladen: {percent}%",
+  "radioQualityLabel": "Qualität",
+  "radioQualityAuto": "Auto"
 }

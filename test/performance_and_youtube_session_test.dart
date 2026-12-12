@@ -1,3 +1,7 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -5,6 +9,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/models/recitation_models.dart';
 import 'package:islamic_app/screens/radio/services/audio_player_factory.dart';
+import 'package:islamic_app/screens/radio/video/services/local_streaming_proxy.dart';
 import 'package:islamic_app/screens/radio/video/services/video_cache_manager.dart';
 import 'package:islamic_app/screens/radio/video/services/video_size_service.dart';
 import 'package:islamic_app/screens/radio/video/services/youtube_player_session.dart';
@@ -12,6 +17,8 @@ import 'package:islamic_app/screens/radio/video/widgets/global_youtube_player_ov
 import 'package:islamic_app/screens/radio/video/widgets/smart_video_thumbnail.dart';
 import 'package:islamic_app/screens/radio/widgets/cached_image_widget.dart';
 import 'package:provider/provider.dart';
+
+class _RealHttpOverrides extends HttpOverrides {}
 
 class _TestBootstrapHost extends StatefulWidget {
   final GlobalKey<NavigatorState> navigatorKey;
@@ -227,9 +234,18 @@ void main() {
         await tester.pump(const Duration(milliseconds: 260));
         expect(tester.takeException(), isNull);
 
-        // Enter fullscreen (exercises IconButton, Slider, InkWell inside persistent viewport)
+        // Enter fullscreen (exercises solid black backdrop, zero anim duration, and Material controls)
         session.enterFullscreen();
         await tester.pump();
+        expect(tester.takeException(), isNull);
+
+        // Verify solid black fullscreen backdrop exists and AnimatedPositioned uses Duration.zero
+        expect(find.byKey(const ValueKey('yt_fullscreen_backdrop')), findsOneWidget);
+        final fullscreenSlot = tester.widget<AnimatedPositioned>(
+          find.byKey(const ValueKey('yt_persistent_video_slot')),
+        );
+        expect(fullscreenSlot.duration, Duration.zero);
+
         await tester.pump(const Duration(milliseconds: 260));
         expect(tester.takeException(), isNull);
 
@@ -243,12 +259,23 @@ void main() {
         await tester.pump();
         expect(tester.takeException(), isNull);
 
+        // Open quality menu and switch quality to 720p
+        session.setQualityMenuOpen(true);
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        expect(find.byKey(const ValueKey('yt_quality_menu_overlay')), findsOneWidget);
+        expect(find.byType(ChoiceChip), findsNWidgets(YouTubePlayerSession.availableQualities.length));
+        await session.setQuality('hd720');
+        expect(session.selectedQuality, 'hd720');
+        session.closeQualityMenu();
+        await tester.pump();
+
         // Error overlay (exercises IconButton, ElevatedButton, OutlinedButton inside persistent viewport)
         session.simulateErrorForTest();
         await tester.pump();
         expect(tester.takeException(), isNull);
 
-        // Recover & minimize to floating mini bar
+        // Recover & minimize to compact floating PiP rectangle
         await session.open(
           url: 'https://www.youtube.com/watch?v=secondVid99',
           title: 'سورة الكهف',
@@ -262,7 +289,13 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 260));
         expect(tester.takeException(), isNull);
-        expect(find.text('سورة الكهف'), findsWidgets);
+
+        final pipSize = tester.getSize(
+          find.byKey(const ValueKey('yt_persistent_video_slot')),
+        );
+        expect(pipSize.width, lessThanOrEqualTo(210));
+        expect(find.byIcon(Icons.close_rounded), findsWidgets);
+        expect(find.byIcon(Icons.open_in_full_rounded), findsOneWidget);
 
         await session.close();
         await tester.pump();
@@ -341,7 +374,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('DETAIL_ROUTE_PAGE'), findsOneWidget);
 
-        // Open YouTube on top of detail route, go fullscreen, and open speed menu
+        // Open YouTube on top of detail route, go fullscreen, and open quality + speed menus
         await session.open(
           url: 'https://www.youtube.com/watch?v=abc123XYZ09',
           title: 'درس علمي',
@@ -350,6 +383,16 @@ void main() {
         );
         session.simulateReadyForTest(duration: 300);
         session.enterFullscreen();
+        session.setQualityMenuOpen(true);
+        await tester.pump();
+
+        // Back press closes quality menu first without leaving fullscreen or popping DetailPage
+        await tester.binding.handlePopRoute();
+        await tester.pump();
+        expect(session.isQualityMenuOpen, isFalse);
+        expect(session.viewMode, YouTubePlayerViewMode.fullscreen);
+        expect(find.text('DETAIL_ROUTE_PAGE'), findsOneWidget);
+
         session.setSpeedMenuOpen(true);
         await tester.pump();
 
@@ -430,6 +473,23 @@ void main() {
         'dQw4w9WgXcQ',
       );
     });
+
+    test('uses hq720.jpg and mqdefault.jpg fallback instead of black-barred hqdefault.jpg', () {
+      const ytUrl = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+      expect(
+        youtubeHdThumbnail('dQw4w9WgXcQ'),
+        'https://i.ytimg.com/vi/dQw4w9WgXcQ/hq720.jpg',
+      );
+      expect(
+        youtubeFallbackThumbnail('dQw4w9WgXcQ'),
+        'https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg',
+      );
+      expect(
+        youtubeThumbnailUrl(ytUrl),
+        'https://i.ytimg.com/vi/dQw4w9WgXcQ/hq720.jpg',
+      );
+      expect(youtubeThumbnailUrl(ytUrl)!.contains('hqdefault'), isFalse);
+    });
   });
 
   group('CachedImageWidget URL filtering & memCache sizing', () {
@@ -457,15 +517,46 @@ void main() {
       );
     });
 
-    test('computes bounded memCache dimensions and handles infinity safely', () {
-      expect(CachedImageWidget.computeMemCacheDimension(48, 3.0), 144);
-      expect(CachedImageWidget.computeMemCacheDimension(72, 4.0), 220);
-      expect(CachedImageWidget.computeMemCacheDimension(180, 3.0), 400);
+    test('computes width-only memCache up to 1080px and preserves non-square aspect ratios', () {
+      expect(CachedImageWidget.computeMemCacheDimension(48, 3.0), 240);
+      expect(CachedImageWidget.computeMemCacheDimension(72, 3.0), 240);
+      expect(CachedImageWidget.computeMemCacheDimension(180, 3.0), 540);
+      expect(CachedImageWidget.computeMemCacheDimension(500, 3.0), 1080);
       expect(
         CachedImageWidget.computeMemCacheDimension(double.infinity, 2.0),
         isNull,
       );
       expect(CachedImageWidget.computeMemCacheDimension(null, 2.0), isNull);
+    });
+
+    testWidgets('configures FilterQuality.medium, memCacheWidth only, and fallbackImageUrl', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 300,
+              height: 169,
+              child: CachedImageWidget(
+                imageUrl: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hq720.jpg',
+                fallbackImageUrl:
+                    'https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg',
+                width: 300,
+                height: 169,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final cachedWidget = tester.widget<CachedNetworkImage>(
+        find.byType(CachedNetworkImage),
+      );
+      expect(cachedWidget.filterQuality, FilterQuality.medium);
+      expect(cachedWidget.memCacheHeight, isNull);
+      expect(cachedWidget.memCacheWidth, greaterThanOrEqualTo(240));
+      expect(cachedWidget.memCacheWidth, lessThanOrEqualTo(1080));
     });
 
     testWidgets('renders errorWidget immediately for hozifa460 dead URL', (
@@ -489,21 +580,22 @@ void main() {
   });
 
   group('AudioPlayerFactory & direct video/size configuration', () {
-    test('AudioLoadConfiguration uses fast start and deep archive.org buffer', () {
+    test('AudioLoadConfiguration uses fast rolling chunked streaming window', () {
       final android =
           AudioPlayerFactory.defaultLoadConfiguration.androidLoadControl;
       expect(android, isNotNull);
       expect(
         android!.bufferForPlaybackDuration,
-        const Duration(milliseconds: 1500),
+        const Duration(milliseconds: 500),
       );
       expect(
         android.bufferForPlaybackAfterRebufferDuration,
-        const Duration(milliseconds: 3000),
+        const Duration(milliseconds: 1500),
       );
-      expect(android.minBufferDuration, const Duration(seconds: 30));
-      expect(android.maxBufferDuration, const Duration(seconds: 90));
-      expect(android.backBufferDuration, const Duration(seconds: 15));
+      expect(android.minBufferDuration, const Duration(seconds: 6));
+      expect(android.maxBufferDuration, const Duration(seconds: 15));
+      expect(android.backBufferDuration, const Duration(seconds: 10));
+      expect(android.prioritizeTimeOverSizeThresholds, isFalse);
     });
 
     test('VideoCacheManager uses 35s network timeout and VideoSizeService sync cache returns null uncached', () {
@@ -515,5 +607,83 @@ void main() {
         isNull,
       );
     });
+
+    test(
+      'LocalRangeStreamingProxy clamps open Range requests on a 4 MB upstream to <= 512 KB 206 chunks',
+      () async {
+        await HttpOverrides.runWithHttpOverrides(() async {
+          const totalSize = 4 * 1024 * 1024;
+          final payload = Uint8List.fromList(
+            List<int>.generate(totalSize, (i) => i & 0xff),
+          );
+
+          final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+          upstream.listen((HttpRequest req) async {
+            final rangeHeader = req.headers.value(HttpHeaders.rangeHeader);
+            if (rangeHeader != null && rangeHeader.startsWith('bytes=')) {
+              final parts = rangeHeader.substring(6).split('-');
+              final start = int.parse(parts[0]);
+              final end =
+                  parts.length > 1 && parts[1].isNotEmpty
+                      ? int.parse(parts[1]).clamp(start, totalSize - 1)
+                      : totalSize - 1;
+              req.response.statusCode = HttpStatus.partialContent;
+              req.response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+              req.response.headers.set(
+                HttpHeaders.contentRangeHeader,
+                'bytes $start-$end/$totalSize',
+              );
+              req.response.contentLength = end - start + 1;
+              req.response.add(payload.sublist(start, end + 1));
+            } else {
+              req.response.statusCode = HttpStatus.ok;
+              req.response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+              req.response.contentLength = totalSize;
+              req.response.add(payload);
+            }
+            await req.response.close();
+          });
+
+          final proxy = LocalRangeStreamingProxy();
+          await proxy.resetForTesting();
+          final client = HttpClient();
+
+          try {
+            final remoteUrl = 'http://127.0.0.1:${upstream.port}/video.mp4';
+            final proxyUri = await proxy.getProxyUri(remoteUrl);
+            expect(proxyUri.host, '127.0.0.1');
+
+            final request = await client.getUrl(proxyUri);
+            request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-');
+            final response = await request.close();
+            final bytes = await response.fold<List<int>>(
+              <int>[],
+              (acc, chunk) => acc..addAll(chunk),
+            );
+
+            expect(response.statusCode, HttpStatus.partialContent);
+            expect(
+              bytes.length,
+              lessThanOrEqualTo(LocalRangeStreamingProxy.firstChunkBytes),
+            );
+            expect(bytes.length, LocalRangeStreamingProxy.firstChunkBytes);
+            expect(
+              response.headers.value(HttpHeaders.contentRangeHeader),
+              'bytes 0-${LocalRangeStreamingProxy.firstChunkBytes - 1}/$totalSize',
+            );
+            expect(
+              bytes,
+              equals(payload.sublist(0, LocalRangeStreamingProxy.firstChunkBytes)),
+            );
+
+            await proxy.cancelStream(remoteUrl);
+          } finally {
+            client.close(force: true);
+            await proxy.resetForTesting();
+            await upstream.close(force: true);
+          }
+        }, _RealHttpOverrides());
+      },
+    );
   });
 }

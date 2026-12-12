@@ -1,7 +1,5 @@
 ﻿// lib/screens/radio/video/video_feed_tab.dart
 
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -12,7 +10,6 @@ import 'package:islamic_app/screens/radio/video/widgets/smart_video_thumbnail.da
 import 'package:provider/provider.dart';
 import '../data/recitation_categories_data.dart';
 import '../services/listening_history_service.dart';
-import '../widgets/radio_image_widget.dart';
 import 'helpers/video_launcher.dart';
 import 'helpers/video_recommendation_engine.dart';
 import 'video_feed_screen.dart';
@@ -35,7 +32,6 @@ class _VideoFeedTabState extends State<VideoFeedTab>
   late List<RecitationCategory> _categories;
   List<_VideoSection> _sections = [];
   List<RecitationSubItem> _forYouVideos = [];
-  bool _built = false;
 
   @override
   bool get wantKeepAlive => true;
@@ -115,8 +111,6 @@ class _VideoFeedTabState extends State<VideoFeedTab>
     // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
 
     _buildForYou();
-
-    _built = true;
   }
 
   void _buildForYou() {
@@ -301,9 +295,9 @@ class _VideoFeedTabState extends State<VideoFeedTab>
           ),
         ),
 
-        // âœ… ط§ظ„ظپظٹط¯ظٹظˆظ‡ط§طھ
+        // الفيديوهات
         SizedBox(
-          height: 220,
+          height: 186,
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
             physics: const BouncingScrollPhysics(),
@@ -423,9 +417,9 @@ class _VideoFeedTabState extends State<VideoFeedTab>
           ),
         ),
 
-        // âœ… ط§ظ„ط¨ط·ط§ظ‚ط§طھ
+        // البطاقات
         SizedBox(
-          height: 220,
+          height: 186,
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
             physics: const BouncingScrollPhysics(),
@@ -594,16 +588,17 @@ class _VideoCard extends StatelessWidget {
         }
       },
       child: Container(
-        width: 165,
+        width: 208,
         margin: const EdgeInsetsDirectional.only(end: 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // âœ… ط§ظ„طµظˆط±ط©
-            Expanded(
+            // الصورة بنسبة 16:9 نظيفة بدون أي فراغات سوداء
+            AspectRatio(
+              aspectRatio: 16 / 9,
               child: Stack(
+                fit: StackFit.expand,
                 children: [
-                  // ط§ظ„طµظˆط±ط©
                   ClipRRect(
                     borderRadius: BorderRadius.circular(14),
                     child: Container(
@@ -618,7 +613,9 @@ class _VideoCard extends StatelessWidget {
                         videoUrl: subItem.videoUrl,
                         emoji: subItem.emoji,
                         primary: primary,
-                        size: 165,
+                        size: 208,
+                        width: 208,
+                        height: 117,
                         borderRadius: BorderRadius.circular(14),
                         fit: BoxFit.cover,
                       ),
@@ -784,33 +781,6 @@ class _VideoCard extends StatelessWidget {
               ),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildFallback() {
-    return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            primary.withValues(alpha: 0.2),
-            primary.withValues(alpha: 0.05),
-          ],
-        ),
-      ),
-      child: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(subItem.emoji, style: const TextStyle(fontSize: 32)),
-            const SizedBox(height: 4),
-            Icon(
-              Icons.videocam_rounded,
-              color: primary.withValues(alpha: 0.5),
-              size: 18,
             ),
           ],
         ),

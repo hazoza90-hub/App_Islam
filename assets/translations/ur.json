@@ -1028,5 +1028,7 @@
   "radioConnectingVideoServer": "ویڈیو سرور سے رابطہ ہو رہا ہے...",
   "radioReconnectingVideoServer": "ویڈیو سرور سے دوبارہ رابطہ ہو رہا ہے...",
   "radioDownloadForSmoothPlayback": "بغیر رکاوٹ دیکھنے کے لیے ڈاؤن لوڈ کریں",
-  "radioDownloadingPercent": "ڈاؤن لوڈ ہو رہا ہے: {percent}%"
+  "radioDownloadingPercent": "ڈاؤن لوڈ ہو رہا ہے: {percent}%",
+  "radioQualityLabel": "معیار",
+  "radioQualityAuto": "خودکار"
 }

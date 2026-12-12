@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:video_thumbnail/video_thumbnail.dart';
+import '../../models/recitation_models.dart';
 import '../../widgets/cached_image_widget.dart';
 import '../services/video_download_service.dart';
 
@@ -54,6 +55,8 @@ class SmartVideoThumbnail extends StatefulWidget {
   final String emoji;
   final Color primary;
   final double size;
+  final double? width;
+  final double? height;
   final BorderRadius borderRadius;
   final BoxFit fit;
 
@@ -64,48 +67,14 @@ class SmartVideoThumbnail extends StatefulWidget {
     required this.emoji,
     required this.primary,
     required this.size,
+    this.width,
+    this.height,
     required this.borderRadius,
     this.fit = BoxFit.cover,
   });
 
   @visibleForTesting
-  static String? extractYouTubeId(String url) {
-    final trimmed = url.trim();
-    if (trimmed.isEmpty) return null;
-    final uri = Uri.tryParse(trimmed);
-    if (uri != null) {
-      final host = uri.host.toLowerCase();
-      if (host.contains('youtu.be') && uri.pathSegments.isNotEmpty) {
-        final id = uri.pathSegments.first.trim();
-        if (id.length == 11) return id;
-      } else if (host.contains('youtube.com') ||
-          host.contains('youtube-nocookie.com')) {
-        final v = uri.queryParameters['v']?.trim();
-        if (v != null && v.length == 11) return v;
-        final segs = uri.pathSegments;
-        for (int i = 0; i < segs.length - 1; i++) {
-          final seg = segs[i].toLowerCase();
-          if (seg == 'shorts' ||
-              seg == 'live' ||
-              seg == 'embed' ||
-              seg == 'v') {
-            final id = segs[i + 1].trim();
-            if (id.length == 11) return id;
-          }
-        }
-      }
-    }
-    final regExp = RegExp(
-      r'^.*(youtu.be\/|v\/|u\/\w\/|embed\/|shorts\/|live\/|watch\?v=|\&v=)([^#\&\?]*).*',
-      caseSensitive: false,
-    );
-    final match = regExp.firstMatch(trimmed);
-    if (match != null && match.groupCount >= 2) {
-      final id = match.group(2);
-      if (id != null && id.length == 11) return id;
-    }
-    return null;
-  }
+  static String? extractYouTubeId(String url) => extractYouTubeIdFromUrl(url);
 
   /// يُسمح بتوليد thumbnail فقط للملفات المحملة محلياً على الجهاز.
   /// ممنوع تماماً استدعاء VideoThumbnail على روابط http/https لتجنب سحب MBs لكل بطاقة.
@@ -135,6 +104,7 @@ class SmartVideoThumbnail extends StatefulWidget {
 class _SmartVideoThumbnailState extends State<SmartVideoThumbnail> {
   Uint8List? _thumbBytes;
   String? _youtubeThumbUrl;
+  String? _youtubeFallbackUrl;
   bool _generating = false;
 
   @override
@@ -150,26 +120,33 @@ class _SmartVideoThumbnailState extends State<SmartVideoThumbnail> {
         oldWidget.videoUrl != widget.videoUrl) {
       _thumbBytes = null;
       _youtubeThumbUrl = null;
+      _youtubeFallbackUrl = null;
       _generating = false;
       _resolve();
     }
   }
 
   void _resolve() {
-    // 1. imageUrl يدوي صالح له الأولوية
-    if (CachedImageWidget.isValidImageUrl(widget.imageUrl)) return;
-
     final url = widget.videoUrl?.trim();
-    if (url == null || url.isEmpty) return;
+    final ytId =
+        (url != null && url.isNotEmpty)
+            ? SmartVideoThumbnail.extractYouTubeId(url)
+            : (widget.imageUrl != null
+                ? SmartVideoThumbnail.extractYouTubeId(widget.imageUrl!)
+                : null);
 
-    // 2. صورة يوتيوب مباشرة عبر i.ytimg.com و CachedImageWidget
-    final ytId = SmartVideoThumbnail.extractYouTubeId(url);
     if (ytId != null) {
-      _youtubeThumbUrl = 'https://i.ytimg.com/vi/$ytId/hqdefault.jpg';
+      _youtubeThumbUrl = youtubeHdThumbnail(ytId);
+      _youtubeFallbackUrl = youtubeFallbackThumbnail(ytId);
       return;
     }
 
-    // 3. لا نولّد thumbnail عبر الشبكة أبداً — فقط إذا كان الفيديو محمّلاً محلياً
+    // 1. imageUrl يدوي صالح لغير يوتيوب
+    if (CachedImageWidget.isValidImageUrl(widget.imageUrl)) return;
+
+    if (url == null || url.isEmpty) return;
+
+    // 2. لا نولّد thumbnail عبر الشبكة أبداً — فقط إذا كان الفيديو محمّلاً محلياً
     final localPath = _getLocalPath(url);
     if (!SmartVideoThumbnail.shouldGenerateThumbnail(
       videoUrl: url,
@@ -196,8 +173,8 @@ class _SmartVideoThumbnailState extends State<SmartVideoThumbnail> {
       final bytes = await VideoThumbnail.thumbnailData(
         video: localFilePath,
         imageFormat: ImageFormat.JPEG,
-        maxWidth: 300,
-        quality: 75,
+        maxWidth: 480,
+        quality: 85,
         timeMs: 3000,
       );
 
@@ -230,47 +207,55 @@ class _SmartVideoThumbnailState extends State<SmartVideoThumbnail> {
 
   @override
   Widget build(BuildContext context) {
-    // 1. imageUrl يدوي أو صورة يوتيوب
-    final displayUrl =
-        CachedImageWidget.isValidImageUrl(widget.imageUrl)
-            ? widget.imageUrl
-            : _youtubeThumbUrl;
+    final w = widget.width ?? widget.size;
+    final h = widget.height ?? widget.size;
+
+    // ترقية أي hqdefault مخزن سابقاً إلى hq720 مع fallback إلى mqdefault لإزالة الفراغات السوداء
+    String? displayUrl = _youtubeThumbUrl;
+    String? fallbackUrl = _youtubeFallbackUrl;
+
+    if (displayUrl == null && CachedImageWidget.isValidImageUrl(widget.imageUrl)) {
+      displayUrl = widget.imageUrl!.trim();
+    }
 
     if (displayUrl != null && displayUrl.isNotEmpty) {
       return CachedImageWidget(
         imageUrl: displayUrl,
-        width: widget.size,
-        height: widget.size,
+        fallbackImageUrl: fallbackUrl,
+        width: w,
+        height: h,
         borderRadius: widget.borderRadius,
         fit: widget.fit,
-        placeholder: _fallback(),
-        errorWidget: _fallback(),
+        placeholder: _fallback(w, h),
+        errorWidget: _fallback(w, h),
       );
     }
 
-    // 2. صورة مصغرة مولدة من ملف محلي فقط
+    // صورة مصغرة مولدة من ملف محلي فقط
     if (_thumbBytes != null) {
       return ClipRRect(
         borderRadius: widget.borderRadius,
         child: Image.memory(
           _thumbBytes!,
-          width: widget.size,
-          height: widget.size,
+          width: w,
+          height: h,
           fit: widget.fit,
           gaplessPlayback: true,
-          errorBuilder: (_, _, _) => _fallback(),
+          filterQuality: FilterQuality.medium,
+          errorBuilder: (_, _, _) => _fallback(w, h),
         ),
       );
     }
 
-    // 3. بطاقة بوستر أنيقة وفورية (0 بايت شبكة)
-    return _fallback();
+    // بطاقة بوستر أنيقة وفورية (0 بايت شبكة)
+    return _fallback(w, h);
   }
 
-  Widget _fallback() {
+  Widget _fallback(double w, double h) {
+    final shortest = w < h ? w : h;
     return Container(
-      width: widget.size,
-      height: widget.size,
+      width: w,
+      height: h,
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topRight,
@@ -291,8 +276,8 @@ class _SmartVideoThumbnailState extends State<SmartVideoThumbnail> {
         alignment: Alignment.center,
         children: [
           Container(
-            width: widget.size * 0.62,
-            height: widget.size * 0.62,
+            width: shortest * 0.58,
+            height: shortest * 0.58,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               color: widget.primary.withValues(alpha: 0.16),
@@ -303,7 +288,7 @@ class _SmartVideoThumbnailState extends State<SmartVideoThumbnail> {
             children: [
               Text(
                 widget.emoji.isNotEmpty ? widget.emoji : '🎥',
-                style: TextStyle(fontSize: (widget.size * 0.34).clamp(18, 34)),
+                style: TextStyle(fontSize: (shortest * 0.32).clamp(18, 34)),
               ),
               const SizedBox(height: 3),
               Container(

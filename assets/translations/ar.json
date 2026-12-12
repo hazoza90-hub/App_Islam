@@ -1093,5 +1093,7 @@
   "radioConnectingVideoServer": "جاري الاتصال بخادم الفيديو...",
   "radioReconnectingVideoServer": "جاري إعادة الاتصال بخادم الفيديو...",
   "radioDownloadForSmoothPlayback": "تحميل للمشاهدة بدون تقطيع",
-  "radioDownloadingPercent": "جاري التحميل: {percent}%"
+  "radioDownloadingPercent": "جاري التحميل: {percent}%",
+  "radioQualityLabel": "الجودة",
+  "radioQualityAuto": "تلقائي"
 }

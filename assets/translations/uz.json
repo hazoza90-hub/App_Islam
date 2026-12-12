@@ -1028,5 +1028,7 @@
   "radioConnectingVideoServer": "Video serverga ulanmoqda...",
   "radioReconnectingVideoServer": "Video serverga qayta ulanmoqda...",
   "radioDownloadForSmoothPlayback": "Uzluksiz ko‘rish uchun yuklab olish",
-  "radioDownloadingPercent": "Yuklanmoqda: {percent}%"
+  "radioDownloadingPercent": "Yuklanmoqda: {percent}%",
+  "radioQualityLabel": "Sifat",
+  "radioQualityAuto": "Avto"
 }

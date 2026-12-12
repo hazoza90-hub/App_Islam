@@ -1028,5 +1028,7 @@
   "radioConnectingVideoServer": "Waxaa lagu xidhayaa server-ka muuqaalka...",
   "radioReconnectingVideoServer": "Dib ayaa loogu xidhayaa server-ka muuqaalka...",
   "radioDownloadForSmoothPlayback": "Soo degso si aad u daawato hakad la’aan",
-  "radioDownloadingPercent": "Waa la soo dejinayaa: {percent}%"
+  "radioDownloadingPercent": "Waa la soo dejinayaa: {percent}%",
+  "radioQualityLabel": "Tayada",
+  "radioQualityAuto": "Otomaatig"
 }

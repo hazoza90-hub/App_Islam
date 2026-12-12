@@ -210,7 +210,7 @@ class RadioIntillegence extends ChangeNotifier {
               .setAudioSource(
                 source,
                 initialPosition: effectiveInitialPos,
-                preload: true,
+                preload: false,
               )
               .timeout(loadTimeout);
           loaded = true;

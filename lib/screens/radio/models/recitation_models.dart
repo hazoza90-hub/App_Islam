@@ -503,32 +503,59 @@ MediaType _parseMediaType(dynamic value) {
   }
 }
 
-/// يولد رابط الصورة الرسمية من يوتيوب عند غيابها من JSON.
-/// لا يغيّر الصور المكتوبة في البيانات؛ يستخدم فقط كبديل موثوق لفيديوهات يوتيوب.
+/// رابط الصورة المصغرة عالية الدقة من يوتيوب (1280x720 بنسبة 16:9 بدون فراغات سوداء).
+String youtubeHdThumbnail(String videoId) =>
+    'https://i.ytimg.com/vi/$videoId/hq720.jpg';
+
+/// رابط الصورة الاحتياطية من يوتيوب (320x180 بنسبة 16:9 بدون فراغات سوداء ومضمونة لكل فيديو).
+String youtubeFallbackThumbnail(String videoId) =>
+    'https://i.ytimg.com/vi/$videoId/mqdefault.jpg';
+
+/// استخراج معرّف فيديو يوتيوب من أي رابط يوتيوب شائع.
+String? extractYouTubeIdFromUrl(String? url) {
+  if (url == null || url.trim().isEmpty) return null;
+  final trimmed = url.trim();
+  final uri = Uri.tryParse(trimmed);
+  String? id;
+  if (uri != null) {
+    final host = uri.host.toLowerCase();
+    if (host.contains('youtu.be')) {
+      id = uri.pathSegments.isNotEmpty ? uri.pathSegments.first : null;
+    } else if (host.contains('youtube.com') ||
+        host.contains('youtube-nocookie.com')) {
+      id = uri.queryParameters['v'];
+      if ((id == null || id.isEmpty) && uri.pathSegments.length >= 2) {
+        final seg = uri.pathSegments.first.toLowerCase();
+        if (seg == 'shorts' || seg == 'embed' || seg == 'live' || seg == 'v') {
+          id = uri.pathSegments[1];
+        }
+      }
+    } else if (host.contains('ytimg.com')) {
+      final viIdx = uri.pathSegments.indexOf('vi');
+      if (viIdx >= 0 && viIdx + 1 < uri.pathSegments.length) {
+        id = uri.pathSegments[viIdx + 1];
+      }
+    }
+  }
+  if (id != null && RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(id)) {
+    return id;
+  }
+  final regMatch = RegExp(
+    r'(?:v=|youtu\.be/|youtube\.com/(?:shorts|live|embed|v)/|ytimg\.com/vi/)([A-Za-z0-9_-]{11})',
+    caseSensitive: false,
+  ).firstMatch(trimmed);
+  return regMatch?.group(1);
+}
+
+/// يولد رابط الصورة الرسمية من يوتيوب (16:9 HD بدون شريطين أسودين) عند غيابها من JSON.
 String? youtubeThumbnailUrl(String? url) {
-  if (url == null || url.trim().isEmpty ||
+  if (url == null ||
+      url.trim().isEmpty ||
       detectVideoSource(url) != VideoSource.youtube) {
     return null;
   }
 
-  final uri = Uri.tryParse(url);
-  String? id;
-  if (uri != null) {
-    if (uri.host.contains('youtu.be')) {
-      id = uri.pathSegments.isNotEmpty ? uri.pathSegments.first : null;
-    } else {
-      id = uri.queryParameters['v'];
-      if ((id == null || id.isEmpty) && uri.pathSegments.length >= 2) {
-        final first = uri.pathSegments.first;
-        if (first == 'shorts' || first == 'embed' || first == 'live') {
-          id = uri.pathSegments[1];
-        }
-      }
-    }
-  }
-
-  if (id == null || !RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(id)) {
-    return null;
-  }
-  return 'https://i.ytimg.com/vi/$id/hqdefault.jpg';
+  final id = extractYouTubeIdFromUrl(url);
+  if (id == null) return null;
+  return youtubeHdThumbnail(id);
 }

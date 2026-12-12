@@ -3,23 +3,23 @@
 import 'package:just_audio/just_audio.dart';
 
 /// مصنع مشترك لضبط مخزون التشغيل المؤقت (ExoPlayer / AVPlayer)
-/// لتحقيق بدء سريع جداً وتلافي التقطيع عند تذبذب خوادم archive.org.
+/// لبث الصوتيات قطعة بقطعة (rolling streaming window) ببدء فوري خلال 500ms.
 class AudioPlayerFactory {
   AudioPlayerFactory._();
 
   static const AudioLoadConfiguration defaultLoadConfiguration =
       AudioLoadConfiguration(
     androidLoadControl: AndroidLoadControl(
-      minBufferDuration: Duration(seconds: 30),
-      maxBufferDuration: Duration(seconds: 90),
-      bufferForPlaybackDuration: Duration(milliseconds: 1500),
-      bufferForPlaybackAfterRebufferDuration: Duration(milliseconds: 3000),
-      backBufferDuration: Duration(seconds: 15),
-      prioritizeTimeOverSizeThresholds: true,
+      minBufferDuration: Duration(seconds: 6),
+      maxBufferDuration: Duration(seconds: 15),
+      bufferForPlaybackDuration: Duration(milliseconds: 500),
+      bufferForPlaybackAfterRebufferDuration: Duration(milliseconds: 1500),
+      backBufferDuration: Duration(seconds: 10),
+      prioritizeTimeOverSizeThresholds: false,
     ),
     darwinLoadControl: DarwinLoadControl(
       automaticallyWaitsToMinimizeStalling: true,
-      preferredForwardBufferDuration: Duration(seconds: 30),
+      preferredForwardBufferDuration: Duration(seconds: 10),
     ),
   );
 

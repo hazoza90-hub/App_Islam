@@ -1028,5 +1028,7 @@
   "radioConnectingVideoServer": "Menyambung ke pelayan video...",
   "radioReconnectingVideoServer": "Menyambung semula ke pelayan video...",
   "radioDownloadForSmoothPlayback": "Muat turun untuk tontonan lancar",
-  "radioDownloadingPercent": "Memuat turun: {percent}%"
+  "radioDownloadingPercent": "Memuat turun: {percent}%",
+  "radioQualityLabel": "Kualiti",
+  "radioQualityAuto": "Auto"
 }

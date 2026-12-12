@@ -1055,6 +1055,8 @@ Future<void> load() async {
       t('radioDownloadForSmoothPlayback');
   String radioDownloadingPercent(int percent) =>
       t('radioDownloadingPercent').replaceAll('{percent}', '$percent');
+  String get radioQualityLabel => t('radioQualityLabel');
+  String get radioQualityAuto => t('radioQualityAuto');
 
   // ═══ Salawat Reminder ═══
   String get previewSalawatFailed => t('previewSalawatFailed');

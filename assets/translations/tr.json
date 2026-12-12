@@ -1028,5 +1028,7 @@
   "radioConnectingVideoServer": "Video sunucusuna bağlanılıyor...",
   "radioReconnectingVideoServer": "Video sunucusuna yeniden bağlanılıyor...",
   "radioDownloadForSmoothPlayback": "Kesintisiz izlemek için indir",
-  "radioDownloadingPercent": "İndiriliyor: %{percent}"
+  "radioDownloadingPercent": "İndiriliyor: %{percent}",
+  "radioQualityLabel": "Kalite",
+  "radioQualityAuto": "Otomatik"
 }
