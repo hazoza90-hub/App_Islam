@@ -200,12 +200,15 @@ void main() {
       },
     );
 
-    test('generated player HTML includes ResizeObserver and window resize listener', () {
+    test('generated player HTML includes ResizeObserver and window resize listener without recursive dispatchEvent', () {
       final session = YouTubePlayerSession();
       final html = session.buildPlayerHtmlForTest('abc123XYZ09');
       expect(html, contains("window.addEventListener('resize'"));
       expect(html, contains('ResizeObserver'));
-      expect(html, contains('window.innerWidth === 0 || window.innerHeight === 0'));
+      expect(html, contains('window.ytResize(false)'));
+      expect(html, contains('window.ytResize(true)'));
+      expect(html, contains('!w || !h'));
+      expect(html, isNot(contains("dispatchEvent(new Event('resize'))")));
     });
   });
 

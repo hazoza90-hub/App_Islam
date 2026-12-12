@@ -848,23 +848,29 @@ class YouTubePlayerSession extends ChangeNotifier {
       } catch (e) {}
     }
 
-    window.ytResize = function() {
+    var lastW = 0, lastH = 0;
+
+    window.ytResize = function(force) {
       try {
-        if (window.innerWidth === 0 || window.innerHeight === 0) return;
-        window.dispatchEvent(new Event('resize'));
+        var w = window.innerWidth || 0;
+        var h = window.innerHeight || 0;
+        if (!w || !h) return;
+        if (!force && w === lastW && h === lastH) return;
+        lastW = w;
+        lastH = h;
         if (player && player.setSize) {
-          player.setSize(window.innerWidth, window.innerHeight);
+          player.setSize(w, h);
         }
       } catch (e) {}
     };
 
     window.addEventListener('resize', function() {
-      window.ytResize();
+      window.ytResize(false);
     });
     if (typeof ResizeObserver !== 'undefined') {
       try {
         var ro = new ResizeObserver(function() {
-          window.ytResize();
+          window.ytResize(false);
         });
         ro.observe(document.documentElement);
       } catch (e) {}
@@ -921,7 +927,7 @@ class YouTubePlayerSession extends ChangeNotifier {
               if (e.target && e.target.playVideo) {
                 e.target.playVideo();
               }
-              window.ytResize();
+              window.ytResize(true);
               sendStateSnapshot('ready');
               if (tickTimer) clearInterval(tickTimer);
               tickTimer = setInterval(function() { sendStateSnapshot('tick'); }, 500);
@@ -1050,13 +1056,13 @@ class YouTubePlayerSession extends ChangeNotifier {
     if (_testMode) return;
     _cancelResizeTimers();
     _resizeTimer120 = Timer(const Duration(milliseconds: 120), () {
-      _runJs('window.ytResize && window.ytResize();');
+      _runJs('window.ytResize && window.ytResize(true);');
     });
     _resizeTimer350 = Timer(const Duration(milliseconds: 350), () {
-      _runJs('window.ytResize && window.ytResize();');
+      _runJs('window.ytResize && window.ytResize(true);');
     });
     _resizeTimer650 = Timer(const Duration(milliseconds: 650), () {
-      _runJs('window.ytResize && window.ytResize();');
+      _runJs('window.ytResize && window.ytResize(true);');
     });
   }
 

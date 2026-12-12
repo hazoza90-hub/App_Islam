@@ -497,7 +497,7 @@ class LocalRangeStreamingProxy {
         }
 
         if (response.statusCode != HttpStatus.partialContent &&
-            response.statusCode != HttpStatus.ok) {
+            !(start == 0 && response.statusCode == HttpStatus.ok)) {
           await response.drain<void>().catchError((_) {});
           return null;
         }
