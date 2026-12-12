@@ -189,9 +189,11 @@ class RadioIntillegence extends ChangeNotifier {
       _stopListenTimer();
       notifyListeners();
 
-      try {
-        await _player.stop();
-      } catch (_) {}
+      if (_player.processingState != ProcessingState.idle) {
+        try {
+          await _player.stop();
+        } catch (_) {}
+      }
       if (reqId != _playRequestId) return;
 
       final loadTimeout =
@@ -380,9 +382,11 @@ class RadioIntillegence extends ChangeNotifier {
       debugPrint('🎵 RadioIntillegence.playLocalFile: ${station.url}');
 
       // أوقف أي تشغيل سابق
-      try {
-        await _player.stop();
-      } catch (_) {}
+      if (_player.processingState != ProcessingState.idle) {
+        try {
+          await _player.stop();
+        } catch (_) {}
+      }
       if (reqId != _playRequestId) return;
 
       final file = File(station.url);

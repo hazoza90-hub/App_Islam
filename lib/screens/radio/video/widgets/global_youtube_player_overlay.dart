@@ -309,9 +309,15 @@ class _YouTubeOverlayContentState extends State<_YouTubeOverlayContent> {
                     ? constraints.maxHeight
                     : mq.size.height;
 
-            final expandedVideoH = (screenW * 9 / 16).clamp(
-              180.0,
-              screenH * 0.42,
+            final double maxExpandedH = (screenH * 0.42).clamp(
+              120.0,
+              double.infinity,
+            );
+            final double minExpandedH =
+                maxExpandedH < 180.0 ? maxExpandedH : 180.0;
+            final double expandedVideoH = (screenW * 9 / 16).clamp(
+              minExpandedH,
+              maxExpandedH,
             );
             final expandedVideoTop = safeTop + _expandedTopBarHeight;
 
@@ -959,141 +965,180 @@ class _YouTubeOverlayContentState extends State<_YouTubeOverlayContent> {
         child: SafeArea(
           top: session.isFullscreen,
           bottom: session.isFullscreen,
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(8, 4, 8, 2),
-                child: Row(
-                  children: [
-                    IconButton(
-                      onPressed: () {
-                        if (session.isFullscreen) {
-                          session.exitFullscreen();
-                        } else {
-                          session.minimize();
-                        }
-                      },
-                      icon: Icon(
-                        session.isFullscreen
-                            ? Icons.arrow_back_ios_new_rounded
-                            : Icons.keyboard_arrow_down_rounded,
-                        color: Colors.white,
-                        size: session.isFullscreen ? 19 : 24,
-                      ),
-                    ),
-                    Expanded(
-                      child: Text(
-                        session.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.cairo(
-                          color: Colors.white,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      onPressed: session.toggleFullscreen,
-                      icon: Icon(
-                        session.isFullscreen
-                            ? Icons.fullscreen_exit_rounded
-                            : Icons.fullscreen_rounded,
-                        color: Colors.white,
-                        size: 22,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+          child: LayoutBuilder(
+            builder: (context, ctrlConstraints) {
+              final compactControls = ctrlConstraints.maxHeight < 185;
+              final double centerBtnSize = compactControls ? 40 : 56;
+              final double centerIconSize = compactControls ? 24 : 32;
 
-              const Spacer(),
-
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+              return Column(
                 children: [
-                  if (session.playlist.length > 1)
-                    IconButton(
-                      onPressed:
-                          session.hasPrevious
-                              ? () => session.playAtIndex(
-                                session.currentIndex - 1,
-                              )
-                              : null,
-                      icon: Icon(
-                        Icons.skip_previous_rounded,
-                        color:
-                            session.hasPrevious
-                                ? Colors.white
-                                : Colors.white.withValues(alpha: 0.35),
-                        size: 32,
-                      ),
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      8,
+                      compactControls ? 0 : 4,
+                      8,
+                      compactControls ? 0 : 2,
                     ),
-                  if (session.playlist.length > 1) const SizedBox(width: 18),
-                  GestureDetector(
-                    onTap: () {
-                      session.togglePlayPause();
-                      _resetAutoHideTimer(session);
-                    },
-                    child: Container(
-                      width: 56,
-                      height: 56,
-                      decoration: BoxDecoration(
-                        color: session.primaryColor.withValues(alpha: 0.92),
-                        shape: BoxShape.circle,
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.35),
-                            blurRadius: 12,
+                    child: Row(
+                      children: [
+                        IconButton(
+                          visualDensity:
+                              compactControls
+                                  ? VisualDensity.compact
+                                  : VisualDensity.standard,
+                          onPressed: () {
+                            if (session.isFullscreen) {
+                              session.exitFullscreen();
+                            } else {
+                              session.minimize();
+                            }
+                          },
+                          icon: Icon(
+                            session.isFullscreen
+                                ? Icons.arrow_back_ios_new_rounded
+                                : Icons.keyboard_arrow_down_rounded,
+                            color: Colors.white,
+                            size:
+                                session.isFullscreen
+                                    ? 19
+                                    : (compactControls ? 21 : 24),
                           ),
-                        ],
-                      ),
-                      child:
-                          session.isBuffering
-                              ? const Padding(
-                                padding: EdgeInsets.all(15),
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2.5,
-                                  color: Colors.white,
-                                ),
-                              )
-                              : Icon(
-                                session.isPlaying
-                                    ? Icons.pause_rounded
-                                    : Icons.play_arrow_rounded,
-                                color: Colors.white,
-                                size: 32,
-                              ),
+                        ),
+                        Expanded(
+                          child: Text(
+                            session.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.cairo(
+                              color: Colors.white,
+                              fontSize: compactControls ? 12 : 13,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          visualDensity:
+                              compactControls
+                                  ? VisualDensity.compact
+                                  : VisualDensity.standard,
+                          onPressed: session.toggleFullscreen,
+                          icon: Icon(
+                            session.isFullscreen
+                                ? Icons.fullscreen_exit_rounded
+                                : Icons.fullscreen_rounded,
+                            color: Colors.white,
+                            size: compactControls ? 20 : 22,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  if (session.playlist.length > 1) const SizedBox(width: 18),
-                  if (session.playlist.length > 1)
-                    IconButton(
-                      onPressed:
-                          session.hasNext
-                              ? () => session.playAtIndex(
-                                session.currentIndex + 1,
-                              )
-                              : null,
-                      icon: Icon(
-                        Icons.skip_next_rounded,
-                        color:
-                            session.hasNext
-                                ? Colors.white
-                                : Colors.white.withValues(alpha: 0.35),
-                        size: 32,
+
+                  const Spacer(),
+
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      if (session.playlist.length > 1)
+                        IconButton(
+                          visualDensity:
+                              compactControls
+                                  ? VisualDensity.compact
+                                  : VisualDensity.standard,
+                          onPressed:
+                              session.hasPrevious
+                                  ? () => session.playAtIndex(
+                                    session.currentIndex - 1,
+                                  )
+                                  : null,
+                          icon: Icon(
+                            Icons.skip_previous_rounded,
+                            color:
+                                session.hasPrevious
+                                    ? Colors.white
+                                    : Colors.white.withValues(alpha: 0.35),
+                            size: compactControls ? 26 : 32,
+                          ),
+                        ),
+                      if (session.playlist.length > 1)
+                        const SizedBox(width: 18),
+                      GestureDetector(
+                        onTap: () {
+                          session.togglePlayPause();
+                          _resetAutoHideTimer(session);
+                        },
+                        child: Container(
+                          width: centerBtnSize,
+                          height: centerBtnSize,
+                          decoration: BoxDecoration(
+                            color: session.primaryColor.withValues(alpha: 0.92),
+                            shape: BoxShape.circle,
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.35),
+                                blurRadius: 12,
+                              ),
+                            ],
+                          ),
+                          child:
+                              session.isBuffering
+                                  ? Padding(
+                                    padding: EdgeInsets.all(
+                                      compactControls ? 10 : 15,
+                                    ),
+                                    child: const CircularProgressIndicator(
+                                      strokeWidth: 2.5,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                  : Icon(
+                                    session.isPlaying
+                                        ? Icons.pause_rounded
+                                        : Icons.play_arrow_rounded,
+                                    color: Colors.white,
+                                    size: centerIconSize,
+                                  ),
+                        ),
                       ),
-                    ),
-                ],
-              ),
+                      if (session.playlist.length > 1)
+                        const SizedBox(width: 18),
+                      if (session.playlist.length > 1)
+                        IconButton(
+                          visualDensity:
+                              compactControls
+                                  ? VisualDensity.compact
+                                  : VisualDensity.standard,
+                          onPressed:
+                              session.hasNext
+                                  ? () => session.playAtIndex(
+                                    session.currentIndex + 1,
+                                  )
+                                  : null,
+                          icon: Icon(
+                            Icons.skip_next_rounded,
+                            color:
+                                session.hasNext
+                                    ? Colors.white
+                                    : Colors.white.withValues(alpha: 0.35),
+                            size: compactControls ? 26 : 32,
+                          ),
+                        ),
+                    ],
+                  ),
 
-              const Spacer(),
+                  const Spacer(),
 
-              Directionality(
-                textDirection: TextDirection.ltr,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 0, 8, 4),
-                  child: Column(
+                  Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        12,
+                        0,
+                        8,
+                        compactControls ? 2 : 4,
+                      ),
+                      child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       SliderTheme(
@@ -1246,6 +1291,8 @@ class _YouTubeOverlayContentState extends State<_YouTubeOverlayContent> {
                 ),
               ),
             ],
+          );
+            },
           ),
         ),
       ),

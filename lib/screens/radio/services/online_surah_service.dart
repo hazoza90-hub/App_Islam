@@ -163,8 +163,9 @@ class OnlineSurahService extends ChangeNotifier {
     _safeNotify();
 
     try {
-      // أوقف المشغل الحالي أولاً
-      if (_player != null) {
+      // أوقف المشغل الحالي أولاً إذا لم يكن خاملاً
+      if (_player != null &&
+          _player!.processingState != ProcessingState.idle) {
         try {
           await _player!.stop();
         } catch (_) {}

@@ -260,8 +260,9 @@ class AudioCoordinator extends ChangeNotifier {
   };
 
   Future<void> _runSwitch(
-    Future<void> Function(int requestId) action,
-  ) async {
+    Future<void> Function(int requestId) action, {
+    bool activateSessionInAction = false,
+  }) async {
     await init();
     final requestId = ++_requestId;
     _isSwitching = true;
@@ -274,8 +275,10 @@ class AudioCoordinator extends ChangeNotifier {
     try {
       if (!_isLatest(requestId)) return;
 
-      await _activateAudioSession();
-      if (!_isLatest(requestId)) return;
+      if (!activateSessionInAction) {
+        await _activateAudioSession();
+        if (!_isLatest(requestId)) return;
+      }
 
       await action(requestId);
     } catch (e) {
@@ -293,6 +296,30 @@ class AudioCoordinator extends ChangeNotifier {
     }
   }
 
+  List<Future<void>> _stopIdleAwareFutures({
+    bool stopOnlineRadio = false,
+    bool stopOfflineRadio = false,
+    bool stopOnlineSurah = false,
+    bool stopMiniRadio = false,
+  }) {
+    return <Future<void>>[
+      if (stopOnlineRadio &&
+          (_onlineRadio.currentStation != null || _onlineRadio.isPlaying))
+        _quickStop(() => _onlineRadio.stop()),
+      if (stopOfflineRadio &&
+          (_offlineRadio.currentStation != null || _offlineRadio.isPlaying))
+        _quickStop(() => _offlineRadio.stop()),
+      if (stopOnlineSurah &&
+          (_onlineSurah.currentStation != null || _onlineSurah.isPlaying))
+        _quickStop(() => _onlineSurah.stop()),
+      if (stopMiniRadio &&
+          (RadioService.player.playing ||
+              RadioService.isLoading.value ||
+              RadioService.player.processingState != ProcessingState.idle))
+        _quickStop(() => RadioService.stopRadio()),
+    ];
+  }
+
   // ══ تشغيل راديو أونلاين ══
   Future<void> playOnlineRadio(
     dynamic station, {
@@ -302,20 +329,26 @@ class AudioCoordinator extends ChangeNotifier {
       _usesPlaylist = false;
       if (!_isLatest(requestId)) return;
 
-      await Future.wait([
-        _quickStop(() => _offlineRadio.stop()),
-        _quickStop(() => _onlineSurah.stop()),
-        _quickStop(() => RadioService.stopRadio()),
-      ]);
-
-      if (!_isLatest(requestId)) return;
+      final shouldResolvePos =
+          initialPosition == null &&
+          station is IslamicRadioStation &&
+          RadioStationsData.byId(station.id) == null;
 
       Duration? resolvedInitialPos = initialPosition;
-      if (resolvedInitialPos == null &&
-          station is IslamicRadioStation &&
-          RadioStationsData.byId(station.id) == null) {
-        resolvedInitialPos = await _resolveSavedPosition(station.url);
-      }
+      final stopFutures = _stopIdleAwareFutures(
+        stopOfflineRadio: true,
+        stopOnlineSurah: true,
+        stopMiniRadio: true,
+      );
+
+      await Future.wait(<Future<void>>[
+        _activateAudioSession(),
+        ...stopFutures,
+        if (shouldResolvePos)
+          _resolveSavedPosition(station.url).then((pos) {
+            resolvedInitialPos = pos;
+          }),
+      ]);
 
       if (!_isLatest(requestId)) return;
 
@@ -331,7 +364,7 @@ class AudioCoordinator extends ChangeNotifier {
 
       _saveToHistory(station, 'radio');
       _onServiceChanged();
-    });
+    }, activateSessionInAction: true);
   }
 
   Future<Duration?> _resolveSavedPosition(String key) async {
@@ -349,11 +382,14 @@ class AudioCoordinator extends ChangeNotifier {
       _usesPlaylist = false;
       if (!_isLatest(requestId)) return;
 
-      await Future.wait([
-        _quickStop(() => _onlineRadio.stop()),
-        _quickStop(() => _onlineSurah.stop()),
-        _quickStop(() => RadioService.stopRadio()),
-      ]);
+      final stops = _stopIdleAwareFutures(
+        stopOnlineRadio: true,
+        stopOnlineSurah: true,
+        stopMiniRadio: true,
+      );
+      if (stops.isNotEmpty) {
+        await Future.wait(stops);
+      }
 
       if (!_isLatest(requestId)) return;
 
@@ -379,11 +415,14 @@ class AudioCoordinator extends ChangeNotifier {
       _usesPlaylist = false;
       if (!_isLatest(requestId)) return;
 
-      await Future.wait([
-        _quickStop(() => _onlineRadio.stop()),
-        _quickStop(() => _onlineSurah.stop()),
-        _quickStop(() => RadioService.stopRadio()),
-      ]);
+      final stops = _stopIdleAwareFutures(
+        stopOnlineRadio: true,
+        stopOnlineSurah: true,
+        stopMiniRadio: true,
+      );
+      if (stops.isNotEmpty) {
+        await Future.wait(stops);
+      }
 
       if (!_isLatest(requestId)) return;
 
@@ -412,11 +451,14 @@ class AudioCoordinator extends ChangeNotifier {
       _usesPlaylist = false;
       if (!_isLatest(requestId)) return;
 
-      await Future.wait([
-        _quickStop(() => _onlineRadio.stop()),
-        _quickStop(() => _offlineRadio.stop()),
-        _quickStop(() => RadioService.stopRadio()),
-      ]);
+      final stops = _stopIdleAwareFutures(
+        stopOnlineRadio: true,
+        stopOfflineRadio: true,
+        stopMiniRadio: true,
+      );
+      if (stops.isNotEmpty) {
+        await Future.wait(stops);
+      }
 
       if (!_isLatest(requestId)) return;
 
@@ -454,11 +496,14 @@ class AudioCoordinator extends ChangeNotifier {
 
       if (source.isEmpty) return;
 
-      await Future.wait([
-        _quickStop(() => _offlineRadio.stop()),
-        _quickStop(() => _onlineSurah.stop()),
-        _quickStop(() => RadioService.stopRadio()),
-      ]);
+      final stops = _stopIdleAwareFutures(
+        stopOfflineRadio: true,
+        stopOnlineSurah: true,
+        stopMiniRadio: true,
+      );
+      if (stops.isNotEmpty) {
+        await Future.wait(stops);
+      }
 
       if (!_isLatest(requestId)) return;
 
@@ -498,20 +543,26 @@ class AudioCoordinator extends ChangeNotifier {
       _usesPlaylist = true;
       if (!_isLatest(requestId)) return;
 
-      await Future.wait([
-        _quickStop(() => _offlineRadio.stop()),
-        _quickStop(() => _onlineSurah.stop()),
-        _quickStop(() => RadioService.stopRadio()),
-      ]);
-
-      if (!_isLatest(requestId)) return;
-
       final String positionKey =
           (item.audioUrl != null && (item.audioUrl as String).isNotEmpty)
               ? item.audioUrl as String
               : (item.localPath ?? '') as String;
-      final resolvedInitialPos =
-          initialPosition ?? await _resolveSavedPosition(positionKey);
+
+      Duration? resolvedInitialPos = initialPosition;
+      final stopFutures = _stopIdleAwareFutures(
+        stopOfflineRadio: true,
+        stopOnlineSurah: true,
+        stopMiniRadio: true,
+      );
+
+      await Future.wait(<Future<void>>[
+        _activateAudioSession(),
+        ...stopFutures,
+        if (resolvedInitialPos == null)
+          _resolveSavedPosition(positionKey).then((pos) {
+            resolvedInitialPos = pos;
+          }),
+      ]);
 
       if (!_isLatest(requestId)) return;
 
@@ -547,7 +598,7 @@ class AudioCoordinator extends ChangeNotifier {
 
       _saveToHistory(station, 'recitation');
       _onServiceChanged();
-    });
+    }, activateSessionInAction: true);
   }
 
   // ══ تشغيل ملف محلي ══
@@ -559,11 +610,14 @@ class AudioCoordinator extends ChangeNotifier {
       _usesPlaylist = false;
       if (!_isLatest(requestId)) return;
 
-      await Future.wait([
-        _quickStop(() => _offlineRadio.stop()),
-        _quickStop(() => _onlineSurah.stop()),
-        _quickStop(() => RadioService.stopRadio()),
-      ]);
+      final stops = _stopIdleAwareFutures(
+        stopOfflineRadio: true,
+        stopOnlineSurah: true,
+        stopMiniRadio: true,
+      );
+      if (stops.isNotEmpty) {
+        await Future.wait(stops);
+      }
 
       if (!_isLatest(requestId)) return;
 
@@ -591,6 +645,16 @@ class AudioCoordinator extends ChangeNotifier {
 
   // ══ إيقاف الكل ══
   Future<void> stopAll({bool includeMiniRadio = true}) async {
+    final stops = _stopIdleAwareFutures(
+      stopOnlineRadio: true,
+      stopOfflineRadio: true,
+      stopOnlineSurah: true,
+      stopMiniRadio: includeMiniRadio,
+    );
+    if (_activePlayer == ActivePlayer.none && !_usesPlaylist && stops.isEmpty) {
+      return;
+    }
+
     _requestId++;
     _isSwitching = true;
     _pausedByInterruption = false;
@@ -598,14 +662,11 @@ class AudioCoordinator extends ChangeNotifier {
     _sleepTimer = null;
     _sleepEndsAt = null;
 
-    try {
-      await Future.wait([
-        _quickStop(() => _onlineRadio.stop()),
-        _quickStop(() => _offlineRadio.stop()),
-        _quickStop(() => _onlineSurah.stop()),
-        if (includeMiniRadio) _quickStop(() => RadioService.stopRadio()),
-      ]);
-    } catch (_) {}
+    if (stops.isNotEmpty) {
+      try {
+        await Future.wait(stops);
+      } catch (_) {}
+    }
 
     _activePlayer = ActivePlayer.none;
     _usesPlaylist = false;

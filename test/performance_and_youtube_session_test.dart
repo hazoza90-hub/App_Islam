@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -461,6 +462,65 @@ void main() {
         expect(session.viewMode, YouTubePlayerViewMode.minimized);
       },
     );
+
+    testWidgets(
+      'landscape fullscreen renders cleanly at 840x390 and 800x360 without clamp ArgumentError',
+      (tester) async {
+        tester.view.physicalSize = const Size(840, 390);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final navKey = GlobalKey<NavigatorState>();
+        final session = YouTubePlayerSession();
+
+        await tester.runAsync(() async {
+          await AppLocalizations.delegate.load(const Locale('ar'));
+        });
+        await tester.pumpWidget(_TestBootstrapHost(navigatorKey: navKey));
+        await tester.pump();
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        await session.open(
+          url: 'https://www.youtube.com/watch?v=abc123XYZ09',
+          title: 'تلاوة أفقية',
+          subtitle: 'الشيخ الحصري',
+          primary: const Color(0xFF123C33),
+        );
+        session.simulateReadyForTest(duration: 300);
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+
+        session.enterFullscreen();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(tester.takeException(), isNull);
+
+        final backdropOffstage = tester.widget<Offstage>(
+          find.descendant(
+            of: find.byKey(const ValueKey('yt_fullscreen_backdrop')),
+            matching: find.byType(Offstage),
+          ),
+        );
+        expect(backdropOffstage.offstage, isFalse);
+        expect(
+          tester.getSize(find.byKey(const ValueKey('yt_persistent_video_slot'))),
+          const Size(840, 390),
+        );
+
+        // Also verify smaller phone landscape 800x360 (where 360 * 0.42 < 180.0)
+        tester.view.physicalSize = const Size(800, 360);
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        expect(
+          tester.getSize(find.byKey(const ValueKey('yt_persistent_video_slot'))),
+          const Size(800, 360),
+        );
+      },
+    );
   });
 
   group('SmartVideoThumbnail network safety', () {
@@ -624,13 +684,13 @@ void main() {
       expect(android, isNotNull);
       expect(
         android!.bufferForPlaybackDuration,
-        const Duration(milliseconds: 500),
+        const Duration(milliseconds: 250),
       );
       expect(
         android.bufferForPlaybackAfterRebufferDuration,
-        const Duration(milliseconds: 1500),
+        const Duration(milliseconds: 1200),
       );
-      expect(android.minBufferDuration, const Duration(seconds: 6));
+      expect(android.minBufferDuration, const Duration(seconds: 5));
       expect(android.maxBufferDuration, const Duration(seconds: 15));
       expect(android.backBufferDuration, const Duration(seconds: 10));
       expect(android.prioritizeTimeOverSizeThresholds, isFalse);
@@ -647,7 +707,7 @@ void main() {
     });
 
     test(
-      'LocalRangeStreamingProxy streams full 4 MB with Content-Range while fetching bounded upstream chunks and caching initial 512 KB without 0-0 RTT',
+      'LocalRangeStreamingProxy streams full 4 MB with 64 KB probe, prefix cache hit at bytes=32-, and bounded upstream chunks',
       () async {
         await HttpOverrides.runWithHttpOverrides(() async {
           const totalSize = 4 * 1024 * 1024;
@@ -694,36 +754,37 @@ void main() {
             final proxyUri = await proxy.getProxyUri(remoteUrl);
             expect(proxyUri.host, '127.0.0.1');
 
-            final request = await client.getUrl(proxyUri);
-            request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-');
-            final response = await request.close();
-            final bytes = await response.fold<List<int>>(
+            // 1. Seek to byte 32 right after metadata probe (0..65535):
+            // must hit prefix cache for 32..65535 and start upstream at 65536!
+            final seekReq = await client.getUrl(proxyUri);
+            seekReq.headers.set(HttpHeaders.rangeHeader, 'bytes=32-');
+            final seekRes = await seekReq.close();
+            final seekBytes = await seekRes.fold<List<int>>(
               <int>[],
               (acc, chunk) => acc..addAll(chunk),
             );
 
-            // Full 4 MB payload delivered with full Content-Range for ExoPlayer
-            expect(response.statusCode, HttpStatus.partialContent);
+            expect(seekRes.statusCode, HttpStatus.partialContent);
             expect(
-              response.headers.value(HttpHeaders.contentRangeHeader),
-              'bytes 0-${totalSize - 1}/$totalSize',
+              seekRes.headers.value(HttpHeaders.contentRangeHeader),
+              'bytes 32-${totalSize - 1}/$totalSize',
             );
-            expect(bytes.length, totalSize);
-            expect(bytes, equals(payload));
+            expect(seekBytes.length, totalSize - 32);
+            expect(seekBytes, equals(payload.sublist(32)));
 
-            // Upstream never received an open-ended request or a 0-0 probe,
-            // and never fetched 0..512KB twice because _resolveMetadata cached it
+            // Upstream never received an open-ended request, and after the 64 KB probe (0..65535),
+            // there was ZERO upstream request starting inside 1..65535 (prefix cache hit!).
             expect(upstreamRanges, isNotEmpty);
             expect(upstreamRanges.every((r) => !r.openEnded), isTrue);
             expect(
               upstreamRanges.first.end - upstreamRanges.first.start + 1,
-              LocalRangeStreamingProxy.firstChunkBytes,
+              LocalRangeStreamingProxy.metadataProbeBytes,
             );
             expect(
               upstreamRanges
-                  .where((r) => r.start == 0)
-                  .length,
-              1,
+                  .skip(1)
+                  .any((r) => r.start < LocalRangeStreamingProxy.metadataProbeBytes),
+              isFalse,
             );
             for (final r in upstreamRanges.skip(1)) {
               expect(
@@ -735,6 +796,149 @@ void main() {
             await proxy.cancelStream(remoteUrl);
           } finally {
             client.close(force: true);
+            await proxy.resetForTesting();
+            await upstream.close(force: true);
+          }
+        }, _RealHttpOverrides());
+      },
+    );
+
+    test(
+      'LocalRangeStreamingProxy delivers pass-through bytes before upstream finishes the chunk and aborts on client socket close',
+      () async {
+        await HttpOverrides.runWithHttpOverrides(() async {
+          const totalSize = 2 * 1024 * 1024;
+          final payload = Uint8List.fromList(
+            List<int>.generate(totalSize, (i) => (i * 13) & 0xff),
+          );
+          final releaseRestOfChunk = Completer<void>();
+          final upstreamChunkAborted = Completer<void>();
+          int upstreamCount = 0;
+
+          final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+          upstream.listen((HttpRequest req) async {
+            upstreamCount++;
+            final rangeHeader = req.headers.value(HttpHeaders.rangeHeader);
+            if (rangeHeader != null && rangeHeader.startsWith('bytes=')) {
+              final parts = rangeHeader.substring(6).split('-');
+              final start = int.parse(parts[0]);
+              final end =
+                  parts.length > 1 && parts[1].isNotEmpty
+                      ? int.parse(parts[1]).clamp(start, totalSize - 1)
+                      : totalSize - 1;
+              req.response.statusCode = HttpStatus.partialContent;
+              req.response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+              req.response.headers.set(
+                HttpHeaders.contentRangeHeader,
+                'bytes $start-$end/$totalSize',
+              );
+              req.response.contentLength = end - start + 1;
+              req.response.bufferOutput = false;
+
+              if (start == 0) {
+                // Metadata 64 KB probe returns immediately
+                req.response.add(payload.sublist(start, end + 1));
+                await req.response.close();
+              } else {
+                // Use detached socket so upstream immediately sees proxy-initiated abort even while paused
+                req.response.headers.set(HttpHeaders.connectionHeader, 'close');
+                final upstreamSock = await req.response.detachSocket(
+                  writeHeaders: true,
+                );
+                upstreamSock.listen(
+                  (_) {},
+                  onDone: () {
+                    if (!upstreamChunkAborted.isCompleted) {
+                      upstreamChunkAborted.complete();
+                    }
+                  },
+                  onError: (_) {
+                    if (!upstreamChunkAborted.isCompleted) {
+                      upstreamChunkAborted.complete();
+                    }
+                  },
+                );
+
+                // Send first 32 KB immediately and flush, then wait for gate!
+                final firstPieceEnd = min(end + 1, start + 32 * 1024);
+                upstreamSock.add(payload.sublist(start, firstPieceEnd));
+                await upstreamSock.flush();
+                await releaseRestOfChunk.future.timeout(
+                  const Duration(seconds: 3),
+                  onTimeout: () {},
+                );
+                try {
+                  upstreamSock.destroy();
+                } catch (_) {}
+              }
+            }
+          });
+
+          final proxy = LocalRangeStreamingProxy();
+          await proxy.resetForTesting();
+          Socket? rawClientSock;
+
+          try {
+            final remoteUrl = 'http://127.0.0.1:${upstream.port}/passthrough.mp4';
+            final proxyUri = await proxy.getProxyUri(remoteUrl);
+
+            rawClientSock = await Socket.connect('127.0.0.1', proxyUri.port);
+            rawClientSock.write(
+              'GET ${proxyUri.path}?${proxyUri.query} HTTP/1.1\r\n'
+              'Host: 127.0.0.1:${proxyUri.port}\r\n'
+              'Range: bytes=0-\r\n'
+              'Connection: close\r\n\r\n',
+            );
+            await rawClientSock.flush();
+
+            // Must receive metadata 64 KB + first 32 KB network packet BEFORE releaseRestOfChunk completes!
+            int bodyReceived = 0;
+            bool headersParsed = false;
+            final headerBuf = <int>[];
+            final gotPassThroughBytes = Completer<void>();
+            rawClientSock.listen(
+              (chunk) {
+                if (!headersParsed) {
+                  headerBuf.addAll(chunk);
+                  for (int i = 0; i <= headerBuf.length - 4; i++) {
+                    if (headerBuf[i] == 13 &&
+                        headerBuf[i + 1] == 10 &&
+                        headerBuf[i + 2] == 13 &&
+                        headerBuf[i + 3] == 10) {
+                      headersParsed = true;
+                      bodyReceived += headerBuf.length - (i + 4);
+                      break;
+                    }
+                  }
+                } else {
+                  bodyReceived += chunk.length;
+                }
+                if (headersParsed &&
+                    bodyReceived >=
+                        LocalRangeStreamingProxy.metadataProbeBytes +
+                            32 * 1024 &&
+                    !gotPassThroughBytes.isCompleted) {
+                  gotPassThroughBytes.complete();
+                }
+              },
+              onError: (_) {},
+              onDone: () {},
+            );
+
+            await gotPassThroughBytes.future.timeout(const Duration(seconds: 3));
+            expect(releaseRestOfChunk.isCompleted, isFalse);
+
+            // Real TCP disconnect on client socket while upstream is paused mid-chunk:
+            // proxy detects idle client FIN/RST via detachSocket and aborts upstream immediately!
+            rawClientSock.destroy();
+            rawClientSock = null;
+            await upstreamChunkAborted.future.timeout(const Duration(seconds: 3));
+            expect(upstreamCount, 2);
+          } finally {
+            rawClientSock?.destroy();
+            if (!releaseRestOfChunk.isCompleted) {
+              releaseRestOfChunk.complete();
+            }
             await proxy.resetForTesting();
             await upstream.close(force: true);
           }

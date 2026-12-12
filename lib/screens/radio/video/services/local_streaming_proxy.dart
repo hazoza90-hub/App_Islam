@@ -9,17 +9,18 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 
 /// بروكسي محلي على 127.0.0.1 لتقطيع بث الفيديوهات المباشرة (مثل archive.org).
-/// يمنع ExoPlayer من سحب 20–30 MB دفعة واحدة عند البداية، ويُرجع 206 Partial Content
-/// بقطع صغيرة محكومة (512 KB لأول قطعة و 1024 KB للقطع التالية) مع كاش LRU خفيف 12 MB
-/// وحلّ تحويلة 302 مرة واحدة لتسريع البداية والبحث (seek).
+/// يمنع ExoPlayer من سحب 20–30 MB دفعة واحدة عند البداية، ويمرّر الحزم الشبكية
+/// مباشرة (Pass-Through Streaming) بمجرد وصولها بقطع محكومة (256 KB ثم 512 KB)
+/// مع كاش LRU خفيف 12 MB وحلّ تحويلة 302 مرة واحدة.
 class LocalRangeStreamingProxy {
   static final LocalRangeStreamingProxy _instance =
       LocalRangeStreamingProxy._internal();
   factory LocalRangeStreamingProxy() => _instance;
   LocalRangeStreamingProxy._internal();
 
-  static const int firstChunkBytes = 512 * 1024;
-  static const int subsequentChunkBytes = 1024 * 1024;
+  static const int metadataProbeBytes = 64 * 1024;
+  static const int firstChunkBytes = 256 * 1024;
+  static const int subsequentChunkBytes = 512 * 1024;
   static const int maxCacheBytes = 12 * 1024 * 1024;
   static const int _maxRedirects = 6;
 
@@ -257,17 +258,73 @@ class LocalRangeStreamingProxy {
         HttpHeaders.contentTypeHeader,
         entry.contentType,
       );
+      // نستخدم Connection: close مع detachSocket لالتقاط إغلاق ExoPlayer للسوكيت فوراً
+      // حتى لو كان البث الشبكي متوقفاً مؤقتاً (idle FIN/RST detection).
+      req.response.headers.set(HttpHeaders.connectionHeader, 'close');
       req.response.bufferOutput = false;
 
+      final clientSocket = await req.response.detachSocket(writeHeaders: true);
+
       var clientClosed = false;
+      VoidCallback? abortCurrentUpstream;
+      void abortUpstreamNow() {
+        final fn = abortCurrentUpstream;
+        abortCurrentUpstream = null;
+        if (fn != null) {
+          try {
+            fn();
+          } catch (_) {}
+        }
+      }
+
+      late final StreamSubscription<Uint8List> sockReadSub;
+      sockReadSub = clientSocket.listen(
+        (_) {},
+        onDone: () {
+          clientClosed = true;
+          abortUpstreamNow();
+        },
+        onError: (_) {
+          clientClosed = true;
+          abortUpstreamNow();
+        },
+        cancelOnError: true,
+      );
       unawaited(
-        req.response.done.then(
-          (_) => clientClosed = true,
-          onError: (_) => clientClosed = true,
+        clientSocket.done.then(
+          (_) {
+            clientClosed = true;
+            abortUpstreamNow();
+          },
+          onError: (_) {
+            clientClosed = true;
+            abortUpstreamNow();
+          },
         ),
       );
 
       const int writeSliceBytes = 64 * 1024;
+      Future<bool> writeChunkSlices(Uint8List data) async {
+        int offset = 0;
+        while (offset < data.length) {
+          if (clientClosed || entry.cancelled || gen != entry.generation) {
+            abortUpstreamNow();
+            return false;
+          }
+          final sliceEnd = min(data.length, offset + writeSliceBytes);
+          try {
+            clientSocket.add(Uint8List.sublistView(data, offset, sliceEnd));
+            await clientSocket.flush();
+          } catch (_) {
+            clientClosed = true;
+            abortUpstreamNow();
+            return false;
+          }
+          offset = sliceEnd;
+        }
+        return true;
+      }
+
       int cursor = start;
       while (cursor <= requestedEnd &&
           !clientClosed &&
@@ -279,62 +336,57 @@ class LocalRangeStreamingProxy {
         final isBoundaryChunk =
             cursor == 0 || chunkEnd >= totalLength - subsequentChunkBytes;
 
-        Uint8List? bytes = _chunkCache.get(entry.remoteUrl, cursor, chunkEnd);
-        if (bytes == null) {
-          bytes = await _fetchUpstreamRange(
-            entry,
-            start: cursor,
-            end: chunkEnd,
-            generation: gen,
-          );
-          if (bytes == null ||
-              bytes.isEmpty ||
-              clientClosed ||
-              entry.cancelled ||
-              gen != entry.generation) {
-            break;
-          }
-          _chunkCache.put(
-            entry.remoteUrl,
-            cursor,
-            cursor + bytes.length - 1,
-            bytes,
-            pinned: isBoundaryChunk,
-          );
+        final cachedPrefix = _chunkCache.getPrefix(
+          entry.remoteUrl,
+          cursor,
+          chunkEnd,
+        );
+        if (cachedPrefix != null && cachedPrefix.isNotEmpty) {
+          final ok = await writeChunkSlices(cachedPrefix);
+          if (!ok) break;
+          cursor += cachedPrefix.length;
+          continue;
         }
 
-        int offset = 0;
-        while (offset < bytes.length &&
-            !clientClosed &&
-            !entry.cancelled &&
-            gen == entry.generation) {
-          final sliceEnd = min(bytes.length, offset + writeSliceBytes);
-          req.response.add(Uint8List.sublistView(bytes, offset, sliceEnd));
-          await req.response.flush();
-          offset = sliceEnd;
+        final streamedBytes = await _streamUpstreamRange(
+          entry,
+          start: cursor,
+          end: chunkEnd,
+          generation: gen,
+          isBoundaryChunk: isBoundaryChunk,
+          onAbortRegistered: (fn) => abortCurrentUpstream = fn,
+          onAbortCleared: () => abortCurrentUpstream = null,
+          isAborted: () =>
+              clientClosed || entry.cancelled || gen != entry.generation,
+          onData: writeChunkSlices,
+        );
+
+        if (streamedBytes <= 0 ||
+            clientClosed ||
+            entry.cancelled ||
+            gen != entry.generation) {
+          break;
         }
 
-        cursor += bytes.length;
-        if (bytes.length < expectedLen) {
+        cursor += streamedBytes;
+        if (streamedBytes < expectedLen) {
           break;
         }
       }
 
-      if (!clientClosed) {
-        if (cursor > requestedEnd) {
-          try {
-            await req.response.close();
-          } catch (_) {}
-        } else {
-          try {
-            final sock = await req.response.detachSocket(writeHeaders: false);
-            sock.destroy();
-          } catch (_) {
-            try {
-              await req.response.close();
-            } catch (_) {}
-          }
+      try {
+        await sockReadSub.cancel();
+      } catch (_) {}
+
+      if (!clientClosed && cursor > requestedEnd) {
+        try {
+          await clientSocket.flush();
+          await clientSocket.close();
+        } catch (_) {
+          clientSocket.destroy();
         }
+      } else {
+        clientSocket.destroy();
       }
     } catch (e) {
       // قد يُغلق المشغل الاتصال مبكراً أثناء التمرير أو الـ seek — نتجاهله بهدوء
@@ -367,7 +419,7 @@ class LocalRangeStreamingProxy {
         });
         upstreamReq.headers.set(
           HttpHeaders.rangeHeader,
-          'bytes=0-${firstChunkBytes - 1}',
+          'bytes=0-${metadataProbeBytes - 1}',
         );
         entry.activeRequests.add(upstreamReq);
 
@@ -403,7 +455,7 @@ class LocalRangeStreamingProxy {
                 return;
               }
               builder.add(chunk);
-              if (builder.length >= firstChunkBytes) {
+              if (builder.length >= metadataProbeBytes) {
                 break;
               }
             }
@@ -411,8 +463,8 @@ class LocalRangeStreamingProxy {
 
             final rawBytes = builder.takeBytes();
             final cachedBytes =
-                rawBytes.length > firstChunkBytes
-                    ? Uint8List.sublistView(rawBytes, 0, firstChunkBytes)
+                rawBytes.length > metadataProbeBytes
+                    ? Uint8List.sublistView(rawBytes, 0, metadataProbeBytes)
                     : rawBytes;
 
             entry.resolvedUri = currentUri;
@@ -463,17 +515,32 @@ class LocalRangeStreamingProxy {
     }
   }
 
-  Future<Uint8List?> _fetchUpstreamRange(
+  Future<int> _streamUpstreamRange(
     _ProxyStreamEntry entry, {
     required int start,
     required int end,
     required int generation,
+    required bool isBoundaryChunk,
+    required void Function(VoidCallback abortFn) onAbortRegistered,
+    required VoidCallback onAbortCleared,
+    required bool Function() isAborted,
+    required Future<bool> Function(Uint8List chunk) onData,
   }) async {
     Uri currentUri = entry.resolvedUri ?? Uri.parse(entry.remoteUrl);
 
     for (int hop = 0; hop <= _maxRedirects; hop++) {
-      if (entry.cancelled || generation != entry.generation) return null;
+      if (isAborted()) return 0;
       HttpClientRequest? upstreamReq;
+      StreamSubscription<List<int>>? upstreamSub;
+      final completer = Completer<int>();
+      int written = 0;
+
+      void finish(int value) {
+        if (!completer.isCompleted) {
+          completer.complete(value);
+        }
+      }
+
       try {
         upstreamReq = await _httpClient.openUrl('GET', currentUri);
         upstreamReq.followRedirects = false;
@@ -482,15 +549,29 @@ class LocalRangeStreamingProxy {
         });
         upstreamReq.headers.set(HttpHeaders.rangeHeader, 'bytes=$start-$end');
         entry.activeRequests.add(upstreamReq);
+        onAbortRegistered(() {
+          unawaited(upstreamSub?.cancel() ?? Future<void>.value());
+          try {
+            upstreamReq?.abort();
+          } catch (_) {}
+          finish(written);
+        });
 
         final response = await upstreamReq.close().timeout(
           const Duration(seconds: 25),
         );
 
+        if (isAborted()) {
+          try {
+            upstreamReq.abort();
+          } catch (_) {}
+          return 0;
+        }
+
         if (_isRedirect(response.statusCode)) {
           await response.drain<void>().catchError((_) {});
           final loc = response.headers.value(HttpHeaders.locationHeader);
-          if (loc == null || loc.isEmpty) return null;
+          if (loc == null || loc.isEmpty) return 0;
           currentUri = currentUri.resolve(loc);
           entry.resolvedUri = currentUri;
           continue;
@@ -499,37 +580,102 @@ class LocalRangeStreamingProxy {
         if (response.statusCode != HttpStatus.partialContent &&
             !(start == 0 && response.statusCode == HttpStatus.ok)) {
           await response.drain<void>().catchError((_) {});
-          return null;
+          return 0;
         }
 
         final builder = BytesBuilder(copy: false);
         final expectedMax = end - start + 1;
-        await for (final chunk in response) {
-          if (entry.cancelled || generation != entry.generation) {
-            return null;
-          }
-          builder.add(chunk);
-          if (builder.length >= expectedMax) {
-            break;
-          }
-        }
-        final result = builder.takeBytes();
-        if (result.length > expectedMax) {
-          return Uint8List.sublistView(result, 0, expectedMax);
-        }
-        return result;
+
+        upstreamSub = response.listen(
+          (rawChunk) async {
+            if (completer.isCompleted || isAborted()) {
+              unawaited(upstreamSub?.cancel() ?? Future<void>.value());
+              try {
+                upstreamReq?.abort();
+              } catch (_) {}
+              finish(written);
+              return;
+            }
+            upstreamSub?.pause();
+            final remaining = expectedMax - builder.length;
+            if (remaining <= 0) {
+              unawaited(upstreamSub?.cancel() ?? Future<void>.value());
+              finish(written);
+              return;
+            }
+
+            final rawBytes =
+                rawChunk is Uint8List
+                    ? rawChunk
+                    : Uint8List.fromList(rawChunk);
+            final chunkBytes =
+                rawBytes.length > remaining
+                    ? Uint8List.sublistView(rawBytes, 0, remaining)
+                    : rawBytes;
+
+            if (chunkBytes.isNotEmpty) {
+              builder.add(chunkBytes);
+              final ok = await onData(chunkBytes);
+              if (!ok || isAborted()) {
+                unawaited(upstreamSub?.cancel() ?? Future<void>.value());
+                try {
+                  upstreamReq?.abort();
+                } catch (_) {}
+                finish(written);
+                return;
+              }
+              written += chunkBytes.length;
+            }
+
+            if (builder.length >= expectedMax) {
+              unawaited(upstreamSub?.cancel() ?? Future<void>.value());
+              final cached = builder.takeBytes();
+              if (cached.isNotEmpty && !isAborted()) {
+                _chunkCache.put(
+                  entry.remoteUrl,
+                  start,
+                  start + cached.length - 1,
+                  cached,
+                  pinned: isBoundaryChunk,
+                );
+              }
+              finish(written);
+              return;
+            }
+
+            upstreamSub?.resume();
+          },
+          onDone: () {
+            final cached = builder.takeBytes();
+            if (cached.isNotEmpty && !isAborted() && written > 0) {
+              _chunkCache.put(
+                entry.remoteUrl,
+                start,
+                start + cached.length - 1,
+                cached,
+                pinned: isBoundaryChunk,
+              );
+            }
+            finish(written);
+          },
+          onError: (_) => finish(written),
+          cancelOnError: true,
+        );
+
+        return await completer.future;
       } catch (e) {
-        if (!entry.cancelled) {
-          debugPrint('⚠️ LocalRangeStreamingProxy fetch range $start-$end: $e');
+        if (!isAborted()) {
+          debugPrint('⚠️ LocalRangeStreamingProxy stream range $start-$end: $e');
         }
-        return null;
+        return 0;
       } finally {
+        onAbortCleared();
         if (upstreamReq != null) {
           entry.activeRequests.remove(upstreamReq);
         }
       }
     }
-    return null;
+    return 0;
   }
 
   static bool _isRedirect(int status) =>
@@ -630,31 +776,37 @@ class _ChunkLruCache {
 
   String _key(String url, int start, int end) => '$url|$start-$end';
 
-  Uint8List? get(String url, int start, int end) {
-    final exactKey = _key(url, start, end);
+  /// يعيد أي جزء مخزّن يبدأ من [start] (أو يغطيه) حتى [min(cached.end, maxEnd)]
+  /// حتى لا يُعاد تحميل البايتات المكيشة عند عودة المشغل لبايت داخلي مثل 32.
+  Uint8List? getPrefix(String url, int start, int maxEnd) {
+    if (maxEnd < start) return null;
+    final exactKey = _key(url, start, maxEnd);
     final exact = _entries.remove(exactKey);
     if (exact != null) {
       _entries[exactKey] = exact;
       return exact.bytes;
     }
 
-    // فحص إذا كان هناك جزء مخزّن يغطي النطاق المطلوب
-    String? coveringKey;
-    _CachedChunk? covering;
+    String? bestKey;
+    _CachedChunk? best;
+    int bestEnd = -1;
     for (final entry in _entries.entries) {
       final c = entry.value;
-      if (c.url == url && c.start <= start && c.end >= end) {
-        coveringKey = entry.key;
-        covering = c;
-        break;
+      if (c.url == url && c.start <= start && c.end >= start) {
+        final candidateEnd = min(c.end, maxEnd);
+        if (candidateEnd > bestEnd) {
+          bestEnd = candidateEnd;
+          bestKey = entry.key;
+          best = c;
+        }
       }
     }
-    if (covering != null && coveringKey != null) {
-      _entries.remove(coveringKey);
-      _entries[coveringKey] = covering;
-      final offset = start - covering.start;
-      final len = end - start + 1;
-      return Uint8List.sublistView(covering.bytes, offset, offset + len);
+    if (best != null && bestKey != null && bestEnd >= start) {
+      _entries.remove(bestKey);
+      _entries[bestKey] = best;
+      final offset = start - best.start;
+      final len = bestEnd - start + 1;
+      return Uint8List.sublistView(best.bytes, offset, offset + len);
     }
     return null;
   }
