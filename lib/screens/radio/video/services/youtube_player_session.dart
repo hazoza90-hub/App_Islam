@@ -69,6 +69,7 @@ class YouTubePlayerSession extends ChangeNotifier {
   Timer? _readyTimeoutTimer;
   Timer? _resizeTimer120;
   Timer? _resizeTimer350;
+  Timer? _resizeTimer650;
   int? _pendingTimeoutGeneration;
   String? _pendingTimeoutVideoId;
   bool _pendingTimeoutAllowHtmlFallback = false;
@@ -786,9 +787,26 @@ class YouTubePlayerSession extends ChangeNotifier {
     }
 
     final ctrl = _ensureController();
+    final html = _buildPlayerHtml(videoId);
+
+    unawaited(
+      ctrl.loadHtmlString(html, baseUrl: 'https://www.youtube-nocookie.com'),
+    );
+
+    _startReadyTimeout(
+      generation: gen,
+      videoId: videoId,
+      allowHtmlFallback: false,
+    );
+  }
+
+  @visibleForTesting
+  String buildPlayerHtmlForTest(String videoId) => _buildPlayerHtml(videoId);
+
+  String _buildPlayerHtml(String videoId) {
     final safeId = jsonEncode(videoId);
     final safeQuality = jsonEncode(_selectedQuality);
-    final html = '''
+    return '''
 <!DOCTYPE html>
 <html>
 <head>
@@ -832,12 +850,25 @@ class YouTubePlayerSession extends ChangeNotifier {
 
     window.ytResize = function() {
       try {
+        if (window.innerWidth === 0 || window.innerHeight === 0) return;
         window.dispatchEvent(new Event('resize'));
         if (player && player.setSize) {
           player.setSize(window.innerWidth, window.innerHeight);
         }
       } catch (e) {}
     };
+
+    window.addEventListener('resize', function() {
+      window.ytResize();
+    });
+    if (typeof ResizeObserver !== 'undefined') {
+      try {
+        var ro = new ResizeObserver(function() {
+          window.ytResize();
+        });
+        ro.observe(document.documentElement);
+      } catch (e) {}
+    }
 
     window.ytSetQuality = function(q) {
       preferredQuality = q || 'auto';
@@ -936,16 +967,6 @@ class YouTubePlayerSession extends ChangeNotifier {
 </body>
 </html>
 ''';
-
-    unawaited(
-      ctrl.loadHtmlString(html, baseUrl: 'https://www.youtube-nocookie.com'),
-    );
-
-    _startReadyTimeout(
-      generation: gen,
-      videoId: videoId,
-      allowHtmlFallback: false,
-    );
   }
 
   void _handleBridgeMessage(JavaScriptMessage msg) {
@@ -1021,6 +1042,8 @@ class YouTubePlayerSession extends ChangeNotifier {
     _resizeTimer120 = null;
     _resizeTimer350?.cancel();
     _resizeTimer350 = null;
+    _resizeTimer650?.cancel();
+    _resizeTimer650 = null;
   }
 
   void _scheduleWebViewResize() {
@@ -1030,6 +1053,9 @@ class YouTubePlayerSession extends ChangeNotifier {
       _runJs('window.ytResize && window.ytResize();');
     });
     _resizeTimer350 = Timer(const Duration(milliseconds: 350), () {
+      _runJs('window.ytResize && window.ytResize();');
+    });
+    _resizeTimer650 = Timer(const Duration(milliseconds: 650), () {
       _runJs('window.ytResize && window.ytResize();');
     });
   }

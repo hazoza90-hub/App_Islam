@@ -256,8 +256,7 @@ class RadioIntillegence extends ChangeNotifier {
       );
 
       _isLoading = false;
-      _isBuffering = false;
-      _isPlaying = true;
+      _isBuffering = true;
 
       if (RadioStationsData.byId(station.id) != null) {
         _addToRecentlyPlayed(station.id);

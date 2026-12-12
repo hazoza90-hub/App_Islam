@@ -8,6 +8,8 @@ import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+// ignore: depend_on_referenced_packages
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../../models/recitation_models.dart';
 import '../../widgets/cached_image_widget.dart';
@@ -506,7 +508,7 @@ class _YouTubeOverlayContentState extends State<_YouTubeOverlayContent> {
               if (ctrl != null && !session.hasError)
                 IgnorePointer(
                   ignoring: true,
-                  child: WebViewWidget(key: session.webViewKey, controller: ctrl),
+                  child: _buildPlatformWebView(session, ctrl),
                 ),
 
               if (session.isMinimized)
@@ -696,8 +698,8 @@ class _YouTubeOverlayContentState extends State<_YouTubeOverlayContent> {
 
           // زر التكبير في الزاوية العلوية البادئة
           PositionedDirectional(
-            top: 6,
-            start: 6,
+            top: 2,
+            start: 2,
             child: _PipCornerButton(
               icon: Icons.open_in_full_rounded,
               onTap: session.expand,
@@ -706,8 +708,8 @@ class _YouTubeOverlayContentState extends State<_YouTubeOverlayContent> {
 
           // زر الإغلاق ✕ في الزاوية العلوية المقابلة
           PositionedDirectional(
-            top: 6,
-            end: 6,
+            top: 2,
+            end: 2,
             child: _PipCornerButton(
               icon: Icons.close_rounded,
               onTap: () => unawaited(session.close()),
@@ -1816,6 +1818,23 @@ class _YouTubeOverlayContentState extends State<_YouTubeOverlayContent> {
       ),
     );
   }
+
+  Widget _buildPlatformWebView(
+    YouTubePlayerSession session,
+    WebViewController ctrl,
+  ) {
+    final platformCtrl = ctrl.platform;
+    if (platformCtrl is AndroidWebViewController) {
+      return WebViewWidget.fromPlatformCreationParams(
+        key: session.webViewKey,
+        params: AndroidWebViewWidgetCreationParams(
+          controller: platformCtrl,
+          displayWithHybridComposition: true,
+        ),
+      );
+    }
+    return WebViewWidget(key: session.webViewKey, controller: ctrl);
+  }
 }
 
 class _PipCornerButton extends StatelessWidget {
@@ -1830,18 +1849,25 @@ class _PipCornerButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onTap: onTap,
-      child: Container(
-        width: 26,
-        height: 26,
-        decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.58),
-          shape: BoxShape.circle,
-        ),
-        child: Icon(
-          icon,
-          color: Colors.white,
-          size: 16,
+      child: SizedBox(
+        width: 36,
+        height: 36,
+        child: Center(
+          child: Container(
+            width: 26,
+            height: 26,
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.58),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              icon,
+              color: Colors.white,
+              size: 16,
+            ),
+          ),
         ),
       ),
     );

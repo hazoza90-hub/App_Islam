@@ -235,8 +235,7 @@ class OnlineSurahService extends ChangeNotifier {
       );
 
       _isLoading = false;
-      _isBuffering = false;
-      _isPlaying = true;
+      _isBuffering = true;
       _safeNotify();
     } catch (e) {
       if (requestId != _playRequestId) return;

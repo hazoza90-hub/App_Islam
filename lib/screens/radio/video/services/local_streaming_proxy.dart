@@ -167,7 +167,12 @@ class LocalRangeStreamingProxy {
         return;
       }
 
-      entry.cancelled = false;
+      if (entry.cancelled) {
+        req.response.statusCode = HttpStatus.serviceUnavailable;
+        await req.response.close();
+        return;
+      }
+
       final gen = entry.generation;
 
       await _ensureMetadata(entry);
@@ -187,8 +192,11 @@ class LocalRangeStreamingProxy {
         return;
       }
 
-      if (req.method == 'HEAD' &&
-          req.headers.value(HttpHeaders.rangeHeader) == null) {
+      final rangeHeader = req.headers.value(HttpHeaders.rangeHeader);
+      final hasRangeHeader =
+          rangeHeader != null && rangeHeader.trim().isNotEmpty;
+
+      if (req.method == 'HEAD' && !hasRangeHeader) {
         req.response.statusCode = HttpStatus.ok;
         req.response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
         req.response.headers.contentLength = totalLength;
@@ -200,7 +208,6 @@ class LocalRangeStreamingProxy {
         return;
       }
 
-      final rangeHeader = req.headers.value(HttpHeaders.rangeHeader);
       final parsed = _parseRangeHeader(rangeHeader, totalLength);
       if (parsed == null) {
         req.response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
@@ -213,21 +220,20 @@ class LocalRangeStreamingProxy {
       }
 
       final start = parsed.start;
-      final maxChunk = start == 0 ? firstChunkBytes : subsequentChunkBytes;
-      int end = min(totalLength - 1, start + maxChunk - 1);
-      if (parsed.end != null && parsed.end! >= start) {
-        end = min(end, parsed.end!);
-      }
-      final expectedLen = end - start + 1;
+      final requestedEnd =
+          (parsed.end != null && parsed.end! >= start)
+              ? min(totalLength - 1, parsed.end!)
+              : (totalLength - 1);
+      final responseLength = requestedEnd - start + 1;
 
       if (req.method == 'HEAD') {
         req.response.statusCode = HttpStatus.partialContent;
         req.response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
         req.response.headers.set(
           HttpHeaders.contentRangeHeader,
-          'bytes $start-$end/$totalLength',
+          'bytes $start-$requestedEnd/$totalLength',
         );
-        req.response.headers.contentLength = expectedLen;
+        req.response.headers.contentLength = responseLength;
         req.response.headers.set(
           HttpHeaders.contentTypeHeader,
           entry.contentType,
@@ -236,46 +242,100 @@ class LocalRangeStreamingProxy {
         return;
       }
 
-      final isBoundaryChunk =
-          start == 0 || end >= totalLength - subsequentChunkBytes;
-      Uint8List? bytes = _chunkCache.get(entry.remoteUrl, start, end);
-      if (bytes == null) {
-        bytes = await _fetchUpstreamRange(
-          entry,
-          start: start,
-          end: end,
-          generation: gen,
+      if (hasRangeHeader) {
+        req.response.statusCode = HttpStatus.partialContent;
+        req.response.headers.set(
+          HttpHeaders.contentRangeHeader,
+          'bytes $start-$requestedEnd/$totalLength',
         );
-        if (bytes == null || entry.cancelled || gen != entry.generation) {
-          req.response.statusCode = HttpStatus.serviceUnavailable;
-          await req.response.close();
-          return;
-        }
-        if (bytes.length == expectedLen) {
-          _chunkCache.put(
-            entry.remoteUrl,
-            start,
-            end,
-            bytes,
-            pinned: isBoundaryChunk,
-          );
-        }
+      } else {
+        req.response.statusCode = HttpStatus.ok;
       }
-
-      final actualEnd = start + bytes.length - 1;
-      req.response.statusCode = HttpStatus.partialContent;
       req.response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
-      req.response.headers.set(
-        HttpHeaders.contentRangeHeader,
-        'bytes $start-$actualEnd/$totalLength',
-      );
-      req.response.headers.contentLength = bytes.length;
+      req.response.headers.contentLength = responseLength;
       req.response.headers.set(
         HttpHeaders.contentTypeHeader,
         entry.contentType,
       );
-      req.response.add(bytes);
-      await req.response.close();
+      req.response.bufferOutput = false;
+
+      var clientClosed = false;
+      unawaited(
+        req.response.done.then(
+          (_) => clientClosed = true,
+          onError: (_) => clientClosed = true,
+        ),
+      );
+
+      const int writeSliceBytes = 64 * 1024;
+      int cursor = start;
+      while (cursor <= requestedEnd &&
+          !clientClosed &&
+          !entry.cancelled &&
+          gen == entry.generation) {
+        final chunkSize = cursor == 0 ? firstChunkBytes : subsequentChunkBytes;
+        final chunkEnd = min(requestedEnd, cursor + chunkSize - 1);
+        final expectedLen = chunkEnd - cursor + 1;
+        final isBoundaryChunk =
+            cursor == 0 || chunkEnd >= totalLength - subsequentChunkBytes;
+
+        Uint8List? bytes = _chunkCache.get(entry.remoteUrl, cursor, chunkEnd);
+        if (bytes == null) {
+          bytes = await _fetchUpstreamRange(
+            entry,
+            start: cursor,
+            end: chunkEnd,
+            generation: gen,
+          );
+          if (bytes == null ||
+              bytes.isEmpty ||
+              clientClosed ||
+              entry.cancelled ||
+              gen != entry.generation) {
+            break;
+          }
+          _chunkCache.put(
+            entry.remoteUrl,
+            cursor,
+            cursor + bytes.length - 1,
+            bytes,
+            pinned: isBoundaryChunk,
+          );
+        }
+
+        int offset = 0;
+        while (offset < bytes.length &&
+            !clientClosed &&
+            !entry.cancelled &&
+            gen == entry.generation) {
+          final sliceEnd = min(bytes.length, offset + writeSliceBytes);
+          req.response.add(Uint8List.sublistView(bytes, offset, sliceEnd));
+          await req.response.flush();
+          offset = sliceEnd;
+        }
+
+        cursor += bytes.length;
+        if (bytes.length < expectedLen) {
+          break;
+        }
+      }
+
+      if (!clientClosed) {
+        if (cursor > requestedEnd) {
+          try {
+            await req.response.close();
+          } catch (_) {}
+        } else {
+          try {
+            final sock = await req.response.detachSocket(writeHeaders: false);
+            sock.destroy();
+          } catch (_) {
+            try {
+              await req.response.close();
+            } catch (_) {}
+          }
+        }
+      }
     } catch (e) {
       // قد يُغلق المشغل الاتصال مبكراً أثناء التمرير أو الـ seek — نتجاهله بهدوء
       try {
@@ -305,11 +365,14 @@ class LocalRangeStreamingProxy {
         entry.headers.forEach((k, v) {
           upstreamReq!.headers.set(k, v);
         });
-        upstreamReq.headers.set(HttpHeaders.rangeHeader, 'bytes=0-0');
+        upstreamReq.headers.set(
+          HttpHeaders.rangeHeader,
+          'bytes=0-${firstChunkBytes - 1}',
+        );
         entry.activeRequests.add(upstreamReq);
 
         final response = await upstreamReq.close().timeout(
-          const Duration(seconds: 15),
+          const Duration(seconds: 20),
         );
 
         if (_isRedirect(response.statusCode)) {
@@ -326,25 +389,55 @@ class LocalRangeStreamingProxy {
         }
 
         if (response.statusCode == HttpStatus.partialContent) {
-          await response.drain<void>().catchError((_) {});
           final contentRange = response.headers.value(
             HttpHeaders.contentRangeHeader,
           );
           final parsedTotal = _parseTotalFromContentRange(contentRange);
           if (parsedTotal != null && parsedTotal > 0) {
+            final builder = BytesBuilder(copy: false);
+            await for (final chunk in response) {
+              if (entry.cancelled) {
+                try {
+                  upstreamReq.abort();
+                } catch (_) {}
+                return;
+              }
+              builder.add(chunk);
+              if (builder.length >= firstChunkBytes) {
+                break;
+              }
+            }
+            if (entry.cancelled) return;
+
+            final rawBytes = builder.takeBytes();
+            final cachedBytes =
+                rawBytes.length > firstChunkBytes
+                    ? Uint8List.sublistView(rawBytes, 0, firstChunkBytes)
+                    : rawBytes;
+
             entry.resolvedUri = currentUri;
             entry.totalLength = parsedTotal;
             entry.supportsRange = true;
             entry.metadataResolved = true;
+            if (cachedBytes.isNotEmpty) {
+              _chunkCache.put(
+                entry.remoteUrl,
+                0,
+                cachedBytes.length - 1,
+                cachedBytes,
+                pinned: true,
+              );
+            }
             return;
           }
         }
 
-        // الخادم لم يدعم 206 Range: نوقف الاستجابة فوراً ونفعّل fallback مباشر
+        // الخادم لم يدعم 206 Range (مثل 200 OK): ندمّر السوكيت فوراً ونفعّل fallback مباشر
         try {
           final sock = await response.detachSocket();
           sock.destroy();
         } catch (_) {}
+        if (entry.cancelled) return;
         entry.resolvedUri = currentUri;
         entry.supportsRange = false;
         entry.totalLength =
@@ -352,6 +445,7 @@ class LocalRangeStreamingProxy {
         entry.metadataResolved = true;
         return;
       } catch (e) {
+        if (entry.cancelled) return;
         debugPrint('⚠️ LocalRangeStreamingProxy metadata resolve: $e');
         entry.supportsRange = false;
         entry.metadataResolved = true;
@@ -363,8 +457,10 @@ class LocalRangeStreamingProxy {
       }
     }
 
-    entry.supportsRange = false;
-    entry.metadataResolved = true;
+    if (!entry.cancelled) {
+      entry.supportsRange = false;
+      entry.metadataResolved = true;
+    }
   }
 
   Future<Uint8List?> _fetchUpstreamRange(
