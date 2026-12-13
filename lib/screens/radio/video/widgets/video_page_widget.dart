@@ -6,15 +6,15 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:provider/provider.dart';
-import 'package:video_player/video_player.dart';
 import '../../data/recitation_categories_data.dart';
+import '../services/smart_video_controller.dart';
 import '../services/video_download_service.dart';
 import '../services/video_size_service.dart';
 
 class VideoPageWidget extends StatefulWidget {
   final RecitationSubItem item;
   final Color primary;
-  final VideoPlayerController? controller;
+  final SmartVideoController? controller;
   final bool isInitialized;
   final bool isActive;
   final bool showSwipeHint;
@@ -244,6 +244,7 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
     final hasError = c?.value.hasError ?? false;
     final pos = c?.value.position ?? Duration.zero;
     final dur = c?.value.duration ?? Duration.zero;
+    final bufferedEnd = c?.value.bufferedEnd ?? Duration.zero;
     final sb = MediaQuery.of(context).padding.bottom;
 
     return GestureDetector(
@@ -259,7 +260,7 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
                 child: AspectRatio(
                   aspectRatio:
                       c!.value.aspectRatio > 0 ? c.value.aspectRatio : 16 / 9,
-                  child: VideoPlayer(c),
+                  child: c.buildTextureWidget(),
                 ),
               )
             else if (hasError)
@@ -298,7 +299,7 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        _slider(c!, pos, dur),
+                        _slider(c!, pos, bufferedEnd, dur),
                         _timeRow(pos, dur, playing),
                       ],
                     ),
@@ -313,7 +314,7 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
                   onTap: _toggleCleanMode,
                 ),
               ),
-              if (!_showCleanBar) _thinBar(pos, dur),
+              if (!_showCleanBar) _thinBar(pos, bufferedEnd, dur),
             ],
 
             // â•گâ•گâ•گ Normal Mode â•گâ•گâ•گ
@@ -369,7 +370,7 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        _slider(c!, pos, dur),
+                        _slider(c!, pos, bufferedEnd, dur),
                         _timeRow(pos, dur, null),
                       ],
                     ),
@@ -379,7 +380,7 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
 
               if (widget.showBottomInfo && !_isFullscreen) _info(sb),
               if (ready) _sideActions(c!, sb),
-              if (!_showControls && ready) _thinBar(pos, dur),
+              if (!_showControls && ready) _thinBar(pos, bufferedEnd, dur),
 
               if (widget.showSwipeHint && !_isFullscreen)
                 Positioned(
@@ -413,25 +414,64 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
     );
   }
 
-  Widget _slider(VideoPlayerController c, Duration pos, Duration dur) {
-    return SliderTheme(
-      data: SliderThemeData(
-        trackHeight: 3,
-        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
-        activeTrackColor: widget.primary,
-        inactiveTrackColor: Colors.white24,
-        thumbColor: widget.primary,
-        overlayShape: SliderComponentShape.noOverlay,
-      ),
-      child: Slider(
-        value:
-            dur.inMilliseconds > 0
-                ? (pos.inMilliseconds / dur.inMilliseconds).clamp(0.0, 1.0)
-                : 0.0,
-        onChanged:
-            (v) => c.seekTo(
-              Duration(milliseconds: (v * dur.inMilliseconds).toInt()),
+  Widget _slider(
+    SmartVideoController c,
+    Duration pos,
+    Duration bufferedEnd,
+    Duration dur,
+  ) {
+    final totalMs = dur.inMilliseconds;
+    final playedRatio =
+        totalMs > 0 ? (pos.inMilliseconds / totalMs).clamp(0.0, 1.0) : 0.0;
+    final bufferedRatio =
+        totalMs > 0
+            ? (bufferedEnd.inMilliseconds / totalMs).clamp(0.0, 1.0)
+            : 0.0;
+
+    return SizedBox(
+      height: 20,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Positioned.fill(
+            child: Center(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(2),
+                child: SizedBox(
+                  height: 3,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      const ColoredBox(color: Colors.white24),
+                      FractionallySizedBox(
+                        alignment: AlignmentDirectional.centerStart,
+                        widthFactor: bufferedRatio,
+                        child: const ColoredBox(color: Colors.white54),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
+          ),
+          SliderTheme(
+            data: SliderThemeData(
+              trackHeight: 3,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+              activeTrackColor: widget.primary,
+              inactiveTrackColor: Colors.transparent,
+              thumbColor: widget.primary,
+              overlayShape: SliderComponentShape.noOverlay,
+            ),
+            child: Slider(
+              value: playedRatio,
+              onChanged:
+                  (v) => c.seekTo(
+                    Duration(milliseconds: (v * totalMs).toInt()),
+                  ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -464,19 +504,36 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
     );
   }
 
-  Widget _thinBar(Duration pos, Duration dur) {
+  Widget _thinBar(Duration pos, Duration bufferedEnd, Duration dur) {
+    final totalMs = dur.inMilliseconds;
+    final playedRatio =
+        totalMs > 0 ? (pos.inMilliseconds / totalMs).clamp(0.0, 1.0) : 0.0;
+    final bufferedRatio =
+        totalMs > 0
+            ? (bufferedEnd.inMilliseconds / totalMs).clamp(0.0, 1.0)
+            : 0.0;
     return Positioned(
       bottom: 0,
       left: 0,
       right: 0,
-      child: LinearProgressIndicator(
-        value:
-            dur.inMilliseconds > 0
-                ? (pos.inMilliseconds / dur.inMilliseconds).clamp(0.0, 1.0)
-                : 0.0,
-        backgroundColor: Colors.white12,
-        valueColor: AlwaysStoppedAnimation(widget.primary),
-        minHeight: 2.5,
+      child: SizedBox(
+        height: 2.5,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            const ColoredBox(color: Colors.white12),
+            FractionallySizedBox(
+              alignment: AlignmentDirectional.centerStart,
+              widthFactor: bufferedRatio,
+              child: const ColoredBox(color: Colors.white38),
+            ),
+            FractionallySizedBox(
+              alignment: AlignmentDirectional.centerStart,
+              widthFactor: playedRatio,
+              child: ColoredBox(color: widget.primary),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -519,7 +576,7 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
     );
   }
 
-  Widget _sideActions(VideoPlayerController c, double sb) {
+  Widget _sideActions(SmartVideoController c, double sb) {
     final s = _sideBtnSize();
     final vid = VideoDownloadService.videoIdFromUrl(widget.item.videoUrl ?? '');
 

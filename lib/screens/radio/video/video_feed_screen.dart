@@ -177,7 +177,7 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       }
     } catch (e) {
       debugPrint('⚠️ VideoFeed init error [$index]: $e');
-      if (mounted && seq == _pageChangeSeq) {
+      if (mounted && seq == _pageChangeSeq && _currentIndex == index) {
         _failedIndexes.add(index);
         setState(() {});
       }
@@ -241,6 +241,15 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
     try {
       await _saveAndPauseControllersForItem(oldItem);
       if (seq != _pageChangeSeq || !mounted) return;
+
+      // تخلص من أي فيديو شبكي سابق فوراً حتى ينخفض استهلاك الشبكة للصفر عند الانتقال
+      final oldUrl = oldItem.videoUrl ?? '';
+      final newUrl = _directVideos[index].videoUrl ?? '';
+      if (oldUrl.isNotEmpty &&
+          oldUrl != newUrl &&
+          VideoCacheManager.isNetworkUrl(oldUrl)) {
+        _cacheManager.disposeUrl(oldUrl);
+      }
 
       _currentIndex = index;
       _recordWatch(index);

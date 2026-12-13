@@ -4,7 +4,10 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:video_player/video_player.dart';
+import 'smart_video_controller.dart';
+
+typedef SmartVideoControllerFactory =
+    SmartVideoController Function(String url, bool isNetwork);
 
 class VideoCacheManager {
   static final VideoCacheManager _instance = VideoCacheManager._internal();
@@ -15,18 +18,50 @@ class VideoCacheManager {
   static const Duration networkInitTimeout = Duration(seconds: 35);
   static const Duration localInitTimeout = Duration(seconds: 20);
 
-  final Map<String, VideoPlayerController> _cache = {};
+  final Map<String, SmartVideoController> _cache = {};
+  final Map<String, SmartVideoController> _inFlightControllers = {};
   final Set<String> _initializedUrls = {};
   final Set<String> _initializing = {};
   final Map<String, Completer<void>> _initCompleters = {};
   final List<String> _accessOrder = [];
 
-  VideoPlayerController? getController(String url) => _cache[url];
+  // رموز إلغاء لمنع أي محاولة إعادة (zombie retry) في الخلفية بعد disposeAll/disposeUrl
+  int _globalGeneration = 0;
+  final Map<String, int> _urlGenerations = {};
+
+  SmartVideoControllerFactory? _controllerFactoryForTest;
+  Duration _retryDelay = const Duration(milliseconds: 500);
+
+  @visibleForTesting
+  void configureForTest({
+    SmartVideoControllerFactory? controllerFactory,
+    Duration? retryDelay,
+  }) {
+    _controllerFactoryForTest = controllerFactory;
+    if (retryDelay != null) {
+      _retryDelay = retryDelay;
+    }
+  }
+
+  @visibleForTesting
+  void resetForTesting() {
+    disposeAll();
+    _controllerFactoryForTest = null;
+    _retryDelay = const Duration(milliseconds: 500);
+    _urlGenerations.clear();
+  }
+
+  SmartVideoController? getController(String url) => _cache[url];
 
   bool isInitialized(String url) => _initializedUrls.contains(url);
 
   static bool isNetworkUrl(String url) =>
       url.startsWith('http://') || url.startsWith('https://');
+
+  bool _isCancelled(String url, int capturedGlobal, int capturedUrlGen) {
+    return capturedGlobal != _globalGeneration ||
+        (_urlGenerations[url] ?? 0) != capturedUrlGen;
+  }
 
   void _touchUrl(String url) {
     _accessOrder.remove(url);
@@ -38,7 +73,7 @@ class VideoCacheManager {
       final oldest = _accessOrder.removeAt(0);
       if (_cache.containsKey(oldest)) {
         try {
-          _cache[oldest]!.dispose();
+          unawaited(_cache[oldest]!.dispose());
         } catch (_) {}
         _cache.remove(oldest);
         _initializedUrls.remove(oldest);
@@ -47,13 +82,17 @@ class VideoCacheManager {
     }
   }
 
-  /// يضمن عدم بقاء أكثر من VideoPlayerController شبكي واحد مفتوحاً في نفس اللحظة.
+  /// يضمن عدم بقاء أكثر من SmartVideoController شبكي واحد مفتوحاً في نفس اللحظة،
+  /// ويلغي فوراً أي تهيئة شبكية معلّقة لغير [exceptUrl].
   void disposeNetworkControllers({String? exceptUrl}) {
+    _globalGeneration++;
+
     final keysToRemove = _cache.keys
         .where((key) => isNetworkUrl(key) && key != exceptUrl)
         .toList(growable: false);
 
     for (final key in keysToRemove) {
+      _urlGenerations[key] = (_urlGenerations[key] ?? 0) + 1;
       final controller = _cache.remove(key);
       _initializedUrls.remove(key);
       _initializing.remove(key);
@@ -64,21 +103,47 @@ class VideoCacheManager {
       _accessOrder.remove(key);
       if (controller != null) {
         try {
-          controller.pause();
+          unawaited(controller.dispose());
         } catch (_) {}
+      }
+    }
+
+    final inFlightKeys = _inFlightControllers.keys
+        .where((key) => isNetworkUrl(key) && key != exceptUrl)
+        .toList(growable: false);
+    for (final key in inFlightKeys) {
+      _urlGenerations[key] = (_urlGenerations[key] ?? 0) + 1;
+      final inFlight = _inFlightControllers.remove(key);
+      _initializing.remove(key);
+      final completer = _initCompleters.remove(key);
+      if (completer != null && !completer.isCompleted) {
+        completer.complete();
+      }
+      if (inFlight != null) {
         try {
-          controller.dispose();
+          unawaited(inFlight.dispose());
         } catch (_) {}
       }
     }
   }
 
-  Future<VideoPlayerController> _createController(String url) async {
-    if (!isNetworkUrl(url)) {
-      return VideoPlayerController.file(File(url));
+  SmartVideoController _createController(
+    String url, {
+    bool isNetworkOverride = true,
+  }) {
+    final isNet = isNetworkOverride && isNetworkUrl(url);
+    final testFactory = _controllerFactoryForTest;
+    if (testFactory != null) {
+      return testFactory(url, isNet);
     }
-    return VideoPlayerController.networkUrl(
+
+    if (!isNet) {
+      return SmartVideoController.file(File(url), autoLoop: true);
+    }
+
+    return SmartVideoController.networkUrl(
       Uri.parse(url),
+      autoLoop: true,
       httpHeaders: const {
         'User-Agent':
             'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
@@ -89,33 +154,39 @@ class VideoCacheManager {
     );
   }
 
-  Future<VideoPlayerController> ensureController(String url) async {
+  Future<SmartVideoController> ensureController(String url) async {
+    final isNetwork = isNetworkUrl(url);
+
     if (_cache.containsKey(url) && _initializedUrls.contains(url)) {
-      if (isNetworkUrl(url)) {
+      if (isNetwork) {
         disposeNetworkControllers(exceptUrl: url);
       }
       _touchUrl(url);
       return _cache[url]!;
     }
 
+    if (isNetwork) {
+      disposeNetworkControllers(exceptUrl: url);
+    }
+
+    final capturedGlobal = _globalGeneration;
+    final capturedUrlGen = _urlGenerations[url] ?? 0;
+
     if (_initializing.contains(url)) {
-      final completer = _initCompleters[url];
-      if (completer != null) {
+      final existingCompleter = _initCompleters[url];
+      if (existingCompleter != null) {
         try {
-          await completer.future.timeout(networkInitTimeout + const Duration(seconds: 5));
-        } catch (_) {
-          _initializing.remove(url);
-          _initCompleters.remove(url);
-        }
+          await existingCompleter.future.timeout(
+            networkInitTimeout + const Duration(seconds: 5),
+          );
+        } catch (_) {}
+      }
+      if (_isCancelled(url, capturedGlobal, capturedUrlGen)) {
+        throw StateError('Video initialization cancelled for $url');
       }
       if (_cache.containsKey(url) && _initializedUrls.contains(url)) {
         return _cache[url]!;
       }
-    }
-
-    final isNetwork = isNetworkUrl(url);
-    if (isNetwork) {
-      disposeNetworkControllers(exceptUrl: url);
     }
 
     final existingUninit = _cache.remove(url);
@@ -123,14 +194,13 @@ class VideoCacheManager {
       _initializedUrls.remove(url);
       _accessOrder.remove(url);
       try {
-        existingUninit.dispose();
+        unawaited(existingUninit.dispose());
       } catch (_) {}
     }
 
     _initializing.add(url);
     final completer = Completer<void>();
     _initCompleters[url] = completer;
-    _evictIfNeeded();
 
     final timeout = isNetwork ? networkInitTimeout : localInitTimeout;
     final maxAttempts = isNetwork ? 2 : 1;
@@ -138,32 +208,67 @@ class VideoCacheManager {
 
     try {
       for (int attempt = 0; attempt < maxAttempts; attempt++) {
-        final controller = await _createController(url);
-        _cache[url] = controller;
+        if (_isCancelled(url, capturedGlobal, capturedUrlGen)) {
+          throw StateError('Video initialization cancelled for $url');
+        }
+
+        final controller = _createController(url, isNetworkOverride: isNetwork);
+        _inFlightControllers[url] = controller;
+
         try {
           await controller.initialize().timeout(timeout);
-          controller.setLooping(true);
+
+          if (_isCancelled(url, capturedGlobal, capturedUrlGen)) {
+            _inFlightControllers.remove(url);
+            try {
+              unawaited(controller.dispose());
+            } catch (_) {}
+            throw StateError('Video initialization cancelled for $url');
+          }
+
+          await controller.setLooping(true);
+
+          if (_isCancelled(url, capturedGlobal, capturedUrlGen)) {
+            _inFlightControllers.remove(url);
+            try {
+              unawaited(controller.dispose());
+            } catch (_) {}
+            throw StateError('Video initialization cancelled for $url');
+          }
+
+          _inFlightControllers.remove(url);
+          _evictIfNeeded();
+          _cache[url] = controller;
           _initializedUrls.add(url);
           _touchUrl(url);
           return controller;
         } catch (e) {
           lastError = e;
-          debugPrint('❌ VideoCacheManager init attempt ${attempt + 1}: $e');
-          _cache.remove(url);
-          _initializedUrls.remove(url);
-          _accessOrder.remove(url);
+          _inFlightControllers.remove(url);
           try {
-            controller.dispose();
+            unawaited(controller.dispose());
           } catch (_) {}
+
+          if (_isCancelled(url, capturedGlobal, capturedUrlGen)) {
+            throw StateError('Video initialization cancelled for $url');
+          }
+
+          debugPrint('❌ VideoCacheManager init attempt ${attempt + 1}: $e');
           if (attempt + 1 < maxAttempts) {
-            await Future.delayed(const Duration(milliseconds: 500));
+            await Future.delayed(_retryDelay);
+            if (_isCancelled(url, capturedGlobal, capturedUrlGen)) {
+              throw StateError('Video initialization cancelled for $url');
+            }
           }
         }
       }
       throw lastError ?? Exception('Failed to initialize video controller');
     } finally {
+      _inFlightControllers.remove(url);
       _initializing.remove(url);
-      _initCompleters.remove(url);
+      if (identical(_initCompleters[url], completer)) {
+        _initCompleters.remove(url);
+      }
       if (!completer.isCompleted) {
         completer.complete();
       }
@@ -202,10 +307,13 @@ class VideoCacheManager {
   }
 
   /// أنشئ Controller محلي إذا كان الفيديو محمّلاً
-  Future<VideoPlayerController> ensureLocalController(
+  Future<SmartVideoController> ensureLocalController(
     String localPath, {
     Duration? restorePosition,
   }) async {
+    final capturedGlobal = _globalGeneration;
+    final capturedUrlGen = _urlGenerations[localPath] ?? 0;
+
     if (_cache.containsKey(localPath) && _initializedUrls.contains(localPath)) {
       _touchUrl(localPath);
       final controller = _cache[localPath]!;
@@ -215,52 +323,54 @@ class VideoCacheManager {
       return controller;
     }
 
-    if (_cache.containsKey(localPath)) {
-      final existing = _cache[localPath]!;
+    final staleExisting = _cache.remove(localPath);
+    if (staleExisting != null) {
+      _initializedUrls.remove(localPath);
+      _accessOrder.remove(localPath);
       try {
-        await existing.initialize().timeout(localInitTimeout);
-        existing.setLooping(true);
-        _initializedUrls.add(localPath);
-        _touchUrl(localPath);
-
-        if (restorePosition != null && restorePosition.inSeconds > 0) {
-          await existing.seekTo(restorePosition);
-        }
-        return existing;
-      } catch (e) {
-        debugPrint('❌ ensureLocalController reinit: $e');
-        _cache.remove(localPath);
-        _initializedUrls.remove(localPath);
-        _accessOrder.remove(localPath);
-        try {
-          existing.dispose();
-        } catch (_) {}
-        rethrow;
-      }
+        unawaited(staleExisting.dispose());
+      } catch (_) {}
     }
 
-    final controller = VideoPlayerController.file(File(localPath));
-    _cache[localPath] = controller;
-    _evictIfNeeded();
+    final controller = _createController(localPath, isNetworkOverride: false);
+    _inFlightControllers[localPath] = controller;
 
     try {
       await controller.initialize().timeout(localInitTimeout);
-      controller.setLooping(true);
+      if (_isCancelled(localPath, capturedGlobal, capturedUrlGen)) {
+        _inFlightControllers.remove(localPath);
+        try {
+          unawaited(controller.dispose());
+        } catch (_) {}
+        throw StateError('Local video initialization cancelled for $localPath');
+      }
 
+      await controller.setLooping(true);
       if (restorePosition != null && restorePosition.inSeconds > 0) {
         await controller.seekTo(restorePosition);
       }
+      if (_isCancelled(localPath, capturedGlobal, capturedUrlGen)) {
+        _inFlightControllers.remove(localPath);
+        try {
+          unawaited(controller.dispose());
+        } catch (_) {}
+        throw StateError('Local video initialization cancelled for $localPath');
+      }
 
+      _inFlightControllers.remove(localPath);
+      _evictIfNeeded();
+      _cache[localPath] = controller;
       _initializedUrls.add(localPath);
       _touchUrl(localPath);
       return controller;
     } catch (e) {
+      _inFlightControllers.remove(localPath);
       debugPrint('❌ ensureLocalController init: $e');
       _cache.remove(localPath);
       _initializedUrls.remove(localPath);
       _accessOrder.remove(localPath);
       try {
-        controller.dispose();
+        unawaited(controller.dispose());
       } catch (_) {}
       rethrow;
     }
@@ -271,31 +381,52 @@ class VideoCacheManager {
   void pauseAll() {
     for (final c in _cache.values) {
       try {
-        c.pause();
+        unawaited(c.pause());
       } catch (_) {}
     }
   }
 
   void disposeUrl(String url) {
-    if (!_cache.containsKey(url)) return;
-    try {
-      _cache[url]!.dispose();
-    } catch (_) {}
-    _cache.remove(url);
-    _initializedUrls.remove(url);
-    _initializing.remove(url);
+    _urlGenerations[url] = (_urlGenerations[url] ?? 0) + 1;
+
+    final inFlight = _inFlightControllers.remove(url);
+    if (inFlight != null) {
+      try {
+        unawaited(inFlight.dispose());
+      } catch (_) {}
+    }
+
     final completer = _initCompleters.remove(url);
     if (completer != null && !completer.isCompleted) {
       completer.complete();
     }
+
+    final cached = _cache.remove(url);
+    _initializedUrls.remove(url);
+    _initializing.remove(url);
     _accessOrder.remove(url);
     _savedPositions.remove(url);
+
+    if (cached != null) {
+      try {
+        unawaited(cached.dispose());
+      } catch (_) {}
+    }
   }
 
   void disposeAll() {
-    for (final c in _cache.values) {
+    _globalGeneration++;
+
+    for (final c in _inFlightControllers.values.toList(growable: false)) {
       try {
-        c.dispose();
+        unawaited(c.dispose());
+      } catch (_) {}
+    }
+    _inFlightControllers.clear();
+
+    for (final c in _cache.values.toList(growable: false)) {
+      try {
+        unawaited(c.dispose());
       } catch (_) {}
     }
     _cache.clear();
@@ -309,6 +440,10 @@ class VideoCacheManager {
     _initCompleters.clear();
     _accessOrder.clear();
     _savedPositions.clear();
+
+    if (_controllerFactoryForTest == null) {
+      unawaited(SmartVideoController.disposeAllNative());
+    }
   }
 
   int get cachedCount => _cache.length;

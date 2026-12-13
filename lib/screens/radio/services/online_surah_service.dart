@@ -72,8 +72,8 @@ class OnlineSurahService extends ChangeNotifier {
       _player = null;
     }
 
-    // أنشئ مشغل جديد
-    _player = AudioPlayerFactory.createPlayer();
+    // أنشئ مشغل MP3 سريع البدء (quranicaudio / mp3quran)
+    _player = AudioPlayerFactory.createFastMp3Player();
 
     _player!.playerStateStream.listen((state) {
       if (_isDisposed) return;

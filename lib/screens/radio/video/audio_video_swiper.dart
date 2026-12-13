@@ -90,13 +90,17 @@ class _AudioVideoSwiperState extends State<AudioVideoSwiper>
     _saveCurrentPosition();
     unawaited(WakelockPlus.disable());
 
-    // ✅ أوقف الفيديو عند الخروج
+    // ✅ أوقف الفيديو عند الخروج واقتل الاتصال الشبكي فوراً
     final url = widget.item.videoUrl;
     if (url != null && url.isNotEmpty) {
-      final controller = _cacheManager.getController(url);
-      try {
-        controller?.pause();
-      } catch (_) {}
+      if (VideoCacheManager.isNetworkUrl(url)) {
+        _cacheManager.disposeUrl(url);
+      } else {
+        final controller = _cacheManager.getController(url);
+        try {
+          controller?.pause();
+        } catch (_) {}
+      }
     }
 
     _pageController.dispose();
@@ -138,8 +142,14 @@ class _AudioVideoSwiperState extends State<AudioVideoSwiper>
     final url = widget.item.videoUrl;
     if (url == null || url.isEmpty) return;
 
-    // âœ… ظ„ط§ طھط¹ظٹط¯ ط§ظ„طھط­ظ…ظٹظ„ ط¥ط°ط§ ط¬ط§ظ‡ط²
+    // ✅ لا تعيد التحميل إذا جاهز
     if (_cacheManager.isInitialized(url)) {
+      if (!mounted || _currentPage != 1) {
+        if (VideoCacheManager.isNetworkUrl(url)) {
+          _cacheManager.disposeUrl(url);
+        }
+        return;
+      }
       setState(() {
         _videoReady = true;
         _videoLoading = false;
@@ -151,7 +161,18 @@ class _AudioVideoSwiperState extends State<AudioVideoSwiper>
 
     try {
       await _cacheManager.ensureController(url);
-      if (!mounted) return;
+      if (!mounted || _currentPage != 1) {
+        if (VideoCacheManager.isNetworkUrl(url)) {
+          _cacheManager.disposeUrl(url);
+        }
+        if (mounted) {
+          setState(() {
+            _videoReady = false;
+            _videoLoading = false;
+          });
+        }
+        return;
+      }
 
       setState(() {
         _videoReady = true;
@@ -161,7 +182,7 @@ class _AudioVideoSwiperState extends State<AudioVideoSwiper>
     } catch (e) {
       if (mounted) {
         setState(() {
-          _videoError = true;
+          _videoError = _currentPage == 1;
           _videoLoading = false;
         });
       }
@@ -200,14 +221,24 @@ class _AudioVideoSwiperState extends State<AudioVideoSwiper>
 
     if (!_cacheManager.isInitialized(url)) {
       await _preloadVideo();
-      if (!mounted || _currentPage != 1) return;
+      if (!mounted || _currentPage != 1) {
+        if (VideoCacheManager.isNetworkUrl(url)) {
+          _cacheManager.disposeUrl(url);
+        }
+        return;
+      }
     }
 
     final c = _cacheManager.getController(url);
     if (c != null && _cacheManager.isInitialized(url)) {
       final currentPos = widget.getCurrentPosition();
       await c.seekTo(currentPos);
-      if (!mounted || _currentPage != 1) return;
+      if (!mounted || _currentPage != 1) {
+        if (VideoCacheManager.isNetworkUrl(url)) {
+          _cacheManager.disposeUrl(url);
+        }
+        return;
+      }
       await c.play();
     }
   }
@@ -216,13 +247,29 @@ class _AudioVideoSwiperState extends State<AudioVideoSwiper>
     unawaited(WakelockPlus.disable());
     final url = widget.item.videoUrl;
     Duration currentPos = Duration.zero;
-    if (url != null) {
+    if (url != null && url.isNotEmpty) {
       final c = _cacheManager.getController(url);
       if (c != null) {
         // ✅ احفظ الوقت وأوقف الفيديو أولاً
         currentPos = c.value.position;
-        await c.pause();
-        await Future.delayed(const Duration(milliseconds: 100));
+        if (currentPos.inSeconds > 0) {
+          _cacheManager.savePosition(url, currentPos);
+          _posService.savePosition(widget.item.audioUrl, currentPos);
+        }
+        try {
+          await c.pause();
+        } catch (_) {}
+      }
+      // لروابط الشبكة: تخلص من المتحكم فوراً لقطع البث نهائياً عند العودة للصوت (0 KB/s)
+      if (VideoCacheManager.isNetworkUrl(url)) {
+        _cacheManager.disposeUrl(url);
+        if (mounted) {
+          setState(() {
+            _videoReady = false;
+            _videoLoading = false;
+            _videoError = false;
+          });
+        }
       }
     }
 

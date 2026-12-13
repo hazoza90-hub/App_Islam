@@ -61,6 +61,8 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
 
   static const Color _gold = RecColors.gold;
 
+  RadioIntillegence? _radioRef;
+  VoidCallback? _radioPlayerSwapListener;
   AudioPlayer? _activePlayer;
   final ValueNotifier<Duration> _positionNotifier =
   ValueNotifier(Duration.zero);
@@ -99,7 +101,14 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
 
   void _cancelListeners() {
     _positionSub?.cancel();
+    _positionSub = null;
     _durationSub?.cancel();
+    _durationSub = null;
+    final swapListener = _radioPlayerSwapListener;
+    if (swapListener != null) {
+      _radioRef?.removeListener(swapListener);
+      _radioPlayerSwapListener = null;
+    }
   }
 
   @override
@@ -123,18 +132,16 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
     super.dispose();
   }
 
-  void _attachPlayerBindings() {
-    final radio = context.read<RadioIntillegence>();
-    _activePlayer = radio.player;
-    _isLive = !widget.isLocal && widget.station.url.startsWith('http');
+  void _bindStreamsToPlayer(AudioPlayer player) {
+    _positionSub?.cancel();
+    _durationSub?.cancel();
+    _activePlayer = player;
 
-    _cancelListeners();
-
-    _positionSub = _activePlayer?.positionStream.listen((pos) {
+    _positionSub = player.positionStream.listen((pos) {
       _positionNotifier.value = pos;
     });
 
-    _durationSub = _activePlayer?.durationStream.listen((dur) {
+    _durationSub = player.durationStream.listen((dur) {
       if (dur != null) {
         _durationNotifier.value = dur;
         if (dur.inSeconds > 0 && _isLive) {
@@ -142,6 +149,25 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
         }
       }
     });
+  }
+
+  void _attachPlayerBindings() {
+    final radio = context.read<RadioIntillegence>();
+    _radioRef = radio;
+    _isLive = !widget.isLocal && widget.station.url.startsWith('http');
+
+    _cancelListeners();
+    _bindStreamsToPlayer(radio.player);
+
+    void onRadioChanged() {
+      if (!mounted) return;
+      if (!identical(_activePlayer, radio.player)) {
+        _bindStreamsToPlayer(radio.player);
+      }
+    }
+
+    _radioPlayerSwapListener = onRadioChanged;
+    radio.addListener(onRadioChanged);
 
     // استعادة الموضع
     _restoreSavedPosition();
@@ -2948,7 +2974,7 @@ class _AudioDownloadInviteState extends State<_AudioDownloadInvite> {
 
   Future<void> _fetchSize(String url) async {
     final size = await VideoSizeService().getSize(url);
-    if (mounted && size != null) {
+    if (mounted && size != null && widget.item.audioUrl == url) {
       setState(() => _size = size);
     }
   }

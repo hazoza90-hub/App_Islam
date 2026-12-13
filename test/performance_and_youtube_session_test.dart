@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -6,6 +8,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/models/recitation_models.dart';
 import 'package:islamic_app/screens/radio/services/audio_player_factory.dart';
+import 'package:islamic_app/screens/radio/video/services/smart_video_controller.dart';
 import 'package:islamic_app/screens/radio/video/services/video_cache_manager.dart';
 import 'package:islamic_app/screens/radio/video/services/video_size_service.dart';
 import 'package:islamic_app/screens/radio/video/services/youtube_player_session.dart';
@@ -670,29 +673,210 @@ void main() {
   });
 
   group('AudioPlayerFactory & direct video/size configuration', () {
-    test('AudioLoadConfiguration uses 1s fast start and 25s-60s archive.org buffer', () {
-      final android =
-          AudioPlayerFactory.defaultLoadConfiguration.androidLoadControl;
-      final darwin =
-          AudioPlayerFactory.defaultLoadConfiguration.darwinLoadControl;
-      expect(android, isNotNull);
+    test('AudioPlayerFactory.profileForUrl selects fastMp3 vs archiveSafe accurately', () {
       expect(
-        android!.bufferForPlaybackDuration,
+        AudioPlayerFactory.profileForUrl(
+          'https://download.quranicaudio.com/quran/mishaari/001.mp3',
+        ),
+        AudioBufferProfile.fastMp3,
+      );
+      expect(
+        AudioPlayerFactory.profileForUrl(
+          'https://server8.mp3quran.net/afs/001.mp3',
+        ),
+        AudioBufferProfile.fastMp3,
+      );
+      expect(
+        AudioPlayerFactory.profileForUrl(
+          'https://backup.qurango.net/radio/tarateel',
+        ),
+        AudioBufferProfile.fastMp3,
+      );
+      expect(
+        AudioPlayerFactory.profileForUrl(
+          'https://archive.org/download/minshawi/002.mp3',
+        ),
+        AudioBufferProfile.archiveSafe,
+      );
+      expect(
+        AudioPlayerFactory.profileForUrl(
+          'https://cdn.example.com/lectures/clip.mp4',
+        ),
+        AudioBufferProfile.archiveSafe,
+      );
+      expect(
+        AudioPlayerFactory.profileForUrl(
+          'https://cdn.example.com/lectures/clip.M4V?download=1',
+        ),
+        AudioBufferProfile.archiveSafe,
+      );
+      expect(
+        AudioPlayerFactory.profileForUrl(
+          'https://cdn.example.com/lectures/clip.mkv',
+        ),
+        AudioBufferProfile.archiveSafe,
+      );
+      expect(
+        AudioPlayerFactory.profileForUrl(
+          'https://cdn.example.com/lectures/clip.webm',
+        ),
+        AudioBufferProfile.archiveSafe,
+      );
+    });
+
+    test('fastMp3LoadConfiguration and archiveSafeLoadConfiguration match exact buffer profiles', () {
+      final fastAndroid =
+          AudioPlayerFactory.fastMp3LoadConfiguration.androidLoadControl!;
+      final fastDarwin =
+          AudioPlayerFactory.fastMp3LoadConfiguration.darwinLoadControl!;
+      expect(
+        fastAndroid.bufferForPlaybackDuration,
+        const Duration(milliseconds: 350),
+      );
+      expect(
+        fastAndroid.bufferForPlaybackAfterRebufferDuration,
         const Duration(milliseconds: 1000),
       );
+      expect(fastAndroid.minBufferDuration, const Duration(seconds: 15));
+      expect(fastAndroid.maxBufferDuration, const Duration(seconds: 30));
+      expect(fastAndroid.backBufferDuration, const Duration(seconds: 10));
+      expect(fastAndroid.targetBufferBytes, isNull);
+      expect(fastAndroid.prioritizeTimeOverSizeThresholds, isTrue);
       expect(
-        android.bufferForPlaybackAfterRebufferDuration,
-        const Duration(milliseconds: 2500),
+        fastDarwin.preferredForwardBufferDuration,
+        const Duration(seconds: 20),
       );
-      expect(android.minBufferDuration, const Duration(seconds: 25));
-      expect(android.maxBufferDuration, const Duration(seconds: 60));
-      expect(android.backBufferDuration, const Duration(seconds: 15));
-      expect(android.prioritizeTimeOverSizeThresholds, isTrue);
-      expect(darwin, isNotNull);
+
+      final archAndroid =
+          AudioPlayerFactory.archiveSafeLoadConfiguration.androidLoadControl!;
+      final archDarwin =
+          AudioPlayerFactory.archiveSafeLoadConfiguration.darwinLoadControl!;
       expect(
-        darwin!.preferredForwardBufferDuration,
-        const Duration(seconds: 30),
+        archAndroid.bufferForPlaybackDuration,
+        const Duration(milliseconds: 600),
       );
+      expect(
+        archAndroid.bufferForPlaybackAfterRebufferDuration,
+        const Duration(milliseconds: 1800),
+      );
+      expect(archAndroid.minBufferDuration, const Duration(seconds: 12));
+      expect(archAndroid.maxBufferDuration, const Duration(seconds: 25));
+      expect(archAndroid.backBufferDuration, const Duration(seconds: 10));
+      expect(archAndroid.targetBufferBytes, 3 * 1024 * 1024);
+      expect(archAndroid.prioritizeTimeOverSizeThresholds, isFalse);
+      expect(
+        archDarwin.preferredForwardBufferDuration,
+        const Duration(seconds: 20),
+      );
+    });
+
+    test('SmartVideoValue computes rotation-aware aspectRatio properly', () {
+      const landscape = SmartVideoValue(size: Size(1920, 1080));
+      expect(landscape.aspectRatio, closeTo(16 / 9, 0.001));
+
+      const rotatedPortrait = SmartVideoValue(
+        size: Size(1920, 1080),
+        rotationDegrees: 90,
+      );
+      expect(rotatedPortrait.aspectRatio, closeTo(9 / 16, 0.001));
+    });
+
+    test('VideoCacheManager disposeAll cancels in-flight initialize without attempt 2 or cache leak', () async {
+      final manager = VideoCacheManager();
+      manager.resetForTesting();
+
+      int initAttempts = 0;
+      int disposedCount = 0;
+      final firstAttemptStarted = Completer<void>();
+      final gate = Completer<void>();
+
+      manager.configureForTest(
+        retryDelay: Duration.zero,
+        controllerFactory: (url, isNet) {
+          return SmartVideoController.testDelegate(
+            source: url,
+            isNetwork: isNet,
+            onInitialize: () async {
+              initAttempts++;
+              if (!firstAttemptStarted.isCompleted) {
+                firstAttemptStarted.complete();
+              }
+              await gate.future;
+            },
+            onDispose: () => disposedCount++,
+          );
+        },
+      );
+
+      try {
+        const testUrl = 'https://archive.org/download/sample/lecture.mp4';
+        final future = manager.ensureController(testUrl);
+        await firstAttemptStarted.future;
+
+        // Dispose while attempt 1 is still initializing
+        manager.disposeAll();
+        if (!gate.isCompleted) {
+          gate.completeError(Exception('Network aborted'));
+        }
+
+        await expectLater(future, throwsStateError);
+        expect(initAttempts, 1);
+        expect(disposedCount, 1);
+        expect(manager.getController(testUrl), isNull);
+        expect(manager.isInitialized(testUrl), isFalse);
+        expect(manager.cachedCount, 0);
+      } finally {
+        manager.resetForTesting();
+      }
+    });
+
+    test('VideoCacheManager disposeUrl cancels even if pending initialize resolves after cancel', () async {
+      final manager = VideoCacheManager();
+      manager.resetForTesting();
+
+      int initAttempts = 0;
+      int disposedCount = 0;
+      final firstAttemptStarted = Completer<void>();
+      final gate = Completer<void>();
+
+      manager.configureForTest(
+        retryDelay: Duration.zero,
+        controllerFactory: (url, isNet) {
+          return SmartVideoController.testDelegate(
+            source: url,
+            isNetwork: isNet,
+            onInitialize: () async {
+              initAttempts++;
+              if (!firstAttemptStarted.isCompleted) {
+                firstAttemptStarted.complete();
+              }
+              await gate.future;
+            },
+            onDispose: () => disposedCount++,
+          );
+        },
+      );
+
+      try {
+        const testUrl = 'https://archive.org/download/sample/lecture2.mp4';
+        final future = manager.ensureController(testUrl);
+        await firstAttemptStarted.future;
+
+        // Cancel specific URL while attempt 1 is initializing, then let attempt 1 succeed
+        manager.disposeUrl(testUrl);
+        if (!gate.isCompleted) {
+          gate.complete();
+        }
+
+        await expectLater(future, throwsStateError);
+        expect(initAttempts, 1);
+        expect(disposedCount, 1);
+        expect(manager.getController(testUrl), isNull);
+        expect(manager.isInitialized(testUrl), isFalse);
+        expect(manager.cachedCount, 0);
+      } finally {
+        manager.resetForTesting();
+      }
     });
 
     test('VideoCacheManager uses 35s network timeout and VideoSizeService sync cache returns null uncached', () {

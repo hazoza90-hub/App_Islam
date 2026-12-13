@@ -15,9 +15,17 @@ class RadioIntillegence extends ChangeNotifier {
   factory RadioIntillegence() => _instance;
   RadioIntillegence._internal();
 
-  final AudioPlayer _player = AudioPlayerFactory.createPlayer();
+  AudioPlayer _player = AudioPlayerFactory.createFastMp3Player();
+  AudioBufferProfile _activeProfile = AudioBufferProfile.fastMp3;
   bool _initialized = false;
   String? _restoredPositionUrl;
+
+  StreamSubscription<PlayerState>? _playerStateSub;
+  StreamSubscription<PlaybackEvent>? _playbackEventSub;
+  StreamSubscription<Duration>? _positionSub;
+  StreamSubscription<Duration?>? _durationSub;
+  StreamSubscription<Duration>? _bufferedPositionSub;
+  StreamSubscription<ProcessingState>? _processingStateSub;
 
   static const Map<String, String> _httpHeaders = {
     'User-Agent':
@@ -36,6 +44,7 @@ class RadioIntillegence extends ChangeNotifier {
   Duration _listenDuration = Duration.zero;
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
+  Duration _bufferedPosition = Duration.zero;
   Timer? _listenTimer;
   VoidCallback? onTrackCompleted;
 
@@ -50,7 +59,10 @@ class RadioIntillegence extends ChangeNotifier {
   Duration get listenDuration => _listenDuration;
   Duration get position => _position;
   Duration get duration => _duration;
+  Duration get bufferedPosition => _bufferedPosition;
   AudioPlayer get player => _player;
+  @visibleForTesting
+  AudioBufferProfile get activeProfile => _activeProfile;
   bool hasRestoredInitialPositionFor(String url) =>
       _restoredPositionUrl != null && _restoredPositionUrl == url;
 
@@ -111,8 +123,28 @@ class RadioIntillegence extends ChangeNotifier {
     _initialized = true;
     await _loadFavorites();
     await _loadRecentlyPlayed();
+    _bindPlayerListeners();
+  }
 
-    _player.playerStateStream.listen((state) {
+  Future<void> _unbindPlayerListeners() async {
+    await _playerStateSub?.cancel();
+    _playerStateSub = null;
+    await _playbackEventSub?.cancel();
+    _playbackEventSub = null;
+    await _positionSub?.cancel();
+    _positionSub = null;
+    await _durationSub?.cancel();
+    _durationSub = null;
+    await _bufferedPositionSub?.cancel();
+    _bufferedPositionSub = null;
+    await _processingStateSub?.cancel();
+    _processingStateSub = null;
+  }
+
+  void _bindPlayerListeners() {
+    unawaited(_unbindPlayerListeners());
+
+    _playerStateSub = _player.playerStateStream.listen((state) {
       final newPlaying =
           state.playing &&
           state.processingState != ProcessingState.idle &&
@@ -129,8 +161,8 @@ class RadioIntillegence extends ChangeNotifier {
       }
     });
 
-    _player.playbackEventStream.listen(
-          (_) {},
+    _playbackEventSub = _player.playbackEventStream.listen(
+      (_) {},
       onError: (e, st) {
         _error = 'حدث خطأ في التشغيل';
         _isLoading = false;
@@ -140,7 +172,7 @@ class RadioIntillegence extends ChangeNotifier {
     );
 
     DateTime lastPositionNotify = DateTime.now();
-    _player.positionStream.listen((position) {
+    _positionSub = _player.positionStream.listen((position) {
       _position = position;
       final now = DateTime.now();
       if (now.difference(lastPositionNotify).inMilliseconds >= 500) {
@@ -148,11 +180,14 @@ class RadioIntillegence extends ChangeNotifier {
         notifyListeners();
       }
     });
-    _player.durationStream.listen((duration) {
+    _durationSub = _player.durationStream.listen((duration) {
       _applyDurationUpdate(duration);
     });
+    _bufferedPositionSub = _player.bufferedPositionStream.listen((buffered) {
+      _bufferedPosition = buffered;
+    });
 
-    _player.processingStateStream.listen((state) {
+    _processingStateSub = _player.processingStateStream.listen((state) {
       if (state == ProcessingState.completed) {
         _isPlaying = false;
         _isLoading = false;
@@ -162,6 +197,30 @@ class RadioIntillegence extends ChangeNotifier {
         onTrackCompleted?.call();
       }
     });
+  }
+
+  Future<void> _ensurePlayerForUrl(String url) async {
+    final targetProfile = AudioPlayerFactory.profileForUrl(url);
+    if (targetProfile == _activeProfile) return;
+
+    await _unbindPlayerListeners();
+    final oldPlayer = _player;
+    try {
+      if (oldPlayer.processingState != ProcessingState.idle) {
+        await oldPlayer.stop();
+      }
+    } catch (_) {}
+    try {
+      await oldPlayer.dispose();
+    } catch (_) {}
+
+    _activeProfile = targetProfile;
+    _player = AudioPlayerFactory.createPlayer(profile: targetProfile);
+    _bufferedPosition = Duration.zero;
+    if (_initialized) {
+      _bindPlayerListeners();
+    }
+    notifyListeners();
   }
 
   // ══ تشغيل محطة ══
@@ -181,6 +240,7 @@ class RadioIntillegence extends ChangeNotifier {
 
       _error = null;
       _duration = Duration.zero;
+      _bufferedPosition = Duration.zero;
       _position = effectiveInitialPos ?? Duration.zero;
       _restoredPositionUrl = effectiveInitialPos != null ? station.url : null;
       _isLoading = true;
@@ -188,6 +248,9 @@ class RadioIntillegence extends ChangeNotifier {
       _currentStation = station;
       _stopListenTimer();
       notifyListeners();
+
+      await _ensurePlayerForUrl(station.url);
+      if (reqId != _playRequestId) return;
 
       if (_player.processingState != ProcessingState.idle) {
         try {
@@ -557,6 +620,7 @@ class RadioIntillegence extends ChangeNotifier {
 
   @override
   void dispose() {
+    unawaited(_unbindPlayerListeners());
     _player.dispose();
     _listenTimer?.cancel();
     super.dispose();
