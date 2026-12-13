@@ -127,18 +127,27 @@ class RadioIntillegence extends ChangeNotifier {
   }
 
   Future<void> _unbindPlayerListeners() async {
-    await _playerStateSub?.cancel();
+    final subs = <StreamSubscription<dynamic>?>[
+      _playerStateSub,
+      _playbackEventSub,
+      _positionSub,
+      _durationSub,
+      _bufferedPositionSub,
+      _processingStateSub,
+    ];
     _playerStateSub = null;
-    await _playbackEventSub?.cancel();
     _playbackEventSub = null;
-    await _positionSub?.cancel();
     _positionSub = null;
-    await _durationSub?.cancel();
     _durationSub = null;
-    await _bufferedPositionSub?.cancel();
     _bufferedPositionSub = null;
-    await _processingStateSub?.cancel();
     _processingStateSub = null;
+    for (final sub in subs) {
+      if (sub != null) {
+        try {
+          await sub.cancel();
+        } catch (_) {}
+      }
+    }
   }
 
   void _bindPlayerListeners() {

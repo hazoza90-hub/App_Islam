@@ -130,6 +130,9 @@ class SmartVideoController extends ChangeNotifier {
   static const EventChannel _eventsChannel = EventChannel(
     'com.example.appislam/native_exo_video_events',
   );
+  static Stream<dynamic>? _sharedEventsStream;
+  static Stream<dynamic> get _eventsStream =>
+      _sharedEventsStream ??= _eventsChannel.receiveBroadcastStream();
 
   final String dataSource;
   final bool isNetwork;
@@ -220,7 +223,7 @@ class SmartVideoController extends ChangeNotifier {
     final initCompleter = Completer<void>();
     _initCompleter = initCompleter;
 
-    _eventSub = _eventsChannel.receiveBroadcastStream().listen(
+    _eventSub = _eventsStream.listen(
       _onNativeEvent,
       onError: _onNativeError,
     );

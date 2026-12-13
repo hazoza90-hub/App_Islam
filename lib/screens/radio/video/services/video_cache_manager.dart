@@ -85,7 +85,9 @@ class VideoCacheManager {
   /// يضمن عدم بقاء أكثر من SmartVideoController شبكي واحد مفتوحاً في نفس اللحظة،
   /// ويلغي فوراً أي تهيئة شبكية معلّقة لغير [exceptUrl].
   void disposeNetworkControllers({String? exceptUrl}) {
-    _globalGeneration++;
+    if (exceptUrl == null) {
+      _globalGeneration++;
+    }
 
     final keysToRemove = _cache.keys
         .where((key) => isNetworkUrl(key) && key != exceptUrl)
@@ -123,6 +125,18 @@ class VideoCacheManager {
         try {
           unawaited(inFlight.dispose());
         } catch (_) {}
+      }
+    }
+
+    final remainingInitializing = _initializing
+        .where((key) => isNetworkUrl(key) && key != exceptUrl)
+        .toList(growable: false);
+    for (final key in remainingInitializing) {
+      _urlGenerations[key] = (_urlGenerations[key] ?? 0) + 1;
+      _initializing.remove(key);
+      final completer = _initCompleters.remove(key);
+      if (completer != null && !completer.isCompleted) {
+        completer.complete();
       }
     }
   }

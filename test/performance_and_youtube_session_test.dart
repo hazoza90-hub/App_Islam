@@ -879,6 +879,81 @@ void main() {
       }
     });
 
+    test(
+      'VideoCacheManager.disposeNetworkControllers(exceptUrl: urlA) keeps in-flight urlA while cancelling urlB',
+      () async {
+        final manager = VideoCacheManager();
+        manager.resetForTesting();
+
+        const urlA = 'https://archive.org/download/sample/video_a.mp4';
+        const urlB = 'https://archive.org/download/sample/video_b.mp4';
+
+        final attempts = <String, int>{};
+        final disposed = <String>[];
+        final startedA = Completer<void>();
+        final startedB = Completer<void>();
+        final gateA = Completer<void>();
+        final gateB = Completer<void>();
+
+        manager.configureForTest(
+          retryDelay: Duration.zero,
+          controllerFactory: (url, isNet) {
+            return SmartVideoController.testDelegate(
+              source: url,
+              isNetwork: isNet,
+              onInitialize: () async {
+                attempts[url] = (attempts[url] ?? 0) + 1;
+                if (url == urlA) {
+                  if (!startedA.isCompleted) startedA.complete();
+                  await gateA.future;
+                } else if (url == urlB) {
+                  if (!startedB.isCompleted) startedB.complete();
+                  await gateB.future;
+                }
+              },
+              onDispose: () => disposed.add(url),
+            );
+          },
+        );
+
+        try {
+          // 1. Start urlB and wait until it is actively initializing in-flight.
+          final futureB = manager.ensureController(urlB);
+          await startedB.future;
+
+          // 2. Start urlA (calls disposeNetworkControllers(exceptUrl: urlA)),
+          //    overlap another ensureController(urlA), and call
+          //    disposeNetworkControllers(exceptUrl: urlA) directly while in-flight.
+          final futureA = manager.ensureController(urlA);
+          await startedA.future;
+          final overlappingFutureA = manager.ensureController(urlA);
+          manager.disposeNetworkControllers(exceptUrl: urlA);
+
+          if (!gateB.isCompleted) gateB.complete();
+          if (!gateA.isCompleted) gateA.complete();
+
+          await expectLater(futureB, throwsStateError);
+          final controllerA = await futureA;
+          final controllerA2 = await overlappingFutureA;
+
+          expect(identical(controllerA, controllerA2), isTrue);
+          expect(controllerA.value.isInitialized, isTrue);
+          expect(identical(manager.getController(urlA), controllerA), isTrue);
+          expect(manager.isInitialized(urlA), isTrue);
+          expect(manager.getController(urlB), isNull);
+          expect(manager.isInitialized(urlB), isFalse);
+          expect(attempts[urlA], 1);
+          expect(attempts[urlB], 1);
+          expect(disposed, contains(urlB));
+          expect(disposed, isNot(contains(urlA)));
+        } finally {
+          if (!gateA.isCompleted) gateA.complete();
+          if (!gateB.isCompleted) gateB.complete();
+          manager.resetForTesting();
+        }
+      },
+    );
+
     test('VideoCacheManager uses 35s network timeout and VideoSizeService sync cache returns null uncached', () {
       expect(VideoCacheManager.networkInitTimeout, const Duration(seconds: 35));
       expect(

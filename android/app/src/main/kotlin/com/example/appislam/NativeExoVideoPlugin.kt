@@ -148,6 +148,9 @@ class NativeExoVideoPlugin(
                     val playerId = (call.argument<Number>("playerId"))?.toInt()
                     val inst = if (playerId != null) players[playerId] else null
                     if (inst != null && !inst.disposed) {
+                        if (inst.player.playbackState == Player.STATE_ENDED) {
+                            inst.player.seekTo(0L)
+                        }
                         inst.loadControl.isPausedByUser = false
                         inst.player.playWhenReady = true
                         emitState(inst, "playPause")
