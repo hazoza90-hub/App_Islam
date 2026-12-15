@@ -63,6 +63,7 @@ class YouTubePlayerSession extends ChangeNotifier {
   int _ytState = -1; // -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued
   double _currentSeconds = 0;
   double _durationSeconds = 0;
+  double _bufferedFraction = 0.0;
   double _playbackRate = 1.0;
   bool _isMuted = false;
 
@@ -106,6 +107,9 @@ class YouTubePlayerSession extends ChangeNotifier {
   bool get isBuffering => _isPageLoading || _ytState == 3;
   double get currentSeconds => _currentSeconds;
   double get durationSeconds => _durationSeconds;
+  double get bufferedFraction => _bufferedFraction;
+  double get bufferedSeconds =>
+      (_durationSeconds * _bufferedFraction).clamp(0.0, _durationSeconds);
   double get playbackRate => _playbackRate;
   bool get isMuted => _isMuted;
 
@@ -186,6 +190,10 @@ class YouTubePlayerSession extends ChangeNotifier {
   void configureForTest({bool testMode = true}) {
     _testMode = testMode;
   }
+
+  @visibleForTesting
+  void handleBridgePayloadForTest(Map<String, dynamic> payload) =>
+      _applyBridgePayload(payload);
 
   @visibleForTesting
   void simulateReadyForTest({double duration = 120}) {
@@ -351,6 +359,7 @@ class YouTubePlayerSession extends ChangeNotifier {
     _isQualityMenuOpen = false;
     _currentSeconds = 0;
     _durationSeconds = 0;
+    _bufferedFraction = 0.0;
     _viewMode = YouTubePlayerViewMode.expanded;
     _enableWakelock();
 
@@ -498,6 +507,7 @@ class YouTubePlayerSession extends ChangeNotifier {
     _ytState = -1;
     _currentSeconds = 0;
     _durationSeconds = 0;
+    _bufferedFraction = 0.0;
     _videoId = null;
     _url = '';
     _viewMode = YouTubePlayerViewMode.hidden;
@@ -608,6 +618,7 @@ class YouTubePlayerSession extends ChangeNotifier {
     _publishedAt = nextItem.publishedAt;
     _currentSeconds = 0;
     _durationSeconds = 0;
+    _bufferedFraction = 0.0;
     _hasError = false;
 
     if (nextId == null || nextId.isEmpty) {
@@ -631,6 +642,7 @@ class YouTubePlayerSession extends ChangeNotifier {
     _isJsSwitchPending = true;
     _isPageLoading = false;
     _hasError = false;
+    _bufferedFraction = 0.0;
     _ytState = 3;
     _loadVideoByIdCountForTest++;
     notifyListeners();
@@ -774,6 +786,7 @@ class YouTubePlayerSession extends ChangeNotifier {
     _ytState = 3;
     _currentSeconds = 0;
     _durationSeconds = 0;
+    _bufferedFraction = 0.0;
     _webViewFullLoadCountForTest++;
     notifyListeners();
 
@@ -842,6 +855,7 @@ class YouTubePlayerSession extends ChangeNotifier {
           state: player.getPlayerState(),
           currentTime: Number(player.getCurrentTime ? player.getCurrentTime() : 0) || 0,
           duration: Number(player.getDuration ? player.getDuration() : 0) || 0,
+          loadedFraction: Number(player.getVideoLoadedFraction ? player.getVideoLoadedFraction() : 0) || 0,
           playbackRate: Number(player.getPlaybackRate ? player.getPlaybackRate() : 1) || 1,
           muted: Boolean(player.isMuted ? player.isMuted() : false)
         });
@@ -980,67 +994,77 @@ class YouTubePlayerSession extends ChangeNotifier {
     try {
       final data = jsonDecode(msg.message);
       if (data is! Map) return;
-      final type = data['type']?.toString() ?? '';
-
-      if (type == 'error') {
-        _cancelReadyTimeout();
-        _disableWakelock();
-        _isReady = false;
-        _isIframeApiLoaded = false;
-        _isJsSwitchPending = false;
-        _hasError = true;
-        _isPageLoading = false;
-        _ytState = -1;
-        notifyListeners();
-        return;
-      }
-
-      final parsedState = (data['state'] as num?)?.toInt();
-      if (type == 'ready' ||
-          parsedState == 1 ||
-          parsedState == 2 ||
-          (!_isJsSwitchPending && parsedState != null)) {
-        _isReady = true;
-        _isIframeApiLoaded = true;
-        _isJsSwitchPending = false;
-        _cancelReadyTimeout();
-      }
-
-      final newState = parsedState ?? _ytState;
-      final newTime =
-          (data['currentTime'] as num?)?.toDouble() ?? _currentSeconds;
-      final newDuration =
-          (data['duration'] as num?)?.toDouble() ?? _durationSeconds;
-      final newRate =
-          (data['playbackRate'] as num?)?.toDouble() ?? _playbackRate;
-      final newMuted = (data['muted'] as bool?) ?? _isMuted;
-
-      final wasPlaying = isPlaying;
-      final prevState = _ytState;
-
-      _isPageLoading = false;
-      _ytState = newState;
-      _durationSeconds = newDuration;
-      _currentSeconds = newTime.clamp(
-        0.0,
-        newDuration > 0 ? newDuration : double.infinity,
-      );
-      _playbackRate = newRate;
-      _isMuted = newMuted;
-
-      if (newState == 1 && !wasPlaying) {
-        _enableWakelock();
-      } else if (newState != 1 && wasPlaying) {
-        _disableWakelock();
-      }
-
-      notifyListeners();
-
-      // الانتقال التلقائي للفيديو التالي عند الانتهاء
-      if (newState == 0 && prevState != 0 && hasNext) {
-        playAtIndex(_currentIndex + 1);
-      }
+      _applyBridgePayload(data);
     } catch (_) {}
+  }
+
+  void _applyBridgePayload(Map<dynamic, dynamic> data) {
+    if (_viewMode == YouTubePlayerViewMode.hidden) return;
+    final type = data['type']?.toString() ?? '';
+
+    if (type == 'error') {
+      _cancelReadyTimeout();
+      _disableWakelock();
+      _isReady = false;
+      _isIframeApiLoaded = false;
+      _isJsSwitchPending = false;
+      _hasError = true;
+      _isPageLoading = false;
+      _bufferedFraction = 0.0;
+      _ytState = -1;
+      notifyListeners();
+      return;
+    }
+
+    final parsedState = (data['state'] as num?)?.toInt();
+    if (type == 'ready' ||
+        parsedState == 1 ||
+        parsedState == 2 ||
+        (!_isJsSwitchPending && parsedState != null)) {
+      _isReady = true;
+      _isIframeApiLoaded = true;
+      _isJsSwitchPending = false;
+      _cancelReadyTimeout();
+    }
+
+    final newState = parsedState ?? _ytState;
+    final newTime =
+        (data['currentTime'] as num?)?.toDouble() ?? _currentSeconds;
+    final newDuration =
+        (data['duration'] as num?)?.toDouble() ?? _durationSeconds;
+    final rawLoadedFraction = (data['loadedFraction'] as num?)?.toDouble();
+    final newRate =
+        (data['playbackRate'] as num?)?.toDouble() ?? _playbackRate;
+    final newMuted = (data['muted'] as bool?) ?? _isMuted;
+
+    final wasPlaying = isPlaying;
+    final prevState = _ytState;
+
+    _isPageLoading = false;
+    _ytState = newState;
+    _durationSeconds = newDuration;
+    _currentSeconds = newTime.clamp(
+      0.0,
+      newDuration > 0 ? newDuration : double.infinity,
+    );
+    if (rawLoadedFraction != null && rawLoadedFraction.isFinite) {
+      _bufferedFraction = rawLoadedFraction.clamp(0.0, 1.0);
+    }
+    _playbackRate = newRate;
+    _isMuted = newMuted;
+
+    if (newState == 1 && !wasPlaying) {
+      _enableWakelock();
+    } else if (newState != 1 && wasPlaying) {
+      _disableWakelock();
+    }
+
+    notifyListeners();
+
+    // الانتقال التلقائي للفيديو التالي عند الانتهاء
+    if (newState == 0 && prevState != 0 && hasNext) {
+      playAtIndex(_currentIndex + 1);
+    }
   }
 
   void _cancelResizeTimers() {

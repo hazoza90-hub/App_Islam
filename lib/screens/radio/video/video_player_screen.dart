@@ -71,6 +71,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   bool _isDraggingSlider = false;
   double _dragSliderValue = 0.0;
   String? _seekFeedbackLabel;
+  String? _lastErrorDetail;
 
   Timer? _hideControlsTimer;
   Timer? _seekFeedbackTimer;
@@ -124,7 +125,12 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   Future<void> _initVideo() async {
     final url = widget.item.videoUrl;
     if (url == null || url.isEmpty) {
-      if (mounted && !_disposed) setState(() => _hasError = true);
+      if (mounted && !_disposed) {
+        setState(() {
+          _hasError = true;
+          _lastErrorDetail = 'Empty video URL';
+        });
+      }
       return;
     }
 
@@ -133,7 +139,12 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     if (!isHttp) {
       resolvedLocalPath = VideoPlayerScreen.resolveLocalVideoPath(url);
       if (resolvedLocalPath == null) {
-        if (mounted && !_disposed) setState(() => _hasError = true);
+        if (mounted && !_disposed) {
+          setState(() {
+            _hasError = true;
+            _lastErrorDetail = 'Local video file not found';
+          });
+        }
         return;
       }
     } else {
@@ -229,12 +240,14 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
           _initialized = true;
           _isRetrying = false;
           _hasError = false;
+          _lastErrorDetail = null;
           _showControls = true;
         });
         _startAutoHideTimer();
         return;
       } catch (e) {
         debugPrint('❌ Video error (attempt ${attempt + 1}): $e');
+        final candidateErr = candidate?.value.errorDescription ?? e.toString();
         if (candidate != null) {
           candidate.removeListener(_onControllerUpdate);
           if (identical(_controller, candidate)) {
@@ -254,6 +267,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         setState(() {
           _hasError = true;
           _isRetrying = false;
+          _lastErrorDetail = candidateErr;
         });
       }
     }
@@ -380,7 +394,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
             if (_initialized && c != null && !val.hasError)
               _buildPlayerSurface(c, val)
             else if (_hasError || val.hasError)
-              _buildError()
+              _buildError(val.errorDescription ?? _lastErrorDetail)
             else
               _buildLoading(),
 
@@ -408,10 +422,10 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         _isDraggingSlider
             ? _dragSliderValue.clamp(0.0, sliderMax)
             : val.position.inMilliseconds.toDouble().clamp(0.0, sliderMax);
-    final bufferedRatio =
-        totalMs > 0
-            ? (val.bufferedEnd.inMilliseconds / totalMs).clamp(0.0, 1.0)
-            : 0.0;
+    final sliderBuffered = val.bufferedEnd.inMilliseconds.toDouble().clamp(
+      0.0,
+      sliderMax,
+    );
     final safeBottom = MediaQuery.of(context).padding.bottom;
 
     return Stack(
@@ -561,73 +575,43 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                         children: [
                           SizedBox(
                             height: 24,
-                            child: Stack(
-                              alignment: Alignment.center,
-                              children: [
-                                Positioned.fill(
-                                  child: Center(
-                                    child: ClipRRect(
-                                      borderRadius: BorderRadius.circular(2),
-                                      child: SizedBox(
-                                        height: 3.5,
-                                        child: Stack(
-                                          fit: StackFit.expand,
-                                          children: [
-                                            const ColoredBox(
-                                              color: Colors.white24,
-                                            ),
-                                            FractionallySizedBox(
-                                              alignment: Alignment.centerLeft,
-                                              widthFactor: bufferedRatio,
-                                              child: const ColoredBox(
-                                                color: Colors.white54,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
+                            child: SliderTheme(
+                              data: SliderTheme.of(context).copyWith(
+                                trackHeight: 3.5,
+                                thumbShape: const RoundSliderThumbShape(
+                                  enabledThumbRadius: 6,
                                 ),
-                                SliderTheme(
-                                  data: SliderTheme.of(context).copyWith(
-                                    trackHeight: 3.5,
-                                    thumbShape: const RoundSliderThumbShape(
-                                      enabledThumbRadius: 6,
-                                    ),
-                                    overlayShape: const RoundSliderOverlayShape(
-                                      overlayRadius: 12,
-                                    ),
-                                    activeTrackColor: widget.primary,
-                                    inactiveTrackColor: Colors.transparent,
-                                    thumbColor: Colors.white,
-                                  ),
-                                  child: Slider(
-                                    value: sliderPos,
-                                    min: 0.0,
-                                    max: sliderMax,
-                                    onChangeStart: (v) {
-                                      _hideControlsTimer?.cancel();
-                                      setState(() {
-                                        _isDraggingSlider = true;
-                                        _dragSliderValue = v;
-                                      });
-                                    },
-                                    onChanged: (v) {
-                                      setState(() => _dragSliderValue = v);
-                                    },
-                                    onChangeEnd: (v) {
-                                      setState(() => _isDraggingSlider = false);
-                                      unawaited(
-                                        c.seekTo(
-                                          Duration(milliseconds: v.toInt()),
-                                        ),
-                                      );
-                                      _startAutoHideTimer();
-                                    },
-                                  ),
+                                overlayShape: const RoundSliderOverlayShape(
+                                  overlayRadius: 12,
                                 ),
-                              ],
+                                activeTrackColor: widget.primary,
+                                secondaryActiveTrackColor: Colors.white70,
+                                inactiveTrackColor: Colors.white24,
+                                thumbColor: Colors.white,
+                              ),
+                              child: Slider(
+                                value: sliderPos,
+                                secondaryTrackValue: sliderBuffered,
+                                min: 0.0,
+                                max: sliderMax,
+                                onChangeStart: (v) {
+                                  _hideControlsTimer?.cancel();
+                                  setState(() {
+                                    _isDraggingSlider = true;
+                                    _dragSliderValue = v;
+                                  });
+                                },
+                                onChanged: (v) {
+                                  setState(() => _dragSliderValue = v);
+                                },
+                                onChangeEnd: (v) {
+                                  setState(() => _isDraggingSlider = false);
+                                  unawaited(
+                                    c.seekTo(Duration(milliseconds: v.toInt())),
+                                  );
+                                  _startAutoHideTimer();
+                                },
+                              ),
                             ),
                           ),
                           Row(
@@ -960,10 +944,11 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     );
   }
 
-  Widget _buildError() {
+  Widget _buildError([String? errorDetail]) {
     final url = widget.item.videoUrl ?? '';
     final isNetwork = url.startsWith('http://') || url.startsWith('https://');
     final vidId = VideoDownloadService.videoIdFromUrl(url);
+    final trimmedDetail = errorDetail?.trim() ?? '';
 
     return Center(
       child: Padding(
@@ -978,6 +963,19 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
               textAlign: TextAlign.center,
               style: GoogleFonts.cairo(color: Colors.white70, fontSize: 16),
             ),
+            if (trimmedDetail.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                trimmedDetail,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.poppins(
+                  color: Colors.white54,
+                  fontSize: 11.5,
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             Wrap(
               spacing: 10,
@@ -988,6 +986,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                   onPressed: () {
                     setState(() {
                       _hasError = false;
+                      _lastErrorDetail = null;
                       _initialized = false;
                       _isRetrying = false;
                     });

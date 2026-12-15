@@ -1151,11 +1151,16 @@ class _YouTubeOverlayContentState extends State<_YouTubeOverlayContent> {
                             overlayRadius: 12,
                           ),
                           activeTrackColor: session.primaryColor,
+                          secondaryActiveTrackColor: Colors.white60,
                           inactiveTrackColor: Colors.white30,
                           thumbColor: Colors.white,
                         ),
                         child: Slider(
                           value: sliderVal,
+                          secondaryTrackValue: session.bufferedSeconds.clamp(
+                            0.0,
+                            maxVal,
+                          ),
                           min: 0.0,
                           max: maxVal,
                           onChangeStart: (v) {

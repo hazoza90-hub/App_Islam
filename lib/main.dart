@@ -31,6 +31,7 @@ import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/it
 import 'package:islamic_app/screens/radio/services/radio_download_service.dart';
 import 'package:islamic_app/screens/radio/widgets/global_radio_mini_bar.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/playlist_service.dart';
+import 'package:media_kit/media_kit.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest.dart' as tz_data;
@@ -47,6 +48,7 @@ import 'widgets/active_adhan_stop_banner.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  MediaKit.ensureInitialized();
 
   ImageCacheConfig.configure();
 

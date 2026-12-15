@@ -58,6 +58,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
 
   StreamSubscription<Duration>? _positionSub;
   StreamSubscription<Duration?>? _durationSub;
+  StreamSubscription<Duration>? _bufferedSub;
 
   static const Color _gold = RecColors.gold;
 
@@ -67,6 +68,8 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
   final ValueNotifier<Duration> _positionNotifier =
   ValueNotifier(Duration.zero);
   final ValueNotifier<Duration> _durationNotifier =
+  ValueNotifier(Duration.zero);
+  final ValueNotifier<Duration> _bufferedNotifier =
   ValueNotifier(Duration.zero);
 
   bool _isLive = false;
@@ -104,6 +107,8 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
     _positionSub = null;
     _durationSub?.cancel();
     _durationSub = null;
+    _bufferedSub?.cancel();
+    _bufferedSub = null;
     final swapListener = _radioPlayerSwapListener;
     if (swapListener != null) {
       _radioRef?.removeListener(swapListener);
@@ -129,12 +134,15 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
     _albumArtController.dispose();
     _positionNotifier.dispose();
     _durationNotifier.dispose();
+    _bufferedNotifier.dispose();
     super.dispose();
   }
 
   void _bindStreamsToPlayer(AudioPlayer player) {
     _positionSub?.cancel();
     _durationSub?.cancel();
+    _bufferedSub?.cancel();
+    _bufferedNotifier.value = Duration.zero;
     _activePlayer = player;
 
     _positionSub = player.positionStream.listen((pos) {
@@ -149,6 +157,10 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
         }
       }
     });
+
+    _bufferedSub = player.bufferedPositionStream.listen((buf) {
+      _bufferedNotifier.value = buf;
+    });
   }
 
   void _attachPlayerBindings() {
@@ -159,10 +171,15 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
     _cancelListeners();
     _bindStreamsToPlayer(radio.player);
 
+    String? lastTrackUrl = radio.currentStation?.url;
     void onRadioChanged() {
       if (!mounted) return;
       if (!identical(_activePlayer, radio.player)) {
         _bindStreamsToPlayer(radio.player);
+        lastTrackUrl = radio.currentStation?.url;
+      } else if (radio.currentStation?.url != lastTrackUrl) {
+        lastTrackUrl = radio.currentStation?.url;
+        _bufferedNotifier.value = Duration.zero;
       }
     }
 
@@ -424,13 +441,18 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
         return ValueListenableBuilder<Duration>(
           valueListenable: _positionNotifier,
           builder: (_, position, __) {
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _buildProgressBar(isTablet, position, duration),
-                if (!_isLive && duration.inSeconds > 0)
-                  _buildRemainingTime(position, duration),
-              ],
+            return ValueListenableBuilder<Duration>(
+              valueListenable: _bufferedNotifier,
+              builder: (_, buffered, __) {
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _buildProgressBar(isTablet, position, duration, buffered),
+                    if (!_isLive && duration.inSeconds > 0)
+                      _buildRemainingTime(position, duration),
+                  ],
+                );
+              },
             );
           },
         );
@@ -913,7 +935,14 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
       bool isTablet,
       Duration position,
       Duration duration,
+      Duration buffered,
       ) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final secondaryColor = isDark ? Colors.white54 : Colors.black26;
+    final bufferedValue = duration.inMilliseconds > 0
+        ? (buffered.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0)
+        : 0.0;
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 24),
       child: _isLive
@@ -931,8 +960,9 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                 overlayRadius: isTablet ? 16 : 14,
               ),
               activeTrackColor: widget.primary,
+              secondaryActiveTrackColor: secondaryColor,
               inactiveTrackColor:
-              RecColors.primary(widget.primary, 0.2),
+              isDark ? Colors.white12 : RecColors.primary(widget.primary, 0.14),
               thumbColor: widget.primary,
               overlayColor:
               RecColors.primary(widget.primary, 0.15),
@@ -943,6 +973,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                   duration.inMilliseconds)
                   .clamp(0.0, 1.0)
                   : 0.0,
+              secondaryTrackValue: bufferedValue,
               onChanged: (v) {
                 final newPos = Duration(
                   milliseconds:

@@ -12,6 +12,7 @@ import 'package:islamic_app/screens/radio/widgets_surah_player_screen/theme/sp_s
 class SpProgressBar extends StatelessWidget {
   final Duration position;
   final Duration duration;
+  final Duration bufferedPosition;
   final bool isDark;
   final bool isTablet;
   final bool isOnline;
@@ -22,6 +23,7 @@ class SpProgressBar extends StatelessWidget {
     super.key,
     required this.position,
     required this.duration,
+    this.bufferedPosition = Duration.zero,
     required this.isDark,
     required this.isTablet,
     required this.isOnline,
@@ -39,6 +41,10 @@ class SpProgressBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final progress = duration.inMilliseconds > 0
         ? (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0)
+        : 0.0;
+    final bufferedProgress = duration.inMilliseconds > 0
+        ? (bufferedPosition.inMilliseconds / duration.inMilliseconds)
+            .clamp(0.0, 1.0)
         : 0.0;
 
     final timeStyle = GoogleFonts.poppins(
@@ -64,12 +70,18 @@ class SpProgressBar extends StatelessWidget {
                 overlayRadius: SpSizes.overlayRadius(isTablet),
               ),
               activeTrackColor: primary,
-              inactiveTrackColor: primary.withValues(alpha: 0.18),
+              secondaryActiveTrackColor:
+                  isDark
+                      ? Colors.white54
+                      : primary.withValues(alpha: 0.48),
+              inactiveTrackColor:
+                  isDark ? Colors.white12 : primary.withValues(alpha: 0.14),
               thumbColor: primary,
               overlayColor: primary.withValues(alpha: 0.15),
             ),
             child: Slider(
               value: progress,
+              secondaryTrackValue: bufferedProgress,
               onChanged: (v) {
                 final newPos = Duration(
                   milliseconds: (v * duration.inMilliseconds).toInt(),

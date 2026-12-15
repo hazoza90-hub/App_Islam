@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/services/Radio_Intillegence.dart';
 import 'package:islamic_app/screens/radio/services/audio_coordinator.dart';
+import 'package:islamic_app/screens/radio/services/online_surah_service.dart';
 import 'package:islamic_app/screens/radio/services/radio_download_service.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/models/downloadable_item.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/item_download_service.dart';
@@ -489,21 +490,54 @@ class _ProgressSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // âœ… Selector ظٹط±ط§ظ‚ط¨ position ظˆ duration ظپظ‚ط·
-    return Selector<RadioIntillegence, ({Duration position, Duration duration})>(
-      selector: (_, r) => (
-      position: r.player.position,
-      duration: r.player.duration ?? Duration.zero,
-      ),
+    return Selector2<
+      RadioIntillegence,
+      OnlineSurahService,
+      ({
+        Duration position,
+        Duration duration,
+        Duration bufferedPosition,
+        bool useOnlineSurah,
+      })
+    >(
+      selector: (_, r, onlineSurah) {
+        final useOnlineSurah =
+            isOnline &&
+            onlineSurah.currentStation != null &&
+            r.currentStation == null;
+        final pos = useOnlineSurah ? onlineSurah.position : r.player.position;
+        final dur =
+            useOnlineSurah
+                ? onlineSurah.duration
+                : (r.player.duration ?? Duration.zero);
+        final buf =
+            !isOnline
+                ? dur
+                : (useOnlineSurah
+                    ? onlineSurah.bufferedPosition
+                    : r.bufferedPosition);
+        return (
+          position: pos,
+          duration: dur,
+          bufferedPosition: buf,
+          useOnlineSurah: useOnlineSurah,
+        );
+      },
       builder: (_, data, __) => SpProgressBar(
         position: data.position,
         duration: data.duration,
+        bufferedPosition: data.bufferedPosition,
         isDark: isDark,
         isTablet: isTablet,
         isOnline: isOnline,
         primary: primary,
-        onSeek: (pos) async =>
-            context.read<RadioIntillegence>().player.seek(pos),
+        onSeek: (pos) async {
+          if (data.useOnlineSurah) {
+            await context.read<OnlineSurahService>().seek(pos);
+          } else {
+            await context.read<RadioIntillegence>().player.seek(pos);
+          }
+        },
       ),
     );
   }

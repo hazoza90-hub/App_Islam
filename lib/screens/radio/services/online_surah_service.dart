@@ -25,6 +25,7 @@ class OnlineSurahService extends ChangeNotifier {
   String? _error;
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
+  Duration _bufferedPosition = Duration.zero;
   List<int> _onlinePlaylist = [];
   int _currentIndex = 0;
   bool _isLooping = false;
@@ -46,6 +47,7 @@ class OnlineSurahService extends ChangeNotifier {
   String? get error => _error;
   Duration get position => _position;
   Duration get duration => _duration;
+  Duration get bufferedPosition => _bufferedPosition;
   bool get isLooping => _isLooping;
 
   int get currentSurahNumber =>
@@ -103,6 +105,20 @@ class OnlineSurahService extends ChangeNotifier {
       _safeNotify();
     });
 
+    DateTime lastBufNotify = DateTime.now();
+    Duration lastNotifiedBuf = Duration.zero;
+    _player!.bufferedPositionStream.listen((buf) {
+      if (_isDisposed) return;
+      _bufferedPosition = buf;
+      final now = DateTime.now();
+      if (now.difference(lastBufNotify).inMilliseconds >= 450 ||
+          (buf - lastNotifiedBuf).abs() >= const Duration(seconds: 1)) {
+        lastBufNotify = now;
+        lastNotifiedBuf = buf;
+        _safeNotify();
+      }
+    });
+
     _player!.processingStateStream.listen((state) {
       if (_isDisposed) return;
       if (state == ProcessingState.completed) {
@@ -152,6 +168,7 @@ class OnlineSurahService extends ChangeNotifier {
     _error = null;
     _isLoading = true;
     _isBuffering = true;
+    _bufferedPosition = Duration.zero;
     _currentStation = station;
     _onlinePlaylist = List<int>.generate(114, (i) => i + 1);
     _currentIndex = (surahNumber - 1).clamp(0, 113);
@@ -302,6 +319,7 @@ class OnlineSurahService extends ChangeNotifier {
     _isBuffering = false;
     _position = Duration.zero;
     _duration = Duration.zero;
+    _bufferedPosition = Duration.zero;
     _onlinePlaylist = [];
     _error = null;
     _safeNotify();

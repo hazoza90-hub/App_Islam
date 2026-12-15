@@ -47,6 +47,7 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
 
   late final List<RecitationSubItem> _directVideos;
   final Set<int> _failedIndexes = {};
+  final Map<int, String> _failedReasons = {};
 
   @override
   void initState() {
@@ -113,12 +114,14 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
 
     final seq = _pageChangeSeq;
     _failedIndexes.remove(index);
+    _failedReasons.remove(index);
     if (mounted) setState(() {});
 
     final item = _directVideos[index];
     final videoUrl = item.videoUrl ?? '';
     if (videoUrl.isEmpty) {
       _failedIndexes.add(index);
+      _failedReasons[index] = 'Empty video URL';
       if (mounted) setState(() {});
       return;
     }
@@ -179,6 +182,9 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
       debugPrint('⚠️ VideoFeed init error [$index]: $e');
       if (mounted && seq == _pageChangeSeq && _currentIndex == index) {
         _failedIndexes.add(index);
+        _failedReasons[index] =
+            _cacheManager.getController(playKey)?.value.errorDescription ??
+            e.toString();
         setState(() {});
       }
     }
@@ -299,6 +305,16 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
                     final vidId = VideoDownloadService.videoIdFromUrl(
                       rawVideoUrl,
                     );
+                    final errDetail =
+                        (_failedReasons[index] ??
+                                (url != null
+                                    ? _cacheManager
+                                        .getController(url)
+                                        ?.value
+                                        .errorDescription
+                                    : null))
+                            ?.trim() ??
+                        '';
                     return Container(
                       color: Colors.black,
                       padding: const EdgeInsets.all(24),
@@ -320,6 +336,19 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
                                 fontSize: 14,
                               ),
                             ),
+                            if (errDetail.isNotEmpty) ...[
+                              const SizedBox(height: 8),
+                              Text(
+                                errDetail,
+                                textAlign: TextAlign.center,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.poppins(
+                                  color: Colors.white54,
+                                  fontSize: 11.5,
+                                ),
+                              ),
+                            ],
                             const SizedBox(height: 16),
                             Wrap(
                               spacing: 10,

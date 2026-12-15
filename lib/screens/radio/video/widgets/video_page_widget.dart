@@ -430,48 +430,24 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
 
     return SizedBox(
       height: 20,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Positioned.fill(
-            child: Center(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(2),
-                child: SizedBox(
-                  height: 3,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      const ColoredBox(color: Colors.white24),
-                      FractionallySizedBox(
-                        alignment: AlignmentDirectional.centerStart,
-                        widthFactor: bufferedRatio,
-                        child: const ColoredBox(color: Colors.white54),
-                      ),
-                    ],
-                  ),
-                ),
+      child: SliderTheme(
+        data: SliderThemeData(
+          trackHeight: 3,
+          thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+          activeTrackColor: widget.primary,
+          secondaryActiveTrackColor: Colors.white70,
+          inactiveTrackColor: Colors.white24,
+          thumbColor: widget.primary,
+          overlayShape: SliderComponentShape.noOverlay,
+        ),
+        child: Slider(
+          value: playedRatio,
+          secondaryTrackValue: bufferedRatio,
+          onChanged:
+              (v) => c.seekTo(
+                Duration(milliseconds: (v * totalMs).toInt()),
               ),
-            ),
-          ),
-          SliderTheme(
-            data: SliderThemeData(
-              trackHeight: 3,
-              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
-              activeTrackColor: widget.primary,
-              inactiveTrackColor: Colors.transparent,
-              thumbColor: widget.primary,
-              overlayShape: SliderComponentShape.noOverlay,
-            ),
-            child: Slider(
-              value: playedRatio,
-              onChanged:
-                  (v) => c.seekTo(
-                    Duration(milliseconds: (v * totalMs).toInt()),
-                  ),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -525,7 +501,7 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
             FractionallySizedBox(
               alignment: AlignmentDirectional.centerStart,
               widthFactor: bufferedRatio,
-              child: const ColoredBox(color: Colors.white38),
+              child: const ColoredBox(color: Colors.white54),
             ),
             FractionallySizedBox(
               alignment: AlignmentDirectional.centerStart,

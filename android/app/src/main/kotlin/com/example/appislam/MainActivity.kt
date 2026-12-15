@@ -18,7 +18,6 @@ import java.util.Locale
 class MainActivity : AudioServiceActivity() {
     private val CHANNEL = "adhan_native_bridge"
     private var speechPlugin: NativeSpeechPlugin? = null
-    private var nativeExoVideoPlugin: NativeExoVideoPlugin? = null
     private var adhanChannel: MethodChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -26,7 +25,6 @@ class MainActivity : AudioServiceActivity() {
 
         val speechChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "native_speech")
         speechPlugin = NativeSpeechPlugin(this, speechChannel)
-        nativeExoVideoPlugin = NativeExoVideoPlugin(this, flutterEngine)
 
         createAllNotificationChannels()
         DailyRescheduleManager.scheduleDailyReschedule(this)
@@ -405,8 +403,6 @@ class MainActivity : AudioServiceActivity() {
         AdhanPlaybackService.onPlaybackStateChanged = null
         adhanChannel = null
         speechPlugin?.dispose()
-        nativeExoVideoPlugin?.disposeAll()
-        nativeExoVideoPlugin = null
         super.onDestroy()
     }
 }

@@ -15,6 +15,7 @@ import 'package:islamic_app/screens/radio/video/services/youtube_player_session.
 import 'package:islamic_app/screens/radio/video/widgets/global_youtube_player_overlay.dart';
 import 'package:islamic_app/screens/radio/video/widgets/smart_video_thumbnail.dart';
 import 'package:islamic_app/screens/radio/widgets/cached_image_widget.dart';
+import 'package:islamic_app/screens/radio/widgets_surah_player_screen/sp_progress_bar.dart';
 import 'package:provider/provider.dart';
 
 class _TestBootstrapHost extends StatefulWidget {
@@ -963,5 +964,101 @@ void main() {
         isNull,
       );
     });
+
+    test(
+      'YouTubePlayerSession bufferedFraction / bufferedSeconds updates cleanly and resets on video switch/close',
+      () async {
+        final session = YouTubePlayerSession();
+        session.configureForTest(testMode: true);
+
+        await session.open(
+          url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+          title: 'First Video',
+          subtitle: 'Channel',
+          primary: const Color(0xFF123C33),
+        );
+        session.simulateReadyForTest(duration: 200);
+        expect(session.bufferedFraction, 0.0);
+        expect(session.bufferedSeconds, 0.0);
+
+        session.handleBridgePayloadForTest(<String, dynamic>{
+          'type': 'tick',
+          'state': 1,
+          'currentTime': 30.0,
+          'duration': 200.0,
+          'loadedFraction': 0.45,
+        });
+        expect(session.bufferedFraction, closeTo(0.45, 0.001));
+        expect(session.bufferedSeconds, closeTo(90.0, 0.01));
+
+        session.handleBridgePayloadForTest(<String, dynamic>{
+          'type': 'tick',
+          'state': 1,
+          'currentTime': 40.0,
+          'duration': 200.0,
+          'loadedFraction': 1.5,
+        });
+        expect(session.bufferedFraction, 1.0);
+        expect(session.bufferedSeconds, 200.0);
+
+        await session.open(
+          url: 'https://www.youtube.com/watch?v=9bZkp7q19f0',
+          title: 'Second Video',
+          subtitle: 'Channel',
+          primary: const Color(0xFF123C33),
+        );
+        expect(session.bufferedFraction, 0.0);
+        expect(session.bufferedSeconds, 0.0);
+
+        session.simulateReadyForTest(duration: 100);
+        session.handleBridgePayloadForTest(<String, dynamic>{
+          'type': 'tick',
+          'state': 1,
+          'currentTime': 10.0,
+          'duration': 100.0,
+          'loadedFraction': 0.5,
+        });
+        expect(session.bufferedSeconds, closeTo(50.0, 0.01));
+
+        await session.close();
+        expect(session.bufferedFraction, 0.0);
+        expect(session.bufferedSeconds, 0.0);
+      },
+    );
+
+    testWidgets(
+      'SpProgressBar renders secondaryTrackValue matching bufferedPosition / duration',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: const [
+              AppLocalizations.delegate,
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            home: Scaffold(
+              body: SpProgressBar(
+                position: const Duration(seconds: 30),
+                duration: const Duration(seconds: 120),
+                bufferedPosition: const Duration(seconds: 75),
+                isDark: false,
+                isTablet: false,
+                isOnline: true,
+                primary: const Color(0xFF123C33),
+                onSeek: (_) {},
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        final slider = tester.widget<Slider>(find.byType(Slider));
+        expect(slider.value, closeTo(0.25, 0.001));
+        expect(slider.secondaryTrackValue, closeTo(0.625, 0.001));
+      },
+    );
   });
 }

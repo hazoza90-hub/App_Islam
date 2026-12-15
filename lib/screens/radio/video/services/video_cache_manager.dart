@@ -454,10 +454,6 @@ class VideoCacheManager {
     _initCompleters.clear();
     _accessOrder.clear();
     _savedPositions.clear();
-
-    if (_controllerFactoryForTest == null) {
-      unawaited(SmartVideoController.disposeAllNative());
-    }
   }
 
   int get cachedCount => _cache.length;

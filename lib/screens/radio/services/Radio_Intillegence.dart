@@ -192,8 +192,18 @@ class RadioIntillegence extends ChangeNotifier {
     _durationSub = _player.durationStream.listen((duration) {
       _applyDurationUpdate(duration);
     });
+    DateTime lastBufferedNotify = DateTime.now();
+    Duration lastNotifiedBuffered = Duration.zero;
     _bufferedPositionSub = _player.bufferedPositionStream.listen((buffered) {
       _bufferedPosition = buffered;
+      final now = DateTime.now();
+      if (now.difference(lastBufferedNotify).inMilliseconds >= 500 ||
+          (buffered - lastNotifiedBuffered).abs() >=
+              const Duration(seconds: 1)) {
+        lastBufferedNotify = now;
+        lastNotifiedBuffered = buffered;
+        notifyListeners();
+      }
     });
 
     _processingStateSub = _player.processingStateStream.listen((state) {
