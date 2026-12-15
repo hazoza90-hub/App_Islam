@@ -3,7 +3,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -136,7 +135,44 @@ class SmartVideoController extends ChangeNotifier {
     'cache-pause': 'yes',
     'cache-pause-wait': '1',
     'network-timeout': '15',
+    'hwdec': 'auto-safe',
   };
+
+  static const List<String> _fatalErrorPatterns = <String>[
+    'failed to open',
+    'could not open',
+    'cannot open',
+    'failed to recognize file format',
+    'unrecognized file format',
+    'no video or audio streams',
+    'loading failed',
+    'http error',
+    '403',
+    '404',
+    '410',
+    '500',
+    '502',
+    '503',
+    'connection refused',
+    'connection reset',
+    'no route to host',
+    'timed out',
+    'timeout',
+    'network is unreachable',
+    'name or service not known',
+    'unable to resolve host',
+  ];
+
+  @visibleForTesting
+  static bool isFatalMediaKitError(String message) {
+    final lower = message.toLowerCase();
+    for (final pattern in _fatalErrorPatterns) {
+      if (lower.contains(pattern)) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   final String dataSource;
   final bool isNetwork;
@@ -283,7 +319,13 @@ class SmartVideoController extends ChangeNotifier {
     _subs.add(
       player.stream.playing.listen((playing) {
         if (_isDisposed) return;
-        _updateValue(_value.copyWith(isPlaying: playing));
+        _updateValue(
+          _value.copyWith(
+            isPlaying: playing,
+            hasError: playing ? false : _value.hasError,
+            clearErrorDescription: playing,
+          ),
+        );
       }),
     );
 
@@ -309,7 +351,8 @@ class SmartVideoController extends ChangeNotifier {
           _value.copyWith(
             duration: duration,
             isInitialized: readyNow || _value.isInitialized,
-            clearErrorDescription: readyNow ? true : false,
+            hasError: readyNow ? false : _value.hasError,
+            clearErrorDescription: readyNow,
           ),
         );
         if (readyNow) {
@@ -364,6 +407,17 @@ class SmartVideoController extends ChangeNotifier {
         if (_isDisposed) return;
         final message = error.trim();
         if (message.isEmpty) return;
+        debugPrint('⚠️ media_kit error: $message');
+
+        if (!isFatalMediaKitError(message)) {
+          return;
+        }
+
+        if (_value.isInitialized &&
+            (player.state.playing || _value.isPlaying)) {
+          return;
+        }
+
         _updateValue(
           _value.copyWith(
             hasError: true,
@@ -384,6 +438,7 @@ class SmartVideoController extends ChangeNotifier {
     _updateValue(
       _value.copyWith(
         isInitialized: true,
+        hasError: false,
         clearErrorDescription: true,
         size: Size(_knownWidth.toDouble(), _knownHeight.toDouble()),
       ),

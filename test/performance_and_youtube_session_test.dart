@@ -1060,5 +1060,43 @@ void main() {
         expect(slider.secondaryTrackValue, closeTo(0.625, 0.001));
       },
     );
+
+    test(
+      'SmartVideoController.isFatalMediaKitError filters non-fatal warnings from fatal open/network errors',
+      () {
+        expect(
+          SmartVideoController.isFatalMediaKitError(
+            'Failed to create HW uploader',
+          ),
+          isFalse,
+        );
+        expect(
+          SmartVideoController.isFatalMediaKitError('Invalid NAL unit size'),
+          isFalse,
+        );
+        expect(
+          SmartVideoController.isFatalMediaKitError(
+            'Failed to open https://archive.org/download/sample/video.mp4',
+          ),
+          isTrue,
+        );
+        expect(
+          SmartVideoController.isFatalMediaKitError(
+            'Failed to recognize file format.',
+          ),
+          isTrue,
+        );
+        expect(
+          SmartVideoController.isFatalMediaKitError('HTTP error 404 Not Found'),
+          isTrue,
+        );
+        expect(
+          SmartVideoController.isFatalMediaKitError(
+            'Connection timed out after 15000ms',
+          ),
+          isTrue,
+        );
+      },
+    );
   });
 }
