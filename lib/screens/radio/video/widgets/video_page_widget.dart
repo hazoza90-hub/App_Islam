@@ -1,4 +1,4 @@
-﻿// lib/screens/radio/video/video_page_widget.dart
+﻿// lib/screens/radio/video/widgets/video_page_widget.dart
 
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -19,6 +19,9 @@ class VideoPageWidget extends StatefulWidget {
   final bool isActive;
   final bool showSwipeHint;
   final bool showBottomInfo;
+  final ValueChanged<bool>? onSliderDragChanged;
+  final ValueChanged<bool>? onFullscreenChanged;
+  final VoidCallback? onMinimize;
 
   const VideoPageWidget({
     super.key,
@@ -29,32 +32,47 @@ class VideoPageWidget extends StatefulWidget {
     required this.isActive,
     this.showSwipeHint = false,
     this.showBottomInfo = true,
+    this.onSliderDragChanged,
+    this.onFullscreenChanged,
+    this.onMinimize,
   });
 
   @override
-  State<VideoPageWidget> createState() => _VideoPageWidgetState();
+  State<VideoPageWidget> createState() => VideoPageWidgetState();
 }
 
-class _VideoPageWidgetState extends State<VideoPageWidget> {
-  bool _showControls = false;
-  bool _isCleanMode = false;
-  bool _showCleanBar = true;
-  bool _isFullscreen = false;
+class VideoPageWidgetState extends State<VideoPageWidget> {
+  final ValueNotifier<bool> _showControls = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> _isCleanMode = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> _showCleanBar = ValueNotifier<bool>(true);
+  final ValueNotifier<bool> _isFullscreen = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> _isDraggingSlider = ValueNotifier<bool>(false);
+  final ValueNotifier<double> _dragSliderRatio = ValueNotifier<double>(0.0);
+
   Timer? _hideTimer;
   Timer? _cleanBarTimer;
+
+  // Tracks which controller already received initial auto-play for this activation
+  // so rebuilds / didUpdateWidget NEVER fight an explicit user pause().
+  SmartVideoController? _autoPlayedForController;
+
+  bool get isFullscreen => _isFullscreen.value;
+
+  void exitFullscreen() {
+    if (_isFullscreen.value) {
+      _toggleFullscreen();
+    }
+  }
 
   @override
   void initState() {
     super.initState();
-    widget.controller?.addListener(_onUpdate);
 
-    // âœ… ط£ط¸ظ‡ط± ط§ظ„ط£ط²ط±ط§ط± ط£ظˆظ„ ظ…ط±ط© ط¹ظ†ط¯ ط§ظ„ط¯ط®ظˆظ„
     if (widget.isActive && widget.isInitialized) {
-      _showControls = true;
+      _showControls.value = true;
       _startHideTimer();
     }
 
-    // âœ… ط´ط؛ظ‘ظ„ طھظ„ظ‚ط§ط¦ظٹط§ظ‹ ط¨ط¹ط¯ ط¨ظ†ط§ط، ط§ظ„طµظپط­ط©
     _ensureAutoPlayIfNeeded();
   }
 
@@ -62,55 +80,81 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
   void didUpdateWidget(covariant VideoPageWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
 
-    if (oldWidget.controller != widget.controller) {
-      oldWidget.controller?.removeListener(_onUpdate);
-      widget.controller?.addListener(_onUpdate);
+    if (!identical(oldWidget.controller, widget.controller)) {
+      _autoPlayedForController = null;
     }
 
-    // âœ… ط¥ط°ط§ ط§ظ„طµظپط­ط© ط£طµط¨ط­طھ ظ†ط´ط·ط©طŒ ط£ط¸ظ‡ط± ط§ظ„ط£ط²ط±ط§ط± ظ…ط¤ظ‚طھط§ظ‹
     if (widget.isActive && !oldWidget.isActive) {
-      setState(() => _showControls = true);
+      _autoPlayedForController = null;
+      _showControls.value = true;
       _startHideTimer();
     }
 
-    // âœ… ط´ط؛ظ‘ظ„ طھظ„ظ‚ط§ط¦ظٹط§ظ‹ ط¹ظ†ط¯ ط§ظ„ط±ط¬ظˆط¹/ط¥ط¹ط§ط¯ط© ط§ظ„ط¨ظ†ط§ط،
+    if (!widget.isActive && oldWidget.isActive) {
+      _autoPlayedForController = null;
+      _hideTimer?.cancel();
+    }
+
     _ensureAutoPlayIfNeeded();
   }
 
-  void _onUpdate() {
-    if (mounted) setState(() {});
+  void _ensureAutoPlayIfNeeded() {
+    if (!widget.isActive) return;
+    final c = widget.controller;
+    if (c == null || !widget.isInitialized || c.isDisposed) return;
+
+    // Never override an explicit user pause or re-trigger after already auto-playing.
+    if (c.hasUserPaused || identical(_autoPlayedForController, c)) return;
+
+    _autoPlayedForController = c;
+    if (!c.value.isPlaying) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted ||
+            !widget.isActive ||
+            !identical(widget.controller, c) ||
+            c.isDisposed ||
+            c.hasUserPaused ||
+            c.value.isPlaying) {
+          return;
+        }
+        unawaited(c.play());
+        _startHideTimer();
+      });
+    }
   }
 
   void _togglePlayPause() {
     HapticFeedback.lightImpact();
     final c = widget.controller;
-    if (c == null) return;
+    if (c == null || c.isDisposed) return;
 
     if (c.value.isPlaying) {
-      c.pause();
-      setState(() => _showControls = true);
+      unawaited(c.pause(userInitiated: true));
+      _showControls.value = true;
       _hideTimer?.cancel();
     } else {
-      c.play();
+      unawaited(c.play());
       _startHideTimer();
     }
   }
 
   void _toggleControls() {
-    if (_isCleanMode) {
-      setState(() => _showCleanBar = !_showCleanBar);
-      if (_showCleanBar) _startCleanBarTimer();
+    if (_isCleanMode.value) {
+      _showCleanBar.value = !_showCleanBar.value;
+      if (_showCleanBar.value) _startCleanBarTimer();
       return;
     }
-    setState(() => _showControls = !_showControls);
-    if (_showControls) _startHideTimer();
+    _showControls.value = !_showControls.value;
+    if (_showControls.value) _startHideTimer();
   }
 
   void _startHideTimer() {
     _hideTimer?.cancel();
     _hideTimer = Timer(const Duration(seconds: 3), () {
-      if (mounted && (widget.controller?.value.isPlaying ?? false)) {
-        setState(() => _showControls = false);
+      if (!mounted) return;
+      final c = widget.controller;
+      if (c != null && c.value.isPlaying && !_isDraggingSlider.value) {
+        _showControls.value = false;
       }
     });
   }
@@ -118,13 +162,17 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
   void _startCleanBarTimer() {
     _cleanBarTimer?.cancel();
     _cleanBarTimer = Timer(const Duration(seconds: 4), () {
-      if (mounted) setState(() => _showCleanBar = false);
+      if (mounted && !_isDraggingSlider.value) {
+        _showCleanBar.value = false;
+      }
     });
   }
 
   void _toggleFullscreen() {
-    setState(() => _isFullscreen = !_isFullscreen);
-    if (_isFullscreen) {
+    final next = !_isFullscreen.value;
+    _isFullscreen.value = next;
+    widget.onFullscreenChanged?.call(next);
+    if (next) {
       SystemChrome.setPreferredOrientations([
         DeviceOrientation.landscapeLeft,
         DeviceOrientation.landscapeRight,
@@ -138,11 +186,9 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
 
   void _toggleCleanMode() {
     HapticFeedback.lightImpact();
-    setState(() {
-      _isCleanMode = !_isCleanMode;
-      _showCleanBar = true;
-    });
-    if (_isCleanMode) _startCleanBarTimer();
+    _isCleanMode.value = !_isCleanMode.value;
+    _showCleanBar.value = true;
+    if (_isCleanMode.value) _startCleanBarTimer();
   }
 
   String _fmt(Duration d) {
@@ -151,7 +197,7 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
     return '$m:$s';
   }
 
-  double _btnSize() {
+  double _btnSize(BuildContext context) {
     final w = MediaQuery.of(context).size.shortestSide;
     return w < 360
         ? 38
@@ -160,7 +206,7 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
         : 52;
   }
 
-  double _playBtnSize() {
+  double _playBtnSize(BuildContext context) {
     final w = MediaQuery.of(context).size.shortestSide;
     return w < 360
         ? 54
@@ -169,7 +215,7 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
         : 76;
   }
 
-  double _sideBtnSize() {
+  double _sideBtnSize(BuildContext context) {
     final w = MediaQuery.of(context).size.shortestSide;
     return w < 360
         ? 38
@@ -182,12 +228,15 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
   void dispose() {
     _hideTimer?.cancel();
     _cleanBarTimer?.cancel();
-    widget.controller?.removeListener(_onUpdate);
-
-    if (_isFullscreen) {
-      SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    if (_isDraggingSlider.value) {
+      widget.onSliderDragChanged?.call(false);
     }
+    _showControls.dispose();
+    _isCleanMode.dispose();
+    _showCleanBar.dispose();
+    _isFullscreen.dispose();
+    _isDraggingSlider.dispose();
+    _dragSliderRatio.dispose();
 
     super.dispose();
   }
@@ -214,37 +263,10 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
     );
   }
 
-  void _ensureAutoPlayIfNeeded() {
-    if (!widget.isActive) return;
-    if (widget.controller == null) return;
-
-    // âœ… ط­ط§ظˆظ„ ظپظˆط±ط§ظ‹ ط¨ط¯ظˆظ† ط§ظ†طھط¸ط§ط± frame
-    if (widget.isInitialized && !widget.controller!.value.isPlaying) {
-      widget.controller!.play();
-      return;
-    }
-
-    // âœ… ط¥ط°ط§ ظ„ظ… ظٹظƒظ† ط¬ط§ظ‡ط²ط§ظ‹ ط¨ط¹ط¯طŒ ط§ظ†طھط¸ط± ط«ظ… ط­ط§ظˆظ„
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      if (widget.controller == null) return;
-      if (!widget.isInitialized) return;
-
-      if (!widget.controller!.value.isPlaying) {
-        widget.controller!.play();
-      }
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
-    final ready = widget.isInitialized && widget.controller != null;
-    final playing = c?.value.isPlaying ?? false;
-    final hasError = c?.value.hasError ?? false;
-    final pos = c?.value.position ?? Duration.zero;
-    final dur = c?.value.duration ?? Duration.zero;
-    final bufferedEnd = c?.value.bufferedEnd ?? Duration.zero;
+    final ready = widget.isInitialized && c != null && !c.isDisposed;
     final sb = MediaQuery.of(context).padding.bottom;
 
     return GestureDetector(
@@ -255,18 +277,9 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            if (ready && !hasError)
-              Center(
-                child: AspectRatio(
-                  aspectRatio:
-                      c!.value.aspectRatio > 0 ? c.value.aspectRatio : 16 / 9,
-                  child: c.buildTextureWidget(),
-                ),
-              )
-            else if (hasError)
-              const Center(
-                child: Icon(Icons.error_outline, color: Colors.red, size: 40),
-              )
+            // Stable video Texture subtree (rebuilt only if controller/size changes)
+            if (ready)
+              _VideoTextureLayer(controller: c, primary: widget.primary)
             else
               Center(
                 child: Column(
@@ -288,126 +301,193 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
                 ),
               ),
 
-            // â•گâ•گâ•گ Clean Mode â•گâ•گâ•گ
-            if (_isCleanMode) ...[
-              if (_showCleanBar && ready)
-                Positioned(
-                  bottom: sb + 10,
-                  left: 16,
-                  right: 16,
-                  child: _Glass(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _slider(c!, pos, bufferedEnd, dur),
-                        _timeRow(pos, dur, playing),
-                      ],
-                    ),
-                  ),
-                ),
-              Positioned(
-                bottom: sb + 60,
-                right: 16,
-                child: _GlassBtn(
-                  size: 32,
-                  icon: Icons.visibility_rounded,
-                  onTap: _toggleCleanMode,
-                ),
-              ),
-              if (!_showCleanBar) _thinBar(pos, bufferedEnd, dur),
-            ],
+            // Targeted reactive controls & buffering overlay
+            if (ready)
+              ListenableBuilder(
+                listenable: Listenable.merge([
+                  c,
+                  _showControls,
+                  _isCleanMode,
+                  _showCleanBar,
+                  _isFullscreen,
+                  _isDraggingSlider,
+                  _dragSliderRatio,
+                ]),
+                builder: (context, _) {
+                  final v = c.value;
+                  if (v.hasError) return const SizedBox.shrink();
 
-            // â•گâ•گâ•گ Normal Mode â•گâ•گâ•گ
-            if (!_isCleanMode) ...[
-              if (!playing && !_showControls && ready)
-                Center(
-                  child: _GlassBtn(
-                    size: _playBtnSize(),
-                    icon: Icons.play_arrow_rounded,
-                    iconSize: _playBtnSize() * 0.55,
-                    onTap: _togglePlayPause,
-                  ),
-                ),
+                  final playing = v.isPlaying;
+                  final buffering = v.isBuffering;
+                  final pos = v.position;
+                  final dur = v.duration;
+                  final bufferedEnd = v.bufferedEnd;
+                  final showControls = _showControls.value;
+                  final isClean = _isCleanMode.value;
+                  final showCleanBar = _showCleanBar.value;
+                  final isFs = _isFullscreen.value;
 
-              if (_showControls && ready) ...[
-                Center(
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
+                  return Stack(
+                    fit: StackFit.expand,
                     children: [
-                      _GlassBtn(
-                        size: _btnSize(),
-                        icon: Icons.replay_10_rounded,
-                        onTap:
-                            () => c!.seekTo(pos - const Duration(seconds: 10)),
-                      ),
-                      SizedBox(width: _btnSize() * 0.5),
-                      _GlassBtn(
-                        size: _playBtnSize(),
-                        icon:
-                            playing
-                                ? Icons.pause_rounded
-                                : Icons.play_arrow_rounded,
-                        iconSize: _playBtnSize() * 0.55,
-                        onTap: _togglePlayPause,
-                      ),
-                      SizedBox(width: _btnSize() * 0.5),
-                      _GlassBtn(
-                        size: _btnSize(),
-                        icon: Icons.forward_10_rounded,
-                        onTap:
-                            () => c!.seekTo(pos + const Duration(seconds: 10)),
-                      ),
-                    ],
-                  ),
-                ),
-                Positioned(
-                  bottom: _isFullscreen
-                      ? MediaQuery.of(context).padding.bottom + 80
-                      : sb + 60,
-                  left: _isFullscreen ? 60 : 16,
-                  right: _isFullscreen ? 80 : 16,
-                  child: _Glass(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _slider(c!, pos, bufferedEnd, dur),
-                        _timeRow(pos, dur, null),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-
-              if (widget.showBottomInfo && !_isFullscreen) _info(sb),
-              if (ready) _sideActions(c!, sb),
-              if (!_showControls && ready) _thinBar(pos, bufferedEnd, dur),
-
-              if (widget.showSwipeHint && !_isFullscreen)
-                Positioned(
-                  top: 16,
-                  left: 0,
-                  right: 0,
-                  child: Center(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.4),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        context.tr.radioSwipeBackToAudio,
-                        style: GoogleFonts.cairo(
-                          fontSize: 10,
-                          color: Colors.white54,
+                      // Always-visible buffering indicator even when controls are hidden
+                      if (buffering && (!showControls || isClean))
+                        IgnorePointer(
+                          child: Center(
+                            child: Container(
+                              key: const ValueKey(
+                                'video_page_buffering_indicator',
+                              ),
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.55),
+                                shape: BoxShape.circle,
+                              ),
+                              child: CircularProgressIndicator(
+                                color: widget.primary,
+                                strokeWidth: 2.6,
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
+
+                      // Clean Mode
+                      if (isClean) ...[
+                        if (showCleanBar)
+                          Positioned(
+                            bottom: sb + 10,
+                            left: 16,
+                            right: 16,
+                            child: _Glass(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _slider(c, pos, bufferedEnd, dur),
+                                  _timeRow(pos, dur, playing),
+                                ],
+                              ),
+                            ),
+                          ),
+                        Positioned(
+                          bottom: sb + 60,
+                          right: 16,
+                          child: _GlassBtn(
+                            size: 32,
+                            icon: Icons.visibility_rounded,
+                            onTap: _toggleCleanMode,
+                          ),
+                        ),
+                        if (!showCleanBar) _thinBar(pos, bufferedEnd, dur),
+                      ],
+
+                      // Normal Mode
+                      if (!isClean) ...[
+                        if (!playing && !buffering && !showControls)
+                          Center(
+                            child: _GlassBtn(
+                              size: _playBtnSize(context),
+                              icon: Icons.play_arrow_rounded,
+                              iconSize: _playBtnSize(context) * 0.55,
+                              onTap: _togglePlayPause,
+                            ),
+                          ),
+
+                        if (showControls) ...[
+                          Center(
+                            child: Directionality(
+                              textDirection: TextDirection.ltr,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _GlassBtn(
+                                    size: _btnSize(context),
+                                    icon: Icons.replay_10_rounded,
+                                    onTap:
+                                        () => c.seekTo(
+                                          pos - const Duration(seconds: 10),
+                                        ),
+                                  ),
+                                  SizedBox(width: _btnSize(context) * 0.5),
+                                  _GlassBtn(
+                                    size: _playBtnSize(context),
+                                    icon:
+                                        playing
+                                            ? Icons.pause_rounded
+                                            : Icons.play_arrow_rounded,
+                                    iconSize: _playBtnSize(context) * 0.55,
+                                    showSpinner: buffering,
+                                    spinnerColor: widget.primary,
+                                    onTap: _togglePlayPause,
+                                  ),
+                                  SizedBox(width: _btnSize(context) * 0.5),
+                                  _GlassBtn(
+                                    size: _btnSize(context),
+                                    icon: Icons.forward_10_rounded,
+                                    onTap:
+                                        () => c.seekTo(
+                                          pos + const Duration(seconds: 10),
+                                        ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            bottom:
+                                isFs
+                                    ? MediaQuery.of(context).padding.bottom + 80
+                                    : sb + 60,
+                            left: isFs ? 60 : 16,
+                            right: isFs ? 80 : 16,
+                            child: _Glass(
+                              child: Directionality(
+                                textDirection: TextDirection.ltr,
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    _slider(c, pos, bufferedEnd, dur),
+                                    _timeRow(pos, dur, null),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+
+                        if (widget.showBottomInfo && !isFs) _info(sb, isFs),
+                        _sideActions(c, sb, isFs),
+                        if (!showControls) _thinBar(pos, bufferedEnd, dur),
+
+                        if (widget.showSwipeHint && !isFs)
+                          Positioned(
+                            top: 16,
+                            left: 0,
+                            right: 0,
+                            child: Center(
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.4),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  context.tr.radioSwipeBackToAudio,
+                                  style: GoogleFonts.cairo(
+                                    fontSize: 10,
+                                    color: Colors.white54,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ],
+                  );
+                },
+              ),
           ],
         ),
       ),
@@ -421,45 +501,78 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
     Duration dur,
   ) {
     final totalMs = dur.inMilliseconds;
-    final playedRatio =
+    final actualRatio =
         totalMs > 0 ? (pos.inMilliseconds / totalMs).clamp(0.0, 1.0) : 0.0;
+    final displayRatio =
+        _isDraggingSlider.value
+            ? _dragSliderRatio.value.clamp(0.0, 1.0)
+            : actualRatio;
     final bufferedRatio =
         totalMs > 0
             ? (bufferedEnd.inMilliseconds / totalMs).clamp(0.0, 1.0)
             : 0.0;
 
     return SizedBox(
-      height: 20,
+      height: 22,
       child: SliderTheme(
         data: SliderThemeData(
-          trackHeight: 3,
-          thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+          trackHeight: 3.2,
+          thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5.5),
           activeTrackColor: widget.primary,
           secondaryActiveTrackColor: Colors.white70,
           inactiveTrackColor: Colors.white24,
           thumbColor: widget.primary,
-          overlayShape: SliderComponentShape.noOverlay,
+          overlayShape: const RoundSliderOverlayShape(overlayRadius: 11),
         ),
         child: Slider(
-          value: playedRatio,
+          value: displayRatio,
           secondaryTrackValue: bufferedRatio,
-          onChanged:
-              (v) => c.seekTo(
-                Duration(milliseconds: (v * totalMs).toInt()),
-              ),
+          onChangeStart: (v) {
+            _hideTimer?.cancel();
+            _cleanBarTimer?.cancel();
+            _isDraggingSlider.value = true;
+            _dragSliderRatio.value = v.clamp(0.0, 1.0);
+            widget.onSliderDragChanged?.call(true);
+          },
+          onChanged: (v) {
+            _dragSliderRatio.value = v.clamp(0.0, 1.0);
+          },
+          onChangeEnd: (v) {
+            _isDraggingSlider.value = false;
+            widget.onSliderDragChanged?.call(false);
+            if (totalMs > 0) {
+              unawaited(
+                c.seekTo(
+                  Duration(milliseconds: (v.clamp(0.0, 1.0) * totalMs).round()),
+                ),
+              );
+            }
+            if (_isCleanMode.value) {
+              _startCleanBarTimer();
+            } else {
+              _startHideTimer();
+            }
+          },
         ),
       ),
     );
   }
 
   Widget _timeRow(Duration pos, Duration dur, bool? playing) {
+    final totalMs = dur.inMilliseconds;
+    final shownPos =
+        (_isDraggingSlider.value && totalMs > 0)
+            ? Duration(
+              milliseconds: (_dragSliderRatio.value * totalMs).round(),
+            )
+            : pos;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(
-            _fmt(pos),
+            _fmt(shownPos),
             style: GoogleFonts.poppins(fontSize: 10, color: Colors.white70),
           ),
           if (playing != null)
@@ -514,13 +627,11 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
     );
   }
 
-  Widget _info(double sb) {
+  Widget _info(double sb, bool isFs) {
     return Positioned(
-      bottom: _isFullscreen
-          ? MediaQuery.of(context).padding.bottom + 10
-          : sb + 20,
-      left: _isFullscreen ? 60 : 16,
-      right: _isFullscreen ? 100 : 70,
+      bottom: isFs ? MediaQuery.of(context).padding.bottom + 10 : sb + 20,
+      left: isFs ? 60 : 16,
+      right: isFs ? 100 : 70,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -552,28 +663,33 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
     );
   }
 
-  Widget _sideActions(SmartVideoController c, double sb) {
-    final s = _sideBtnSize();
+  Widget _sideActions(SmartVideoController c, double sb, bool isFs) {
+    final s = _sideBtnSize(context);
     final vid = VideoDownloadService.videoIdFromUrl(widget.item.videoUrl ?? '');
 
     return Positioned(
-      right: _isFullscreen ? 20 : 12,
-      bottom: _isFullscreen
-          ? MediaQuery.of(context).padding.bottom + 30
-          : sb + 80,
+      right: isFs ? 20 : 12,
+      bottom: isFs ? MediaQuery.of(context).padding.bottom + 30 : sb + 80,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (widget.onMinimize != null && !isFs) ...[
+            _SideBtn(
+              size: s,
+              icon: Icons.picture_in_picture_alt_rounded,
+              label: context.tr.radioMinimize,
+              onTap: widget.onMinimize!,
+            ),
+            const SizedBox(height: 14),
+          ],
           _SideBtn(
             size: s,
             icon:
-                _isFullscreen
+                isFs
                     ? Icons.fullscreen_exit_rounded
                     : Icons.fullscreen_rounded,
             label:
-                _isFullscreen
-                    ? context.tr.radioMinimize
-                    : context.tr.radioFullscreen,
+                isFs ? context.tr.radioMinimize : context.tr.radioFullscreen,
             onTap: _toggleFullscreen,
           ),
           const SizedBox(height: 14),
@@ -596,7 +712,7 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
                     : context.tr.radioMuted,
             onTap: () {
               HapticFeedback.selectionClick();
-              c.setVolume(c.value.volume > 0 ? 0 : 1);
+              unawaited(c.setVolume(c.value.volume > 0 ? 0 : 1));
             },
           ),
           const SizedBox(height: 14),
@@ -664,9 +780,36 @@ class _VideoPageWidgetState extends State<VideoPageWidget> {
   }
 }
 
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-// Download Sheet
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
+/// Isolated video surface subtree so position/buffered updates never rebuild
+/// the Flutter `Texture` widget unnecessarily.
+class _VideoTextureLayer extends StatelessWidget {
+  final SmartVideoController controller;
+  final Color primary;
+
+  const _VideoTextureLayer({required this.controller, required this.primary});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (_, __) {
+        final v = controller.value;
+        if (v.hasError) {
+          return const Center(
+            child: Icon(Icons.error_outline, color: Colors.red, size: 40),
+          );
+        }
+        return Center(
+          child: AspectRatio(
+            aspectRatio: v.aspectRatio > 0 ? v.aspectRatio : 16 / 9,
+            child: controller.buildTextureWidget(),
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _DownloadSheet extends StatefulWidget {
   final RecitationSubItem item;
   final Color primary;
@@ -706,7 +849,6 @@ class _DownloadSheetState extends State<_DownloadSheet> {
       return;
     }
 
-    // لا ترسل طلب HEAD قبل أن ينجح الفيديو في التهيئة والبدء حتى لا ينافس تدفق الفيديو
     if (!widget.isVideoInitialized) {
       if (mounted) {
         setState(() => _loading = false);
@@ -715,11 +857,12 @@ class _DownloadSheetState extends State<_DownloadSheet> {
     }
 
     final s = await VideoSizeService().getSize(widget.videoUrl);
-    if (mounted)
+    if (mounted) {
       setState(() {
         _size = s;
         _loading = false;
       });
+    }
   }
 
   @override
@@ -734,7 +877,6 @@ class _DownloadSheetState extends State<_DownloadSheet> {
         builder: (_, dl, __) {
           final st = dl.getStatus(widget.videoId);
           final pr = dl.getProgress(widget.videoId);
-          final lp = dl.getLocalPath(widget.videoId);
           return Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -763,7 +905,9 @@ class _DownloadSheetState extends State<_DownloadSheet> {
                 decoration: BoxDecoration(
                   color: Colors.white.withValues(alpha: 0.05),
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.08),
+                  ),
                 ),
                 child: Column(
                   children: [
@@ -851,10 +995,15 @@ class _DownloadSheetState extends State<_DownloadSheet> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                _btn(context.tr.radioDelete, Icons.delete_rounded, Colors.red, () {
-                  dl.deleteDownload(widget.videoId);
-                  Navigator.pop(context);
-                }),
+                _btn(
+                  context.tr.radioDelete,
+                  Icons.delete_rounded,
+                  Colors.red,
+                  () {
+                    dl.deleteDownload(widget.videoId);
+                    Navigator.pop(context);
+                  },
+                ),
               ] else
                 _btn(
                   context.tr.radioDownloadVideo,
@@ -891,7 +1040,9 @@ class _DownloadSheetState extends State<_DownloadSheet> {
         padding: const EdgeInsets.symmetric(vertical: 14),
         decoration: BoxDecoration(
           gradient:
-              filled ? LinearGradient(colors: [c, c.withValues(alpha: 0.8)]) : null,
+              filled
+                  ? LinearGradient(colors: [c, c.withValues(alpha: 0.8)])
+                  : null,
           color: filled ? null : c.withValues(alpha: 0.1),
           borderRadius: BorderRadius.circular(14),
         ),
@@ -915,16 +1066,19 @@ class _DownloadSheetState extends State<_DownloadSheet> {
   }
 }
 
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
 class _GlassBtn extends StatelessWidget {
   final double size;
   final IconData icon;
   final double? iconSize;
+  final bool showSpinner;
+  final Color? spinnerColor;
   final VoidCallback onTap;
   const _GlassBtn({
     required this.size,
     required this.icon,
     this.iconSize,
+    this.showSpinner = false,
+    this.spinnerColor,
     required this.onTap,
   });
   @override
@@ -942,10 +1096,22 @@ class _GlassBtn extends StatelessWidget {
           shape: BoxShape.circle,
           border: Border.all(color: Colors.white.withValues(alpha: 0.15)),
           boxShadow: [
-            BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 8),
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.3),
+              blurRadius: 8,
+            ),
           ],
         ),
-        child: Icon(icon, color: Colors.white, size: iconSize ?? size * 0.5),
+        child:
+            showSpinner
+                ? Padding(
+                  padding: EdgeInsets.all(size * 0.28),
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.3,
+                    color: spinnerColor ?? Colors.white,
+                  ),
+                )
+                : Icon(icon, color: Colors.white, size: iconSize ?? size * 0.5),
       ),
     );
   }
@@ -999,7 +1165,10 @@ class _SideBtn extends StatelessWidget {
               shape: BoxShape.circle,
               border: Border.all(color: Colors.white.withValues(alpha: 0.15)),
               boxShadow: [
-                BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 6),
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.3),
+                  blurRadius: 6,
+                ),
               ],
             ),
             child: Icon(icon, color: color ?? Colors.white, size: size * 0.48),

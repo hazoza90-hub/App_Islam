@@ -144,6 +144,7 @@ class VideoCacheManager {
   SmartVideoController _createController(
     String url, {
     bool isNetworkOverride = true,
+    Duration? initialPosition,
   }) {
     final isNet = isNetworkOverride && isNetworkUrl(url);
     final testFactory = _controllerFactoryForTest;
@@ -152,12 +153,17 @@ class VideoCacheManager {
     }
 
     if (!isNet) {
-      return SmartVideoController.file(File(url), autoLoop: true);
+      return SmartVideoController.file(
+        File(url),
+        autoLoop: true,
+        initialPosition: initialPosition,
+      );
     }
 
     return SmartVideoController.networkUrl(
       Uri.parse(url),
       autoLoop: true,
+      initialPosition: initialPosition,
       httpHeaders: const {
         'User-Agent':
             'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
@@ -168,7 +174,34 @@ class VideoCacheManager {
     );
   }
 
-  Future<SmartVideoController> ensureController(String url) async {
+  /// Removes a live controller from cache WITHOUT disposing it so ownership
+  /// can move seamlessly to [DirectVideoPlayerSession].
+  SmartVideoController? takeController(String url) {
+    final controller = _cache.remove(url);
+    _initializedUrls.remove(url);
+    _accessOrder.remove(url);
+    return controller;
+  }
+
+  /// Adopts a live, already-initialized controller transferred back from
+  /// [DirectVideoPlayerSession] without recreating or reloading it.
+  void adoptController(String url, SmartVideoController controller) {
+    if (controller.isDisposed) return;
+    final prev = _cache.remove(url);
+    if (prev != null && !identical(prev, controller) && !prev.isDisposed) {
+      unawaited(prev.dispose());
+    }
+    _cache[url] = controller;
+    if (controller.value.isInitialized) {
+      _initializedUrls.add(url);
+    }
+    _touchUrl(url);
+  }
+
+  Future<SmartVideoController> ensureController(
+    String url, {
+    Duration? initialPosition,
+  }) async {
     final isNetwork = isNetworkUrl(url);
 
     if (_cache.containsKey(url) && _initializedUrls.contains(url)) {
@@ -226,7 +259,11 @@ class VideoCacheManager {
           throw StateError('Video initialization cancelled for $url');
         }
 
-        final controller = _createController(url, isNetworkOverride: isNetwork);
+        final controller = _createController(
+          url,
+          isNetworkOverride: isNetwork,
+          initialPosition: initialPosition,
+        );
         _inFlightControllers[url] = controller;
 
         try {
@@ -346,7 +383,11 @@ class VideoCacheManager {
       } catch (_) {}
     }
 
-    final controller = _createController(localPath, isNetworkOverride: false);
+    final controller = _createController(
+      localPath,
+      isNetworkOverride: false,
+      initialPosition: restorePosition,
+    );
     _inFlightControllers[localPath] = controller;
 
     try {
@@ -360,7 +401,9 @@ class VideoCacheManager {
       }
 
       await controller.setLooping(true);
-      if (restorePosition != null && restorePosition.inSeconds > 0) {
+      if (_controllerFactoryForTest != null &&
+          restorePosition != null &&
+          restorePosition.inSeconds > 0) {
         await controller.seekTo(restorePosition);
       }
       if (_isCancelled(localPath, capturedGlobal, capturedUrlGen)) {

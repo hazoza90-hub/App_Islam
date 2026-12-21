@@ -3,9 +3,13 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:media_kit/media_kit.dart';
-import 'package:media_kit_video/media_kit_video.dart';
+import 'package:flutter/services.dart';
+import 'package:video_player/video_player.dart' as vp;
+
+import '../../data/recitation_categories_data.dart';
+import '../../widgets_recitations_screen/services/duration_cache_service.dart';
 
 @immutable
 class SmartVideoValue {
@@ -22,6 +26,7 @@ class SmartVideoValue {
   final double volume;
   final double playbackSpeed;
   final bool isLooping;
+  final bool completed;
 
   const SmartVideoValue({
     this.isInitialized = false,
@@ -37,6 +42,7 @@ class SmartVideoValue {
     this.volume = 1.0,
     this.playbackSpeed = 1.0,
     this.isLooping = false,
+    this.completed = false,
   });
 
   double get aspectRatio {
@@ -63,6 +69,7 @@ class SmartVideoValue {
     double? volume,
     double? playbackSpeed,
     bool? isLooping,
+    bool? completed,
   }) {
     return SmartVideoValue(
       isInitialized: isInitialized ?? this.isInitialized,
@@ -81,6 +88,7 @@ class SmartVideoValue {
       volume: volume ?? this.volume,
       playbackSpeed: playbackSpeed ?? this.playbackSpeed,
       isLooping: isLooping ?? this.isLooping,
+      completed: completed ?? this.completed,
     );
   }
 
@@ -99,7 +107,8 @@ class SmartVideoValue {
         other.rotationDegrees == rotationDegrees &&
         other.volume == volume &&
         other.playbackSpeed == playbackSpeed &&
-        other.isLooping == isLooping;
+        other.isLooping == isLooping &&
+        other.completed == completed;
   }
 
   @override
@@ -117,385 +126,431 @@ class SmartVideoValue {
     volume,
     playbackSpeed,
     isLooping,
+    completed,
   );
 }
 
-/// متحكم فيديو موحّد مبني على `media_kit` + `media_kit_video` (libmpv)
-/// مع تخزين مؤقت منضبط قطعة بقطعة (12s / 4MiB وهامش 5s عند الإيقاف المؤقت)
-/// وإغلاق فوري للاتصال عند `dispose()`.
+/// Unified video controller backed by `NativeExoVideoPlugin` on Android
+/// (Media3 ExoPlayer + SurfaceTextureEntry) with clean `video_player` fallback
+/// on other platforms and instant, idempotent disposal.
 class SmartVideoController extends ChangeNotifier {
-  static const int _playerBufferBytes = 4 * 1024 * 1024;
+  static const Duration pauseBufferCap = Duration(seconds: 10);
+  static const int activeTargetBufferBytes = 4 * 1024 * 1024;
 
-  static const Map<String, String> _initialMpvProperties = <String, String>{
-    'cache': 'yes',
-    'cache-secs': '12',
-    'demuxer-readahead-secs': '12',
-    'demuxer-max-bytes': '4MiB',
-    'demuxer-max-back-bytes': '2MiB',
-    'cache-pause': 'yes',
-    'cache-pause-wait': '1',
-    'network-timeout': '15',
-    'hwdec': 'auto-safe',
-  };
-
-  static const List<String> _fatalErrorPatterns = <String>[
-    'failed to open',
-    'could not open',
-    'cannot open',
-    'failed to recognize file format',
-    'unrecognized file format',
-    'no video or audio streams',
-    'loading failed',
-    'http error',
-    '403',
-    '404',
-    '410',
-    '500',
-    '502',
-    '503',
-    'connection refused',
-    'connection reset',
-    'no route to host',
-    'timed out',
-    'timeout',
-    'network is unreachable',
-    'name or service not known',
-    'unable to resolve host',
-  ];
-
-  @visibleForTesting
-  static bool isFatalMediaKitError(String message) {
-    final lower = message.toLowerCase();
-    for (final pattern in _fatalErrorPatterns) {
-      if (lower.contains(pattern)) {
-        return true;
-      }
-    }
-    return false;
-  }
+  static const MethodChannel _channel = MethodChannel(
+    'com.example.appislam/native_exo_video',
+  );
+  static const EventChannel _eventsChannel = EventChannel(
+    'com.example.appislam/native_exo_video_events',
+  );
+  static Stream<dynamic>? _sharedEventsStream;
+  static Stream<dynamic> get _eventsStream =>
+      _sharedEventsStream ??= _eventsChannel.receiveBroadcastStream();
 
   final String dataSource;
   final bool isNetwork;
   final Map<String, String> httpHeaders;
+  final Duration? initialPosition;
 
   final Future<void> Function()? _customOnInitialize;
   final VoidCallback? _customOnDispose;
+  final Future<void> Function()? _customOnPlay;
+  final Future<void> Function()? _customOnPause;
+  final Future<void> Function(Duration)? _customOnSeek;
 
   SmartVideoValue _value;
-  Player? _player;
-  VideoController? _videoController;
+  int? _playerId;
+  int? _textureId;
+  StreamSubscription<dynamic>? _eventSub;
   Completer<void>? _initCompleter;
-  final List<StreamSubscription<dynamic>> _subs = <StreamSubscription<dynamic>>[];
-  int _knownWidth = 0;
-  int _knownHeight = 0;
+  vp.VideoPlayerController? _fallbackController;
   bool _isDisposed = false;
+  bool _hasUserPaused = false;
+  final bool _isTestDelegate;
 
   SmartVideoValue get value => _value;
   bool get isDisposed => _isDisposed;
-  int? get textureId => _videoController?.id.value;
+  int? get textureId => _textureId;
+  int? get playerId => _playerId;
+  bool get hasUserPaused => _hasUserPaused;
 
   SmartVideoController.networkUrl(
     Uri uri, {
     this.httpHeaders = const {},
     bool autoLoop = false,
+    this.initialPosition,
   }) : dataSource = uri.toString(),
        isNetwork = true,
        _customOnInitialize = null,
        _customOnDispose = null,
-       _value = SmartVideoValue(isLooping: autoLoop);
+       _customOnPlay = null,
+       _customOnPause = null,
+       _customOnSeek = null,
+       _isTestDelegate = false,
+       _value = SmartVideoValue(
+         isLooping: autoLoop,
+         position: initialPosition ?? Duration.zero,
+       );
 
-  SmartVideoController.file(File file, {bool autoLoop = false})
-    : dataSource = file.path,
-      isNetwork = false,
-      httpHeaders = const {},
-      _customOnInitialize = null,
-      _customOnDispose = null,
-      _value = SmartVideoValue(isLooping: autoLoop);
+  SmartVideoController.file(
+    File file, {
+    bool autoLoop = false,
+    this.initialPosition,
+  }) : dataSource = file.path,
+       isNetwork = false,
+       httpHeaders = const {},
+       _customOnInitialize = null,
+       _customOnDispose = null,
+       _customOnPlay = null,
+       _customOnPause = null,
+       _customOnSeek = null,
+       _isTestDelegate = false,
+       _value = SmartVideoValue(
+         isLooping: autoLoop,
+         position: initialPosition ?? Duration.zero,
+       );
 
   @visibleForTesting
   SmartVideoController.testDelegate({
     required String source,
     this.isNetwork = true,
+    this.initialPosition,
     Future<void> Function()? onInitialize,
     VoidCallback? onDispose,
+    Future<void> Function()? onPlay,
+    Future<void> Function()? onPause,
+    Future<void> Function(Duration)? onSeek,
     bool autoLoop = false,
   }) : dataSource = source,
        httpHeaders = const {},
        _customOnInitialize = onInitialize,
        _customOnDispose = onDispose,
-       _value = SmartVideoValue(isLooping: autoLoop);
+       _customOnPlay = onPlay,
+       _customOnPause = onPause,
+       _customOnSeek = onSeek,
+       _isTestDelegate = true,
+       _value = SmartVideoValue(
+         isLooping: autoLoop,
+         position: initialPosition ?? Duration.zero,
+       );
+
+  bool get _usesNativeAndroid =>
+      !_isTestDelegate &&
+      _customOnInitialize == null &&
+      !kIsWeb &&
+      defaultTargetPlatform == TargetPlatform.android;
+
+  static Future<void> disposeAllNative() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      await _channel.invokeMethod<void>('disposeAll');
+    } catch (_) {}
+  }
+
+  @visibleForTesting
+  void applyNativeEventForTest(Map<dynamic, dynamic> raw, {int playerId = 1}) {
+    _playerId ??= playerId;
+    _onNativeEvent(raw);
+  }
 
   Future<void> initialize() async {
     if (_isDisposed) {
       throw StateError('SmartVideoController has already been disposed');
     }
 
-    if (_customOnInitialize != null) {
-      await _customOnInitialize();
-      if (_isDisposed) {
-        throw StateError('SmartVideoController disposed during initialize');
+    DurationCacheService().cancelBackgroundProbes();
+    RecitationCategoriesData.pauseBackgroundSync();
+
+    if (_isTestDelegate) {
+      if (_customOnInitialize != null) {
+        await _customOnInitialize();
+        if (_isDisposed) {
+          throw StateError('SmartVideoController disposed during initialize');
+        }
       }
       _value = _value.copyWith(isInitialized: true, clearErrorDescription: true);
       _safeNotify();
       return;
     }
 
-    await _initializeMediaKit();
+    if (_usesNativeAndroid) {
+      await _initializeNativeAndroid();
+      return;
+    }
+
+    await _initializeFallback();
   }
 
-  Future<void> _initializeMediaKit() async {
+  Future<void> _initializeNativeAndroid() async {
     final initCompleter = Completer<void>();
     _initCompleter = initCompleter;
 
-    final player = Player(
-      configuration: const PlayerConfiguration(bufferSize: _playerBufferBytes),
+    _eventSub = _eventsStream.listen(
+      _onNativeEvent,
+      onError: _onNativeError,
     );
-    _player = player;
-    _videoController = VideoController(player);
 
-    _bindPlayerStreams(player);
+    final initPosMs =
+        (initialPosition != null && initialPosition!.inMilliseconds > 0)
+            ? initialPosition!.inMilliseconds
+            : 0;
 
+    Map<dynamic, dynamic>? createResult;
     try {
-      final platform = player.platform;
-      if (platform is NativePlayer) {
-        for (final entry in _initialMpvProperties.entries) {
-          if (_isDisposed) {
-            throw StateError('SmartVideoController disposed during configure');
-          }
-          await platform.setProperty(entry.key, entry.value);
-        }
-      }
-
-      if (_isDisposed) {
-        throw StateError('SmartVideoController disposed before open');
-      }
-
-      await player.open(
-        Media(dataSource, httpHeaders: isNetwork ? httpHeaders : null),
-        play: false,
+      createResult = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'create',
+        <String, dynamic>{
+          'source': dataSource,
+          'isNetwork': isNetwork,
+          'headers': httpHeaders,
+          'looping': _value.isLooping,
+          if (initPosMs > 0) 'initialPositionMs': initPosMs,
+        },
       );
-
-      if (_isDisposed) {
-        throw StateError('SmartVideoController disposed during open');
-      }
-
-      if (_value.isLooping) {
-        await player.setPlaylistMode(PlaylistMode.single);
-      }
-
-      // في حال كانت الأبعاد أو المدة قد وصلت بالفعل أثناء الفتح
-      final stateDur = player.state.duration;
-      final stateW = player.state.width ?? 0;
-      final stateH = player.state.height ?? 0;
-      if (stateDur > Duration.zero || (stateW > 0 && stateH > 0)) {
-        final nextSize =
-            (stateW > 0 && stateH > 0)
-                ? Size(stateW.toDouble(), stateH.toDouble())
-                : _value.size;
-        _updateValue(
-          _value.copyWith(
-            isInitialized: true,
-            clearErrorDescription: true,
-            duration: stateDur > Duration.zero ? stateDur : _value.duration,
-            size: nextSize,
-          ),
-        );
-        _completeInitReady();
-      }
-
-      await initCompleter.future;
-      if (_isDisposed) {
-        throw StateError('SmartVideoController disposed before ready');
-      }
-    } catch (e) {
-      if (!initCompleter.isCompleted) {
-        initCompleter.completeError(e);
+    } catch (_) {
+      // Nobody awaits initCompleter.future on rethrow; clean up without causing an unhandled async error.
+      _initCompleter = null;
+      final sub = _eventSub;
+      _eventSub = null;
+      if (sub != null) {
+        unawaited(sub.cancel().catchError((_) {}));
       }
       rethrow;
     }
+
+    final createdPlayerId = (createResult?['playerId'] as num?)?.toInt();
+    final createdTextureId = (createResult?['textureId'] as num?)?.toInt();
+
+    if (_isDisposed) {
+      if (createdPlayerId != null) {
+        unawaited(
+          _channel
+              .invokeMethod<void>('dispose', <String, dynamic>{
+                'playerId': createdPlayerId,
+              })
+              .catchError((_) {}),
+        );
+      }
+      throw StateError('SmartVideoController disposed during create');
+    }
+
+    if (createdPlayerId == null || createdTextureId == null) {
+      throw StateError('NativeExoVideo create returned invalid handles');
+    }
+
+    _playerId = createdPlayerId;
+    _textureId = createdTextureId;
+
+    // Explicit sync request avoids timing races before EventChannel delivers ready state.
+    unawaited(
+      _channel
+          .invokeMethod<void>('getState', <String, dynamic>{
+            'playerId': createdPlayerId,
+          })
+          .catchError((_) {}),
+    );
+
+    await initCompleter.future;
+    if (_isDisposed) {
+      throw StateError('SmartVideoController disposed before ready');
+    }
   }
 
-  void _bindPlayerStreams(Player player) {
-    _subs.add(
-      player.stream.playing.listen((playing) {
-        if (_isDisposed) return;
-        _updateValue(
-          _value.copyWith(
-            isPlaying: playing,
-            hasError: playing ? false : _value.hasError,
-            clearErrorDescription: playing,
-          ),
-        );
-      }),
-    );
-
-    _subs.add(
-      player.stream.buffering.listen((buffering) {
-        if (_isDisposed) return;
-        _updateValue(_value.copyWith(isBuffering: buffering));
-      }),
-    );
-
-    _subs.add(
-      player.stream.position.listen((position) {
-        if (_isDisposed) return;
-        _updateValue(_value.copyWith(position: position));
-      }),
-    );
-
-    _subs.add(
-      player.stream.duration.listen((duration) {
-        if (_isDisposed) return;
-        final readyNow = duration > Duration.zero;
-        _updateValue(
-          _value.copyWith(
-            duration: duration,
-            isInitialized: readyNow || _value.isInitialized,
-            hasError: readyNow ? false : _value.hasError,
-            clearErrorDescription: readyNow,
-          ),
-        );
-        if (readyNow) {
-          _completeInitReady();
-        }
-      }),
-    );
-
-    _subs.add(
-      player.stream.buffer.listen((bufferedEnd) {
-        if (_isDisposed) return;
-        _updateValue(_value.copyWith(bufferedEnd: bufferedEnd));
-      }),
-    );
-
-    _subs.add(
-      player.stream.width.listen((w) {
-        if (_isDisposed) return;
-        _knownWidth = w ?? 0;
-        _syncDimensions();
-      }),
-    );
-
-    _subs.add(
-      player.stream.height.listen((h) {
-        if (_isDisposed) return;
-        _knownHeight = h ?? 0;
-        _syncDimensions();
-      }),
-    );
-
-    _subs.add(
-      player.stream.completed.listen((completed) {
-        if (_isDisposed || !completed) return;
-        if (!_value.isLooping) {
-          _updateValue(
-            _value.copyWith(
-              isPlaying: false,
-              isBuffering: false,
-              position:
-                  _value.duration > Duration.zero
-                      ? _value.duration
-                      : _value.position,
-            ),
-          );
-        }
-      }),
-    );
-
-    _subs.add(
-      player.stream.error.listen((error) {
-        if (_isDisposed) return;
-        final message = error.trim();
-        if (message.isEmpty) return;
-        debugPrint('⚠️ media_kit error: $message');
-
-        if (!isFatalMediaKitError(message)) {
-          return;
-        }
-
-        if (_value.isInitialized &&
-            (player.state.playing || _value.isPlaying)) {
-          return;
-        }
-
-        _updateValue(
-          _value.copyWith(
-            hasError: true,
-            isBuffering: false,
-            errorDescription: message,
-          ),
-        );
-        final completer = _initCompleter;
-        if (completer != null && !completer.isCompleted) {
-          completer.completeError(Exception(message));
-        }
-      }),
-    );
+  Future<void> _initializeFallback() async {
+    final fb =
+        isNetwork
+            ? vp.VideoPlayerController.networkUrl(
+              Uri.parse(dataSource),
+              httpHeaders: httpHeaders,
+            )
+            : vp.VideoPlayerController.file(File(dataSource));
+    _fallbackController = fb;
+    await fb.initialize();
+    if (_isDisposed) {
+      unawaited(fb.dispose().catchError((_) {}));
+      _fallbackController = null;
+      throw StateError('SmartVideoController disposed during initialize');
+    }
+    if (_value.isLooping) {
+      await fb.setLooping(true);
+    }
+    if (initialPosition != null && initialPosition!.inMilliseconds > 0) {
+      await fb.seekTo(initialPosition!);
+    }
+    fb.addListener(_onFallbackUpdate);
+    _syncFromFallback(fb.value);
   }
 
-  void _syncDimensions() {
-    if (_knownWidth <= 0 || _knownHeight <= 0) return;
-    _updateValue(
-      _value.copyWith(
-        isInitialized: true,
-        hasError: false,
-        clearErrorDescription: true,
-        size: Size(_knownWidth.toDouble(), _knownHeight.toDouble()),
-      ),
-    );
-    _completeInitReady();
+  void _onFallbackUpdate() {
+    final fb = _fallbackController;
+    if (_isDisposed || fb == null) return;
+    _syncFromFallback(fb.value);
   }
 
-  void _completeInitReady() {
+  void _syncFromFallback(vp.VideoPlayerValue v) {
+    Duration bufferedEnd = Duration.zero;
+    for (final range in v.buffered) {
+      if (range.end > bufferedEnd) {
+        bufferedEnd = range.end;
+      }
+    }
+    final next = _value.copyWith(
+      isInitialized: v.isInitialized,
+      isPlaying: v.isPlaying,
+      isBuffering: v.isBuffering,
+      hasError: v.hasError,
+      errorDescription: v.errorDescription,
+      clearErrorDescription: !v.hasError,
+      position: v.position,
+      duration: v.duration,
+      bufferedEnd: bufferedEnd,
+      size: v.size,
+      rotationDegrees: v.rotationCorrection,
+      volume: v.volume,
+      playbackSpeed: v.playbackSpeed,
+      isLooping: v.isLooping,
+      completed: v.isCompleted,
+    );
+    if (next != _value) {
+      _value = next;
+      _safeNotify();
+    }
+  }
+
+  void _onNativeEvent(dynamic raw) {
+    if (_isDisposed || raw is! Map) return;
+    final pid = (raw['playerId'] as num?)?.toInt();
+    if (pid == null || pid != _playerId) return;
+
+    final isInit = raw['isInitialized'] == true;
+    final isPlaying = raw['isPlaying'] == true;
+    final isBuffering = raw['isBuffering'] == true;
+    final hasError = raw['hasError'] == true;
+    final errorMsg = raw['errorMessage']?.toString();
+    final posMs = ((raw['positionMs'] as num?)?.toInt() ?? 0).clamp(
+      0,
+      0x7fffffff,
+    );
+    final rawBuf = raw['bufferedPositionMs'] ?? raw['bufferedEndMs'];
+    final bufMs = ((rawBuf as num?)?.toInt() ?? 0).clamp(0, 0x7fffffff);
+    final durMs = ((raw['durationMs'] as num?)?.toInt() ?? 0).clamp(
+      0,
+      0x7fffffff,
+    );
+    final vw = (raw['videoWidth'] as num?)?.toInt() ?? 0;
+    final vh = (raw['videoHeight'] as num?)?.toInt() ?? 0;
+    final rot =
+        (raw['rotationDegrees'] as num?)?.toInt() ?? _value.rotationDegrees;
+    final speed =
+        (raw['speed'] as num?)?.toDouble().clamp(0.25, 4.0) ??
+        _value.playbackSpeed;
+    final volume =
+        (raw['volume'] as num?)?.toDouble().clamp(0.0, 1.0) ?? _value.volume;
+    final isLooping =
+        raw.containsKey('isLooping')
+            ? raw['isLooping'] == true
+            : _value.isLooping;
+    final completed =
+        raw.containsKey('completed')
+            ? raw['completed'] == true
+            : _value.completed;
+
+    final nextSize =
+        (vw > 0 && vh > 0) ? Size(vw.toDouble(), vh.toDouble()) : _value.size;
+
+    final next = _value.copyWith(
+      isInitialized: isInit || _value.isInitialized,
+      isPlaying: isPlaying,
+      isBuffering: isBuffering,
+      hasError: hasError,
+      errorDescription: hasError ? (errorMsg ?? 'Playback error') : null,
+      clearErrorDescription: !hasError,
+      position: Duration(milliseconds: posMs),
+      bufferedEnd: Duration(milliseconds: bufMs),
+      duration: durMs > 0 ? Duration(milliseconds: durMs) : _value.duration,
+      size: nextSize,
+      rotationDegrees: rot,
+      playbackSpeed: speed,
+      volume: volume,
+      isLooping: isLooping,
+      completed: completed,
+    );
+
+    if (next != _value) {
+      _value = next;
+      _safeNotify();
+    }
+
     final completer = _initCompleter;
     if (completer != null && !completer.isCompleted) {
-      completer.complete();
+      if (hasError) {
+        completer.completeError(
+          Exception(errorMsg ?? 'NativeExoVideo playback error'),
+        );
+      } else if (isInit) {
+        completer.complete();
+      }
     }
   }
 
-  void _updateValue(SmartVideoValue next) {
-    if (_isDisposed || next == _value) return;
-    _value = next;
+  void _onNativeError(Object error) {
+    if (_isDisposed) return;
+    final completer = _initCompleter;
+    if (completer != null && !completer.isCompleted) {
+      completer.completeError(error);
+    }
+    _value = _value.copyWith(
+      hasError: true,
+      errorDescription: error.toString(),
+    );
     _safeNotify();
-  }
-
-  Future<void> _setNativeBufferSeconds(int seconds) async {
-    final platform = _player?.platform;
-    if (platform is NativePlayer && !_isDisposed) {
-      final value = seconds.toString();
-      try {
-        await platform.setProperty('cache-secs', value);
-        await platform.setProperty('demuxer-readahead-secs', value);
-      } catch (_) {}
-    }
   }
 
   Future<void> play() async {
     if (_isDisposed) return;
-    await _setNativeBufferSeconds(12);
-    if (_isDisposed) return;
-
-    if (!_value.isLooping &&
-        _value.duration > Duration.zero &&
-        _value.position >= _value.duration - const Duration(milliseconds: 300)) {
-      await seekTo(Duration.zero);
-      if (_isDisposed) return;
+    _hasUserPaused = false;
+    DurationCacheService().cancelBackgroundProbes();
+    RecitationCategoriesData.pauseBackgroundSync();
+    _value = _value.copyWith(isPlaying: true, completed: false);
+    _safeNotify();
+    if (_customOnPlay != null) {
+      await _customOnPlay();
+      return;
     }
-
-    _updateValue(_value.copyWith(isPlaying: true));
+    if (_usesNativeAndroid && _playerId != null) {
+      try {
+        await _channel.invokeMethod<void>('play', <String, dynamic>{
+          'playerId': _playerId,
+        });
+      } catch (_) {}
+      return;
+    }
     try {
-      await _player?.play();
+      await _fallbackController?.play();
     } catch (_) {}
   }
 
-  Future<void> pause() async {
+  Future<void> pause({bool userInitiated = true}) async {
     if (_isDisposed) return;
-    await _setNativeBufferSeconds(5);
-    if (_isDisposed) return;
-
-    _updateValue(_value.copyWith(isPlaying: false));
+    if (userInitiated) {
+      _hasUserPaused = true;
+    }
+    _value = _value.copyWith(isPlaying: false);
+    _safeNotify();
+    if (_customOnPause != null) {
+      await _customOnPause();
+      return;
+    }
+    if (_usesNativeAndroid && _playerId != null) {
+      try {
+        await _channel.invokeMethod<void>('pause', <String, dynamic>{
+          'playerId': _playerId,
+        });
+      } catch (_) {}
+      return;
+    }
     try {
-      await _player?.pause();
+      await _fallbackController?.pause();
     } catch (_) {}
   }
 
@@ -506,53 +561,101 @@ class SmartVideoController extends ChangeNotifier {
             ? position.inMilliseconds.clamp(0, _value.duration.inMilliseconds)
             : position.inMilliseconds.clamp(0, 0x7fffffff);
     final target = Duration(milliseconds: clampedMs);
-    _updateValue(_value.copyWith(position: target));
+    _value = _value.copyWith(position: target, completed: false);
+    _safeNotify();
 
+    if (_customOnSeek != null) {
+      await _customOnSeek(target);
+      return;
+    }
+    if (_usesNativeAndroid && _playerId != null) {
+      try {
+        await _channel.invokeMethod<void>('seekTo', <String, dynamic>{
+          'playerId': _playerId,
+          'positionMs': clampedMs,
+        });
+      } catch (_) {}
+      return;
+    }
     try {
-      await _player?.seek(target);
+      await _fallbackController?.seekTo(target);
     } catch (_) {}
   }
 
   Future<void> setVolume(double volume) async {
     if (_isDisposed) return;
     final v = volume.clamp(0.0, 1.0);
-    _updateValue(_value.copyWith(volume: v));
+    _value = _value.copyWith(volume: v);
+    _safeNotify();
 
+    if (_usesNativeAndroid && _playerId != null) {
+      try {
+        await _channel.invokeMethod<void>('setVolume', <String, dynamic>{
+          'playerId': _playerId,
+          'volume': v,
+        });
+      } catch (_) {}
+      return;
+    }
     try {
-      await _player?.setVolume((v * 100.0).clamp(0.0, 100.0));
+      await _fallbackController?.setVolume(v);
     } catch (_) {}
   }
 
   Future<void> setLooping(bool looping) async {
     if (_isDisposed) return;
-    _updateValue(_value.copyWith(isLooping: looping));
+    _value = _value.copyWith(isLooping: looping);
+    _safeNotify();
 
+    if (_usesNativeAndroid && _playerId != null) {
+      try {
+        await _channel.invokeMethod<void>('setLooping', <String, dynamic>{
+          'playerId': _playerId,
+          'looping': looping,
+        });
+      } catch (_) {}
+      return;
+    }
     try {
-      await _player?.setPlaylistMode(
-        looping ? PlaylistMode.single : PlaylistMode.none,
-      );
+      await _fallbackController?.setLooping(looping);
     } catch (_) {}
   }
 
   Future<void> setPlaybackSpeed(double speed) async {
     if (_isDisposed) return;
     final s = speed.clamp(0.25, 4.0);
-    _updateValue(_value.copyWith(playbackSpeed: s));
+    _value = _value.copyWith(playbackSpeed: s);
+    _safeNotify();
 
+    if (_usesNativeAndroid && _playerId != null) {
+      try {
+        await _channel.invokeMethod<void>('setPlaybackSpeed', <String, dynamic>{
+          'playerId': _playerId,
+          'speed': s,
+        });
+      } catch (_) {}
+      return;
+    }
     try {
-      await _player?.setRate(s);
+      await _fallbackController?.setPlaybackSpeed(s);
     } catch (_) {}
   }
 
   Widget buildTextureWidget() {
-    final vc = _videoController;
-    if (vc == null) return const SizedBox.shrink();
-    return Video(
-      controller: vc,
-      controls: NoVideoControls,
-      fill: Colors.black,
-      fit: BoxFit.contain,
-    );
+    if (_usesNativeAndroid) {
+      final tid = _textureId;
+      if (tid == null) return const SizedBox.shrink();
+      final normRot = ((_value.rotationDegrees % 360) + 360) % 360;
+      final turns = (normRot ~/ 90) % 4;
+      final tex = Texture(textureId: tid);
+      return turns == 0 ? tex : RotatedBox(quarterTurns: turns, child: tex);
+    }
+
+    final fb = _fallbackController;
+    if (fb != null) {
+      return vp.VideoPlayer(fb);
+    }
+    return const SizedBox.shrink();
   }
 
   void _safeNotify() {
@@ -574,24 +677,32 @@ class SmartVideoController extends ChangeNotifier {
       );
     }
 
-    for (final sub in _subs) {
+    final sub = _eventSub;
+    _eventSub = null;
+    if (sub != null) {
       unawaited(sub.cancel().catchError((_) {}));
     }
-    _subs.clear();
+
+    final pid = _playerId;
+    _playerId = null;
+    _textureId = null;
 
     if (_customOnDispose != null) {
       _customOnDispose();
     }
 
-    final player = _player;
-    _player = null;
-    _videoController = null;
-    if (player != null) {
+    final fb = _fallbackController;
+    _fallbackController = null;
+    if (fb != null) {
+      fb.removeListener(_onFallbackUpdate);
+      unawaited(fb.dispose().catchError((_) {}));
+    }
+
+    if (pid != null && _usesNativeAndroid) {
       unawaited(
-        player
-            .stop()
-            .catchError((_) {})
-            .whenComplete(() => player.dispose().catchError((_) {})),
+        _channel
+            .invokeMethod<void>('dispose', <String, dynamic>{'playerId': pid})
+            .catchError((_) {}),
       );
     }
 

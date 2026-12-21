@@ -1,25 +1,46 @@
 ﻿// lib/screens/radio/video/audio_video_swiper.dart
 
 import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:islamic_app/languages/app_localizations.dart';
+import 'package:islamic_app/screens/radio/video/services/direct_video_player_session.dart';
 import 'package:islamic_app/screens/radio/video/services/playback_position_service.dart';
+import 'package:islamic_app/screens/radio/video/services/smart_video_controller.dart';
 import 'package:islamic_app/screens/radio/video/services/video_cache_manager.dart';
+import 'package:islamic_app/screens/radio/video/services/video_download_service.dart';
 import 'package:islamic_app/screens/radio/video/services/youtube_player_session.dart';
 import 'package:islamic_app/screens/radio/video/widgets/video_page_widget.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
-import '../data/recitation_categories_data.dart';
-import '../services/audio_coordinator.dart';
 
+import '../data/recitation_categories_data.dart';
+
+/// Seamless Audio <-> Video switcher.
+///
+/// Key invariants:
+/// - Audio -> Video captures position FIRST, pauses audio (NEVER calls
+///   AudioCoordinator.stopAll()), checks VideoDownloadService for a local file
+///   before streaming, and creates/seeks video once with `_switchSeq` guard.
+/// - Video -> Audio captures position, pauses video, and KEEPS the video
+///   controller alive & paused (Media3 10s pause buffer cap -> 0 KB/s after).
+/// - Exiting from Audio tab immediately disposes any hidden paused video.
+/// - Exiting from Video tab hands ownership of the live controller to the
+///   floating mini-player without reloading.
 class AudioVideoSwiper extends StatefulWidget {
   final RecitationSubItem item;
   final Color primary;
   final Widget audioPlayerWidget;
   final Duration Function() getCurrentPosition;
   final Future<void> Function() onPauseAudio;
-  final Future<void> Function() onResumeAudio;
+  final Future<void> Function({Duration? targetPosition}) onResumeAudio;
   final Future<void> Function(Duration) onSeekAudio;
+  final SmartVideoController? initialVideoController;
+  final int initialPage;
+  final ValueChanged<int>? onActivePageChanged;
+  final VoidCallback? onMinimizeRequested;
+  final String? Function(String videoUrl)? localPathResolver;
 
   const AudioVideoSwiper({
     super.key,
@@ -30,6 +51,11 @@ class AudioVideoSwiper extends StatefulWidget {
     required this.onPauseAudio,
     required this.onResumeAudio,
     required this.onSeekAudio,
+    this.initialVideoController,
+    this.initialPage = 0,
+    this.onActivePageChanged,
+    this.onMinimizeRequested,
+    this.localPathResolver,
   });
 
   static bool canSwipe(RecitationSubItem item) {
@@ -39,45 +65,145 @@ class AudioVideoSwiper extends StatefulWidget {
         !item.isYouTube;
   }
 
+  /// Returns true when [actual] and [target] differ by more than [threshold],
+  /// avoiding redundant seeks when switching between paired audio and video.
+  static bool shouldSeekForDelta(
+    Duration actual,
+    Duration target, {
+    Duration threshold = const Duration(milliseconds: 1500),
+  }) {
+    return (actual - target).abs() > threshold;
+  }
+
   @override
-  State<AudioVideoSwiper> createState() => _AudioVideoSwiperState();
+  State<AudioVideoSwiper> createState() => AudioVideoSwiperState();
 }
 
-class _AudioVideoSwiperState extends State<AudioVideoSwiper>
+class AudioVideoSwiperState extends State<AudioVideoSwiper>
     with WidgetsBindingObserver {
   late final PageController _pageController;
+  final GlobalKey<VideoPageWidgetState> _videoPageKey =
+      GlobalKey<VideoPageWidgetState>();
   final _cacheManager = VideoCacheManager();
   final _posService = PlaybackPositionService();
-  int _currentPage = 0;
 
+  int _currentPage = 0;
+  int _switchSeq = 0;
+
+  String? _resolvedVideoKey;
+  SmartVideoController? _adoptedController;
   bool _videoReady = false;
   bool _videoError = false;
   bool _videoLoading = false;
+  bool _isDraggingVideoSlider = false;
+  bool _isVideoFullscreen = false;
+  bool _transferredToMiniPlayer = false;
   Timer? _saveTimer;
+
+  int get currentPage => _currentPage;
+  bool get isVideoFullscreen => _isVideoFullscreen;
+  bool get hasLiveVideoController {
+    final c = _activeVideoController;
+    return c != null && !c.isDisposed && c.value.isInitialized;
+  }
+
+  SmartVideoController? get _activeVideoController {
+    if (_adoptedController != null && !_adoptedController!.isDisposed) {
+      return _adoptedController;
+    }
+    final key = _resolvedVideoKey ?? widget.item.videoUrl;
+    if (key != null && key.isNotEmpty) {
+      return _cacheManager.getController(key);
+    }
+    return null;
+  }
+
+  void exitVideoFullscreen() {
+    _videoPageKey.currentState?.exitFullscreen();
+  }
+
+  /// Transfers ownership of the live video controller out of this widget
+  /// (and out of [VideoCacheManager]) without disposing it.
+  SmartVideoController? takeLiveVideoControllerForMiniPlayer() {
+    final key = _resolvedVideoKey ?? widget.item.videoUrl;
+    SmartVideoController? c;
+    if (_adoptedController != null && !_adoptedController!.isDisposed) {
+      c = _adoptedController;
+      _adoptedController = null;
+    }
+    if (key != null && key.isNotEmpty) {
+      final cached = _cacheManager.takeController(key);
+      c ??= cached;
+    }
+    if (c != null && !c.isDisposed) {
+      _transferredToMiniPlayer = true;
+      return c;
+    }
+    return null;
+  }
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _pageController = PageController();
+    _currentPage = widget.initialPage.clamp(0, 1);
+    _pageController = PageController(initialPage: _currentPage);
+
+    final initController = widget.initialVideoController;
+    if (initController != null && !initController.isDisposed) {
+      _adoptedController = initController;
+      _resolvedVideoKey = _resolveVideoSourcePath(widget.item.videoUrl ?? '');
+      if (_resolvedVideoKey != null && _resolvedVideoKey!.isNotEmpty) {
+        _cacheManager.adoptController(_resolvedVideoKey!, initController);
+      }
+      _videoReady = initController.value.isInitialized;
+      if (_currentPage == 1) {
+        unawaited(WakelockPlus.enable());
+      }
+    }
+
+    if (_currentPage != 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onActivePageChanged?.call(_currentPage);
+      });
+    }
+
     _startPositionSaver();
+  }
+
+  String _resolveVideoSourcePath(String videoUrl) {
+    if (videoUrl.isEmpty) return '';
+    final customResolver = widget.localPathResolver;
+    if (customResolver != null) {
+      final resolved = customResolver(videoUrl);
+      if (resolved != null && resolved.isNotEmpty) return resolved;
+      return videoUrl;
+    }
+    final isHttp =
+        videoUrl.startsWith('http://') || videoUrl.startsWith('https://');
+    if (!isHttp) return videoUrl;
+    final videoId = VideoDownloadService.videoIdFromUrl(videoUrl);
+    final downloadedPath = VideoDownloadService().getLocalPath(videoId);
+    if (downloadedPath != null &&
+        downloadedPath.isNotEmpty &&
+        File(downloadedPath).existsSync()) {
+      return downloadedPath;
+    }
+    return videoUrl;
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    final url = widget.item.videoUrl;
+    final c = _activeVideoController;
     if (state == AppLifecycleState.paused) {
-      if (url != null && url.isNotEmpty) {
+      if (c != null && !c.isDisposed) {
         try {
-          _cacheManager.getController(url)?.pause();
+          unawaited(c.pause(userInitiated: false));
         } catch (_) {}
       }
       unawaited(WakelockPlus.disable());
     } else if (state == AppLifecycleState.resumed) {
-      if (_currentPage == 1 &&
-          url != null &&
-          url.isNotEmpty &&
-          (_cacheManager.getController(url)?.value.isPlaying ?? false)) {
+      if (_currentPage == 1 && c != null && c.value.isPlaying) {
         unawaited(WakelockPlus.enable());
       }
     }
@@ -85,21 +211,26 @@ class _AudioVideoSwiperState extends State<AudioVideoSwiper>
 
   @override
   void dispose() {
+    _switchSeq++;
     WidgetsBinding.instance.removeObserver(this);
     _saveTimer?.cancel();
     _saveCurrentPosition();
     unawaited(WakelockPlus.disable());
 
-    // ✅ أوقف الفيديو عند الخروج واقتل الاتصال الشبكي فوراً
-    final url = widget.item.videoUrl;
-    if (url != null && url.isNotEmpty) {
-      if (VideoCacheManager.isNetworkUrl(url)) {
-        _cacheManager.disposeUrl(url);
-      } else {
-        final controller = _cacheManager.getController(url);
-        try {
-          controller?.pause();
-        } catch (_) {}
+    // Only dispose if ownership was NOT transferred to the floating mini-player.
+    if (!_transferredToMiniPlayer) {
+      final key = _resolvedVideoKey ?? widget.item.videoUrl;
+      if (key != null && key.isNotEmpty) {
+        _cacheManager.disposeUrl(key);
+      }
+      final rawUrl = widget.item.videoUrl;
+      if (rawUrl != null && rawUrl.isNotEmpty && rawUrl != key) {
+        _cacheManager.disposeUrl(rawUrl);
+      }
+      final adopted = _adoptedController;
+      _adoptedController = null;
+      if (adopted != null && !adopted.isDisposed) {
+        unawaited(adopted.dispose());
       }
     }
 
@@ -107,182 +238,189 @@ class _AudioVideoSwiperState extends State<AudioVideoSwiper>
     super.dispose();
   }
 
-  // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-  // ط­ظپط¸ ط§ظ„ظ…ظˆط¶ط¹
-  // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-
   void _startPositionSaver() {
-    _saveTimer = Timer.periodic(
-      const Duration(seconds: 5),
-          (_) { if (mounted) _saveCurrentPosition(); },
-    );
+    _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (mounted) _saveCurrentPosition();
+    });
   }
 
   void _saveCurrentPosition() {
     final key = widget.item.audioUrl;
     Duration pos;
-
     if (_currentPage == 1) {
-      final c = _cacheManager.getController(widget.item.videoUrl!);
-      pos = c?.value.position ?? Duration.zero;
+      pos = _activeVideoController?.value.position ?? Duration.zero;
     } else {
       pos = widget.getCurrentPosition();
     }
-
     if (pos.inSeconds > 0) {
       _posService.savePosition(key, pos);
     }
   }
 
-  // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-  // Preload
-  // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
+  Future<SmartVideoController?> _ensureVideoController(
+    String rawUrl, {
+    required int seq,
+    Duration? initialPosition,
+  }) async {
+    final resolvedPath = _resolveVideoSourcePath(rawUrl);
+    if (resolvedPath.isEmpty) return null;
+    _resolvedVideoKey = resolvedPath;
 
-  Future<void> _preloadVideo() async {
-    final url = widget.item.videoUrl;
-    if (url == null || url.isEmpty) return;
-
-    // ✅ لا تعيد التحميل إذا جاهز
-    if (_cacheManager.isInitialized(url)) {
-      if (!mounted || _currentPage != 1) {
-        if (VideoCacheManager.isNetworkUrl(url)) {
-          _cacheManager.disposeUrl(url);
-        }
-        return;
+    final existing = _activeVideoController;
+    if (existing != null &&
+        !existing.isDisposed &&
+        existing.value.isInitialized) {
+      if (mounted && seq == _switchSeq && _currentPage == 1) {
+        setState(() {
+          _videoReady = true;
+          _videoLoading = false;
+          _videoError = false;
+        });
       }
-      setState(() {
-        _videoReady = true;
-        _videoLoading = false;
-      });
-      return;
+      return existing;
     }
 
-    setState(() => _videoLoading = true);
+    if (mounted) {
+      setState(() {
+        _videoLoading = true;
+        _videoError = false;
+      });
+    }
 
     try {
-      await _cacheManager.ensureController(url);
-      if (!mounted || _currentPage != 1) {
-        if (VideoCacheManager.isNetworkUrl(url)) {
-          _cacheManager.disposeUrl(url);
+      final isLocalFile = !VideoCacheManager.isNetworkUrl(resolvedPath);
+      final controller =
+          isLocalFile
+              ? await _cacheManager.ensureLocalController(
+                resolvedPath,
+                restorePosition: initialPosition,
+              )
+              : await _cacheManager.ensureController(
+                resolvedPath,
+                initialPosition: initialPosition,
+              );
+
+      if (!mounted || seq != _switchSeq || _currentPage != 1) {
+        // User switched back to audio while loading — keep paused (10s cap).
+        if (!controller.isDisposed) {
+          unawaited(controller.pause(userInitiated: false));
         }
         if (mounted) {
           setState(() {
-            _videoReady = false;
+            _videoReady = controller.value.isInitialized;
             _videoLoading = false;
           });
         }
-        return;
+        return null;
       }
 
+      _adoptedController = controller;
       setState(() {
         _videoReady = true;
         _videoLoading = false;
         _videoError = false;
       });
+      return controller;
     } catch (e) {
-      if (mounted) {
+      if (mounted && seq == _switchSeq) {
         setState(() {
           _videoError = _currentPage == 1;
           _videoLoading = false;
         });
       }
+      return null;
     }
   }
 
-  // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-  // ط§ظ„طھط¨ط¯ظٹظ„
-  // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-
-  void _onPageChanged(int page) async {
-    final wasAudio = _currentPage == 0;
+  void _onPageChanged(int page) {
+    final prevPage = _currentPage;
+    if (prevPage == page) return;
     setState(() => _currentPage = page);
+    widget.onActivePageChanged?.call(page);
 
-    if (page == 1 && wasAudio) {
-      await _switchToVideo();
-    } else if (page == 0 && !wasAudio) {
-      await _switchToAudio();
+    if (page == 1 && prevPage == 0) {
+      unawaited(_switchToVideo());
+    } else if (page == 0 && prevPage == 1) {
+      unawaited(_switchToAudio());
     }
   }
 
   Future<void> _switchToVideo() async {
-    // ✅ أوقف الصوت أولاً وانتظر اكتمال stopAll فعلاً قبل تشغيل الفيديو
+    final seq = ++_switchSeq;
+
+    // 1. Capture current audio position FIRST before pausing audio.
+    final currentPos = widget.getCurrentPosition();
+
+    // 2. Pause paired audio — do NOT call AudioCoordinator().stopAll()!
     await widget.onPauseAudio();
-    await AudioCoordinator().stopAll();
+    if (!mounted || seq != _switchSeq || _currentPage != 1) return;
+
+    // 3. Enforce single active player against unrelated overlays.
     if (!YouTubePlayerSession().isHidden) {
       unawaited(YouTubePlayerSession().close());
     }
-    if (!mounted || _currentPage != 1) return;
+    DirectVideoPlayerSession().closeIfActive(
+      clearPairedAudio: true,
+      resumeProbes: false,
+    );
+
     unawaited(WakelockPlus.enable());
-    await Future.delayed(const Duration(milliseconds: 100));
-    if (!mounted || _currentPage != 1) return;
 
-    final url = widget.item.videoUrl;
-    if (url == null) return;
+    final rawUrl = widget.item.videoUrl;
+    if (rawUrl == null || rawUrl.isEmpty) return;
 
-    if (!_cacheManager.isInitialized(url)) {
-      await _preloadVideo();
-      if (!mounted || _currentPage != 1) {
-        if (VideoCacheManager.isNetworkUrl(url)) {
-          _cacheManager.disposeUrl(url);
-        }
-        return;
-      }
-    }
+    final existingBeforeEnsure = _activeVideoController;
+    final wasAlreadyInit =
+        existingBeforeEnsure != null &&
+        !existingBeforeEnsure.isDisposed &&
+        existingBeforeEnsure.value.isInitialized;
 
-    final c = _cacheManager.getController(url);
-    if (c != null && _cacheManager.isInitialized(url)) {
-      final currentPos = widget.getCurrentPosition();
+    // 4. Check VideoDownloadService first & initialize with initialPosition
+    //    (zero double seek on initial load).
+    final c = await _ensureVideoController(
+      rawUrl,
+      seq: seq,
+      initialPosition: currentPos.inSeconds > 0 ? currentPos : null,
+    );
+    if (c == null || !mounted || seq != _switchSeq || _currentPage != 1) return;
+
+    // If reusing an already-initialized paused controller, seek only when drift > 1.5s.
+    if (wasAlreadyInit &&
+        AudioVideoSwiper.shouldSeekForDelta(c.value.position, currentPos)) {
       await c.seekTo(currentPos);
-      if (!mounted || _currentPage != 1) {
-        if (VideoCacheManager.isNetworkUrl(url)) {
-          _cacheManager.disposeUrl(url);
-        }
-        return;
-      }
-      await c.play();
+      if (!mounted || seq != _switchSeq || _currentPage != 1) return;
     }
+
+    await c.play();
   }
 
   Future<void> _switchToAudio() async {
+    final seq = ++_switchSeq;
     unawaited(WakelockPlus.disable());
-    final url = widget.item.videoUrl;
+
     Duration currentPos = Duration.zero;
-    if (url != null && url.isNotEmpty) {
-      final c = _cacheManager.getController(url);
-      if (c != null) {
-        // ✅ احفظ الوقت وأوقف الفيديو أولاً
-        currentPos = c.value.position;
-        if (currentPos.inSeconds > 0) {
-          _cacheManager.savePosition(url, currentPos);
-          _posService.savePosition(widget.item.audioUrl, currentPos);
+    final c = _activeVideoController;
+    if (c != null && !c.isDisposed) {
+      currentPos = c.value.position;
+      if (currentPos.inSeconds > 0) {
+        final key = _resolvedVideoKey ?? widget.item.videoUrl ?? '';
+        if (key.isNotEmpty) {
+          _cacheManager.savePosition(key, currentPos);
         }
-        try {
-          await c.pause();
-        } catch (_) {}
+        _posService.savePosition(widget.item.audioUrl, currentPos);
       }
-      // لروابط الشبكة: تخلص من المتحكم فوراً لقطع البث نهائياً عند العودة للصوت (0 KB/s)
-      if (VideoCacheManager.isNetworkUrl(url)) {
-        _cacheManager.disposeUrl(url);
-        if (mounted) {
-          setState(() {
-            _videoReady = false;
-            _videoLoading = false;
-            _videoError = false;
-          });
-        }
-      }
+      // Pause video and KEEP it alive & paused (Media3 10s pause cap -> 0 KB/s after).
+      try {
+        await c.pause(userInitiated: true);
+      } catch (_) {}
     }
 
-    // ✅ استأنف الصوت ثم انتقل لنفس الموضع
-    await widget.onResumeAudio();
-    if (currentPos.inSeconds > 0) {
-      await widget.onSeekAudio(currentPos);
-    }
+    if (!mounted || seq != _switchSeq || _currentPage != 0) return;
+
+    await widget.onResumeAudio(
+      targetPosition: currentPos.inSeconds > 0 ? currentPos : null,
+    );
   }
-
-  // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-  // Build
-  // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
 
   @override
   Widget build(BuildContext context) {
@@ -290,66 +428,69 @@ class _AudioVideoSwiperState extends State<AudioVideoSwiper>
 
     return Column(
       children: [
-        // ✅ مؤشر التبديل السريع بين الصوت فقط والصوت والصورة
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: Container(
-            padding: const EdgeInsets.all(4),
-            decoration: BoxDecoration(
-              color: isDark
-                  ? Colors.white.withValues(alpha: 0.08)
-                  : Colors.black.withValues(alpha: 0.05),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(
-                color: widget.primary.withValues(alpha: 0.2),
+        // Tab switcher pill (hidden when video is fullscreen)
+        if (!_isVideoFullscreen)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Container(
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color:
+                    isDark
+                        ? Colors.white.withValues(alpha: 0.08)
+                        : Colors.black.withValues(alpha: 0.05),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: widget.primary.withValues(alpha: 0.2),
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _TabBtn(
+                    label: context.tr.radioAudioOnlyTab,
+                    isActive: _currentPage == 0,
+                    primary: widget.primary,
+                    isDark: isDark,
+                    onTap:
+                        () => _pageController.animateToPage(
+                          0,
+                          duration: const Duration(milliseconds: 280),
+                          curve: Curves.easeInOut,
+                        ),
+                  ),
+                  const SizedBox(width: 4),
+                  _TabBtn(
+                    label:
+                        _videoLoading
+                            ? context.tr.radioVideoPreparingPill
+                            : context.tr.radioAudioVideoTab,
+                    isActive: _currentPage == 1,
+                    primary: widget.primary,
+                    isDark: isDark,
+                    showDot: _videoReady && _currentPage != 1,
+                    onTap:
+                        () => _pageController.animateToPage(
+                          1,
+                          duration: const Duration(milliseconds: 280),
+                          curve: Curves.easeInOut,
+                        ),
+                  ),
+                ],
               ),
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _TabBtn(
-                  label: context.tr.radioAudioOnlyTab,
-                  isActive: _currentPage == 0,
-                  primary: widget.primary,
-                  isDark: isDark,
-                  onTap: () => _pageController.animateToPage(
-                    0,
-                    duration: const Duration(milliseconds: 280),
-                    curve: Curves.easeInOut,
-                  ),
-                ),
-                const SizedBox(width: 4),
-                _TabBtn(
-                  label: _videoLoading
-                      ? context.tr.radioVideoPreparingPill
-                      : context.tr.radioAudioVideoTab,
-                  isActive: _currentPage == 1,
-                  primary: widget.primary,
-                  isDark: isDark,
-                  showDot: _videoReady && _currentPage != 1,
-                  onTap: () => _pageController.animateToPage(
-                    1,
-                    duration: const Duration(milliseconds: 280),
-                    curve: Curves.easeInOut,
-                  ),
-                ),
-              ],
-            ),
           ),
-        ),
 
-        // âœ… ط§ظ„ظ…ط­طھظˆظ‰
+        // Content PageView (horizontal swipe disabled while dragging video seek slider)
         Expanded(
           child: PageView(
             controller: _pageController,
+            physics:
+                (_isDraggingVideoSlider || _isVideoFullscreen)
+                    ? const NeverScrollableScrollPhysics()
+                    : const PageScrollPhysics(),
             onPageChanged: _onPageChanged,
-            children: [
-              // âœ… طµظپط­ط© ط§ظ„طµظˆطھ
-              widget.audioPlayerWidget,
-
-              // âœ… طµظپط­ط© ط§ظ„ظپظٹط¯ظٹظˆ - ظ†ظپط³ VideoPageWidget ظ…ظ† ط§ظ„ظپظٹط¯
-              _buildVideoPage(),
-            ],
+            children: [widget.audioPlayerWidget, _buildVideoPage()],
           ),
         ),
       ],
@@ -366,25 +507,32 @@ class _AudioVideoSwiperState extends State<AudioVideoSwiper>
             children: [
               const Icon(Icons.error_outline, color: Colors.red, size: 40),
               const SizedBox(height: 8),
-              Text(context.tr.radioVideoLoadFailed,
-                  style: GoogleFonts.cairo(color: Colors.white54)),
+              Text(
+                context.tr.radioVideoLoadFailed,
+                style: GoogleFonts.cairo(color: Colors.white54),
+              ),
               const SizedBox(height: 12),
               GestureDetector(
                 onTap: () {
                   setState(() => _videoError = false);
-                  _preloadVideo();
+                  unawaited(_switchToVideo());
                 },
                 child: Container(
                   padding: const EdgeInsets.symmetric(
-                      horizontal: 20, vertical: 8),
+                    horizontal: 20,
+                    vertical: 8,
+                  ),
                   decoration: BoxDecoration(
                     color: widget.primary,
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: Text(context.tr.radioRetry,
-                      style: GoogleFonts.cairo(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700)),
+                  child: Text(
+                    context.tr.radioRetry,
+                    style: GoogleFonts.cairo(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -393,31 +541,46 @@ class _AudioVideoSwiperState extends State<AudioVideoSwiper>
       );
     }
 
-    final url = widget.item.videoUrl;
-    if (url == null || url.isEmpty) {
+    final rawUrl = widget.item.videoUrl;
+    if (rawUrl == null || rawUrl.isEmpty) {
       return Container(
         color: Colors.black,
         child: Center(
-          child: Text(context.tr.radioNoVideoAvailable,
-              style: GoogleFonts.cairo(color: Colors.white54)),
+          child: Text(
+            context.tr.radioNoVideoAvailable,
+            style: GoogleFonts.cairo(color: Colors.white54),
+          ),
         ),
       );
     }
 
-    // âœ… ظ†ظپط³ VideoPageWidget ط§ظ„ظ…ط³طھط®ط¯ظ… ظپظٹ ط§ظ„ظپظٹط¯
+    final c = _activeVideoController;
+    final initialized = c != null && !c.isDisposed && c.value.isInitialized;
+
     return VideoPageWidget(
+      key: _videoPageKey,
       item: widget.item,
       primary: widget.primary,
-      controller: _cacheManager.getController(url),
-      isInitialized: _cacheManager.isInitialized(url),
+      controller: c,
+      isInitialized: initialized,
       isActive: _currentPage == 1,
       showSwipeHint: true,
       showBottomInfo: true,
+      onSliderDragChanged: (dragging) {
+        if (mounted && _isDraggingVideoSlider != dragging) {
+          setState(() => _isDraggingVideoSlider = dragging);
+        }
+      },
+      onFullscreenChanged: (fs) {
+        if (mounted && _isVideoFullscreen != fs) {
+          setState(() => _isVideoFullscreen = fs);
+        }
+      },
+      onMinimize: widget.onMinimizeRequested,
     );
   }
 }
 
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
 class _TabBtn extends StatelessWidget {
   final String label;
   final bool isActive;
@@ -443,18 +606,20 @@ class _TabBtn extends StatelessWidget {
         duration: const Duration(milliseconds: 200),
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
         decoration: BoxDecoration(
-          color: isActive
-              ? primary.withValues(alpha: 0.15)
-              : (isDark
-              ? Colors.white.withValues(alpha: 0.06)
-              : Colors.black.withValues(alpha: 0.04)),
+          color:
+              isActive
+                  ? primary.withValues(alpha: 0.15)
+                  : (isDark
+                      ? Colors.white.withValues(alpha: 0.06)
+                      : Colors.black.withValues(alpha: 0.04)),
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
-            color: isActive
-                ? primary.withValues(alpha: 0.3)
-                : (isDark
-                ? Colors.white.withValues(alpha: 0.08)
-                : Colors.black.withValues(alpha: 0.06)),
+            color:
+                isActive
+                    ? primary.withValues(alpha: 0.3)
+                    : (isDark
+                        ? Colors.white.withValues(alpha: 0.08)
+                        : Colors.black.withValues(alpha: 0.06)),
           ),
         ),
         child: Row(
@@ -465,9 +630,10 @@ class _TabBtn extends StatelessWidget {
               style: GoogleFonts.cairo(
                 fontSize: 12,
                 fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
-                color: isActive
-                    ? primary
-                    : (isDark ? Colors.white54 : Colors.black45),
+                color:
+                    isActive
+                        ? primary
+                        : (isDark ? Colors.white54 : Colors.black45),
               ),
             ),
             if (showDot) ...[

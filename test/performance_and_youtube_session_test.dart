@@ -1062,40 +1062,46 @@ void main() {
     );
 
     test(
-      'SmartVideoController.isFatalMediaKitError filters non-fatal warnings from fatal open/network errors',
-      () {
-        expect(
-          SmartVideoController.isFatalMediaKitError(
-            'Failed to create HW uploader',
-          ),
-          isFalse,
+      'SmartVideoController enforces Media3 pause buffer cap (10s), 4MB target buffer, and parses native events',
+      () async {
+        expect(SmartVideoController.pauseBufferCap, const Duration(seconds: 10));
+        expect(SmartVideoController.activeTargetBufferBytes, 4 * 1024 * 1024);
+
+        final controller = SmartVideoController.testDelegate(
+          source: 'https://archive.org/download/sample/video.mp4',
         );
-        expect(
-          SmartVideoController.isFatalMediaKitError('Invalid NAL unit size'),
-          isFalse,
-        );
-        expect(
-          SmartVideoController.isFatalMediaKitError(
-            'Failed to open https://archive.org/download/sample/video.mp4',
-          ),
-          isTrue,
-        );
-        expect(
-          SmartVideoController.isFatalMediaKitError(
-            'Failed to recognize file format.',
-          ),
-          isTrue,
-        );
-        expect(
-          SmartVideoController.isFatalMediaKitError('HTTP error 404 Not Found'),
-          isTrue,
-        );
-        expect(
-          SmartVideoController.isFatalMediaKitError(
-            'Connection timed out after 15000ms',
-          ),
-          isTrue,
-        );
+        await controller.initialize();
+        controller.applyNativeEventForTest(<String, dynamic>{
+          'playerId': 1,
+          'isInitialized': true,
+          'isPlaying': true,
+          'isBuffering': false,
+          'positionMs': 15000,
+          'bufferedPositionMs': 25000,
+          'durationMs': 120000,
+          'videoWidth': 1280,
+          'videoHeight': 720,
+          'rotationDegrees': 90,
+          'speed': 1.25,
+          'volume': 0.8,
+          'isLooping': true,
+          'completed': false,
+        });
+
+        expect(controller.value.isPlaying, isTrue);
+        expect(controller.value.position, const Duration(seconds: 15));
+        expect(controller.value.bufferedEnd, const Duration(seconds: 25));
+        expect(controller.value.duration, const Duration(seconds: 120));
+        expect(controller.value.rotationDegrees, 90);
+        expect(controller.value.aspectRatio, closeTo(720 / 1280, 0.001));
+        expect(controller.value.playbackSpeed, 1.25);
+        expect(controller.value.volume, 0.8);
+        expect(controller.value.isLooping, isTrue);
+
+        await controller.dispose();
+        expect(controller.isDisposed, isTrue);
+        // Second dispose is idempotent.
+        await controller.dispose();
       },
     );
   });

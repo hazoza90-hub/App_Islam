@@ -1,13 +1,20 @@
+// lib/screens/prayer/more/services/radio_services.dart
+
 import 'dart:async';
 
-import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 
+import '../../../radio/models/radio_station.dart';
+import '../../../radio/services/Radio_Intillegence.dart';
 import '../../../radio/services/audio_coordinator.dart';
 
+/// Unified facade for the Prayer screen Quran Radio card.
+/// All playback goes through [AudioCoordinator] / [RadioIntillegence] so
+/// Home radio card, ModernBottomPlayer, GlobalRadioMiniBarOverlay, and the
+/// lock-screen notification stay automatically synchronized.
 class RadioService {
-  static final AudioPlayer player = AudioPlayer();
+  static const int quranRadioStationId = RadioIntillegence.quranRadioStationId;
 
   // Pure HTTPS failover streams (AndroidManifest sets usesCleartextTraffic="false").
   static const List<String> radioStreamUrls = [
@@ -17,153 +24,112 @@ class RadioService {
     'https://backup.qurango.net/radio/mahmoud_khalil_alhussary',
   ];
 
+  static const Duration failoverTimeoutPerUrl = Duration(seconds: 6);
+
+  static final IslamicRadioStation quranRadioStation = IslamicRadioStation(
+    id: quranRadioStationId,
+    name: 'إذاعة القرآن الكريم',
+    nameEn: 'Holy Quran Radio',
+    url: radioStreamUrls.first,
+    category: 'بث مباشر',
+    categoryEn: 'Live Broadcast',
+    description: 'بث مباشر متواصل لإذاعة القرآن الكريم',
+    descriptionEn: 'Continuous live broadcast of Holy Quran Radio',
+    iconEmoji: '📻',
+  );
+
   static final ValueNotifier<bool> isLoading = ValueNotifier<bool>(false);
   static final ValueNotifier<bool> hasError = ValueNotifier<bool>(false);
+  static final ValueNotifier<bool> isPlaying = ValueNotifier<bool>(false);
 
   static bool _initialized = false;
-  static String? _activeUrl;
-  static int _requestId = 0;
-  static AudioSession? _audioSession;
+  static VoidCallback? _coordinatorListener;
 
-  static StreamSubscription<void>? _noisySub;
-  static StreamSubscription<AudioInterruptionEvent>? _interruptionSub;
-  static StreamSubscription<PlayerState>? _playerStateSub;
-  static StreamSubscription<PlaybackEvent>? _playbackEventSub;
+  static AudioPlayer get player => AudioCoordinator().onlineRadio.player;
+
+  static bool get _isThisStationActive {
+    final coordinator = AudioCoordinator();
+    return coordinator.activePlayer == ActivePlayer.online &&
+        coordinator.onlineRadio.currentStation?.id == quranRadioStationId;
+  }
 
   static Future<void> initRadio() async {
     if (_initialized) return;
     _initialized = true;
 
-    final session = await AudioSession.instance;
-    _audioSession = session;
-    await session.configure(const AudioSessionConfiguration.music());
+    _coordinatorListener = _syncFromCoordinator;
+    AudioCoordinator().addListener(_coordinatorListener!);
+    _syncFromCoordinator();
+  }
 
-    _noisySub = session.becomingNoisyEventStream.listen((_) {
-      if (player.playing || isLoading.value) {
-        unawaited(stopRadio());
-      }
-    });
+  static void _syncFromCoordinator() {
+    if (!_isThisStationActive) {
+      if (isLoading.value) isLoading.value = false;
+      if (isPlaying.value) isPlaying.value = false;
+      if (hasError.value) hasError.value = false;
+      return;
+    }
+    final radio = AudioCoordinator().onlineRadio;
+    final nextLoading = radio.isLoading || (radio.isBuffering && !radio.isPlaying && radio.error == null);
+    final nextError = radio.error != null;
+    final nextPlaying = radio.isPlaying;
 
-    _interruptionSub = session.interruptionEventStream.listen((event) {
-      if (event.begin && (player.playing || isLoading.value)) {
-        unawaited(stopRadio());
-      }
-    });
-
-    _playerStateSub = player.playerStateStream.listen((state) {
-      if (state.processingState == ProcessingState.ready && state.playing) {
-        isLoading.value = false;
-        hasError.value = false;
-      } else if (state.processingState == ProcessingState.idle &&
-          !state.playing &&
-          _activeUrl != null) {
-        _activeUrl = null;
-        isLoading.value = false;
-      }
-    });
-
-    _playbackEventSub = player.playbackEventStream.listen(
-      (_) {},
-      onError: (Object error, StackTrace stack) {
-        debugPrint('Radio playback error: $error');
-        if (_activeUrl != null) {
-          _activeUrl = null;
-          isLoading.value = false;
-          hasError.value = true;
-        }
-      },
-    );
+    if (isLoading.value != nextLoading) isLoading.value = nextLoading;
+    if (hasError.value != nextError) hasError.value = nextError;
+    if (isPlaying.value != nextPlaying) isPlaying.value = nextPlaying;
   }
 
   static Future<void> stopRadio() async {
-    _requestId++;
-    _activeUrl = null;
+    if (_isThisStationActive) {
+      await AudioCoordinator().stopAll();
+    }
     isLoading.value = false;
+    isPlaying.value = false;
     hasError.value = false;
-    try {
-      await player.stop();
-    } catch (_) {}
   }
 
   static Future<void> toggleRadio() async {
     await initRadio();
-    if (player.playing || isLoading.value) {
+    if (_isThisStationActive && (isPlaying.value || isLoading.value)) {
       await stopRadio();
       return;
     }
 
-    final reqId = ++_requestId;
     hasError.value = false;
     isLoading.value = true;
 
-    try {
-      await AudioCoordinator()
-          .stopAll(includeMiniRadio: false)
-          .timeout(const Duration(milliseconds: 500));
-    } catch (_) {}
+    await AudioCoordinator().playLiveRadioWithFailover(
+      station: quranRadioStation,
+      urls: radioStreamUrls,
+      perUrlTimeout: failoverTimeoutPerUrl,
+    );
+    _syncFromCoordinator();
+  }
 
-    if (reqId != _requestId) return;
-
-    try {
-      final session = _audioSession ?? await AudioSession.instance;
-      _audioSession = session;
-      await session.setActive(true);
-    } catch (_) {}
-
-    if (reqId != _requestId) return;
-
-    for (final url in radioStreamUrls) {
-      if (reqId != _requestId) return;
+  /// Helper for testing failover logic deterministically without live HTTP calls.
+  @visibleForTesting
+  static Future<String?> selectFirstWorkingStream({
+    required List<String> urls,
+    required Future<void> Function(String url) tryConnect,
+    Duration perUrlTimeout = failoverTimeoutPerUrl,
+  }) async {
+    for (final url in urls) {
       try {
-        try {
-          await player.stop();
-        } catch (_) {}
-        if (reqId != _requestId) return;
-
-        await player.setUrl(url).timeout(const Duration(seconds: 8));
-        if (reqId != _requestId) {
-          try {
-            await player.stop();
-          } catch (_) {}
-          return;
-        }
-
-        _activeUrl = url;
-        isLoading.value = false;
-        hasError.value = false;
-
-        // Do not await player.play() on infinite live streams; it never resolves until stopped.
-        unawaited(
-          player.play().catchError((Object error) {
-            debugPrint('Radio play error ($url): $error');
-            if (reqId == _requestId) {
-              _activeUrl = null;
-              isLoading.value = false;
-              hasError.value = true;
-            }
-          }),
-        );
-        return;
-      } catch (error) {
-        _activeUrl = null;
-        debugPrint('Radio URL failed ($url): $error');
+        await tryConnect(url).timeout(perUrlTimeout);
+        return url;
+      } catch (_) {
+        // Try next failover stream.
       }
     }
-
-    if (reqId == _requestId) {
-      _activeUrl = null;
-      isLoading.value = false;
-      hasError.value = true;
-    }
+    return null;
   }
 
   static Future<void> dispose() async {
-    await _noisySub?.cancel();
-    await _interruptionSub?.cancel();
-    await _playerStateSub?.cancel();
-    await _playbackEventSub?.cancel();
-    await player.dispose();
-    hasError.dispose();
-    isLoading.dispose();
+    final listener = _coordinatorListener;
+    if (listener != null) {
+      AudioCoordinator().removeListener(listener);
+      _coordinatorListener = null;
+    }
+    _initialized = false;
   }
 }

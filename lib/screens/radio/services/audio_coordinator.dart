@@ -5,14 +5,16 @@ import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import '../../../services/native_adhan_bridge.dart';
-import '../../prayer/more/services/radio_services.dart';
 import '../data/quran_data.dart';
 import '../data/radio_data.dart';
+import '../data/recitation_categories_data.dart';
 import '../models/player_snapshot.dart';
 import '../models/radio_station.dart';
+import '../video/services/direct_video_player_session.dart';
 import '../video/services/playback_position_service.dart';
 import '../video/services/video_cache_manager.dart';
 import '../video/services/youtube_player_session.dart';
+import '../widgets_recitations_screen/services/duration_cache_service.dart';
 import '../widgets_recitations_screen/services/playlist_service.dart';
 import 'Radio_Intillegence.dart';
 import 'listening_history_service.dart';
@@ -50,6 +52,8 @@ class AudioCoordinator extends ChangeNotifier {
   double _playbackSpeed = 1.0;
   Timer? _sleepTimer;
   DateTime? _sleepEndsAt;
+  List<String>? _lastFailoverUrls;
+  Duration? _lastFailoverTimeout;
   AudioSession? _audioSession;
   StreamSubscription<void>? _noisySub;
   StreamSubscription<AudioInterruptionEvent>? _interruptionSub;
@@ -160,8 +164,11 @@ class AudioCoordinator extends ChangeNotifier {
       case ActivePlayer.online:
         final station = _onlineRadio.currentStation;
         if (station == null) return PlayerSnapshot.empty;
-        final isKnownRadio = RadioStationsData.byId(station.id) != null;
-        final canNavigate = _usesPlaylist || isKnownRadio;
+        final isKnownRadio =
+            RadioStationsData.byId(station.id) != null ||
+            station.id == RadioIntillegence.quranRadioStationId;
+        final canNavigate =
+            _usesPlaylist || RadioStationsData.byId(station.id) != null;
         final isLive =
             !_usesPlaylist &&
             !_onlineRadio.isCurrentSourceLocal &&
@@ -258,6 +265,17 @@ class AudioCoordinator extends ChangeNotifier {
     ActivePlayer.onlineSurah => _onlineSurah.duration,
     ActivePlayer.none => Duration.zero,
   };
+  Duration get bufferedPosition => switch (_activePlayer) {
+    ActivePlayer.online =>
+      snapshot.isLiveStream
+          ? Duration.zero
+          : (_onlineRadio.isCurrentSourceLocal
+              ? _onlineRadio.duration
+              : _onlineRadio.bufferedPosition),
+    ActivePlayer.offlineRadio => _offlineRadio.duration,
+    ActivePlayer.onlineSurah => _onlineSurah.bufferedPosition,
+    ActivePlayer.none => Duration.zero,
+  };
 
   Future<void> _runSwitch(
     Future<void> Function(int requestId) action, {
@@ -267,6 +285,12 @@ class AudioCoordinator extends ChangeNotifier {
     final requestId = ++_requestId;
     _isSwitching = true;
     _pausedByInterruption = false;
+    _lastFailoverUrls = null;
+    _lastFailoverTimeout = null;
+
+    DurationCacheService().cancelBackgroundProbes();
+    RecitationCategoriesData.pauseBackgroundSync();
+    DirectVideoPlayerSession().closeIfActive(clearPairedAudio: false);
 
     if (!YouTubePlayerSession().isHidden) {
       unawaited(YouTubePlayerSession().close());
@@ -300,7 +324,6 @@ class AudioCoordinator extends ChangeNotifier {
     bool stopOnlineRadio = false,
     bool stopOfflineRadio = false,
     bool stopOnlineSurah = false,
-    bool stopMiniRadio = false,
   }) {
     return <Future<void>>[
       if (stopOnlineRadio &&
@@ -312,12 +335,47 @@ class AudioCoordinator extends ChangeNotifier {
       if (stopOnlineSurah &&
           (_onlineSurah.currentStation != null || _onlineSurah.isPlaying))
         _quickStop(() => _onlineSurah.stop()),
-      if (stopMiniRadio &&
-          (RadioService.player.playing ||
-              RadioService.isLoading.value ||
-              RadioService.player.processingState != ProcessingState.idle))
-        _quickStop(() => RadioService.stopRadio()),
     ];
+  }
+
+  /// Plays a live radio station through a fast failover list of HTTPS URLs.
+  Future<void> playLiveRadioWithFailover({
+    required IslamicRadioStation station,
+    required List<String> urls,
+    Duration perUrlTimeout = const Duration(seconds: 6),
+  }) {
+    return _runSwitch((requestId) async {
+      _usesPlaylist = false;
+      if (!_isLatest(requestId)) return;
+
+      final stopFutures = _stopIdleAwareFutures(
+        stopOfflineRadio: true,
+        stopOnlineSurah: true,
+      );
+
+      await Future.wait(<Future<void>>[
+        _activateAudioSession(),
+        ...stopFutures,
+      ]);
+
+      if (!_isLatest(requestId)) return;
+
+      _activePlayer = ActivePlayer.online;
+      _lastFailoverUrls = List<String>.unmodifiable(urls);
+      _lastFailoverTimeout = perUrlTimeout;
+      _onServiceChanged();
+
+      await _onlineRadio.playStation(
+        station,
+        fallbackUrls: urls,
+        perUrlTimeout: perUrlTimeout,
+      );
+
+      if (!_isLatest(requestId)) return;
+
+      _saveToHistory(station, 'radio');
+      _onServiceChanged();
+    }, activateSessionInAction: true);
   }
 
   // ══ تشغيل راديو أونلاين ══
@@ -332,13 +390,13 @@ class AudioCoordinator extends ChangeNotifier {
       final shouldResolvePos =
           initialPosition == null &&
           station is IslamicRadioStation &&
-          RadioStationsData.byId(station.id) == null;
+          RadioStationsData.byId(station.id) == null &&
+          station.id != RadioIntillegence.quranRadioStationId;
 
       Duration? resolvedInitialPos = initialPosition;
       final stopFutures = _stopIdleAwareFutures(
         stopOfflineRadio: true,
         stopOnlineSurah: true,
-        stopMiniRadio: true,
       );
 
       await Future.wait(<Future<void>>[
@@ -385,7 +443,6 @@ class AudioCoordinator extends ChangeNotifier {
       final stops = _stopIdleAwareFutures(
         stopOnlineRadio: true,
         stopOnlineSurah: true,
-        stopMiniRadio: true,
       );
       if (stops.isNotEmpty) {
         await Future.wait(stops);
@@ -418,7 +475,6 @@ class AudioCoordinator extends ChangeNotifier {
       final stops = _stopIdleAwareFutures(
         stopOnlineRadio: true,
         stopOnlineSurah: true,
-        stopMiniRadio: true,
       );
       if (stops.isNotEmpty) {
         await Future.wait(stops);
@@ -454,7 +510,6 @@ class AudioCoordinator extends ChangeNotifier {
       final stops = _stopIdleAwareFutures(
         stopOnlineRadio: true,
         stopOfflineRadio: true,
-        stopMiniRadio: true,
       );
       if (stops.isNotEmpty) {
         await Future.wait(stops);
@@ -499,7 +554,6 @@ class AudioCoordinator extends ChangeNotifier {
       final stops = _stopIdleAwareFutures(
         stopOfflineRadio: true,
         stopOnlineSurah: true,
-        stopMiniRadio: true,
       );
       if (stops.isNotEmpty) {
         await Future.wait(stops);
@@ -552,7 +606,6 @@ class AudioCoordinator extends ChangeNotifier {
       final stopFutures = _stopIdleAwareFutures(
         stopOfflineRadio: true,
         stopOnlineSurah: true,
-        stopMiniRadio: true,
       );
 
       await Future.wait(<Future<void>>[
@@ -613,7 +666,6 @@ class AudioCoordinator extends ChangeNotifier {
       final stops = _stopIdleAwareFutures(
         stopOfflineRadio: true,
         stopOnlineSurah: true,
-        stopMiniRadio: true,
       );
       if (stops.isNotEmpty) {
         await Future.wait(stops);
@@ -649,15 +701,23 @@ class AudioCoordinator extends ChangeNotifier {
       stopOnlineRadio: true,
       stopOfflineRadio: true,
       stopOnlineSurah: true,
-      stopMiniRadio: includeMiniRadio,
     );
     if (_activePlayer == ActivePlayer.none && !_usesPlaylist && stops.isEmpty) {
+      _lastFailoverUrls = null;
+      _lastFailoverTimeout = null;
+      if (!DirectVideoPlayerSession().isActive &&
+          YouTubePlayerSession().isHidden) {
+        DurationCacheService().resumeBackgroundProbes();
+        RecitationCategoriesData.resumeBackgroundSync();
+      }
       return;
     }
 
     _requestId++;
     _isSwitching = true;
     _pausedByInterruption = false;
+    _lastFailoverUrls = null;
+    _lastFailoverTimeout = null;
     _sleepTimer?.cancel();
     _sleepTimer = null;
     _sleepEndsAt = null;
@@ -671,6 +731,11 @@ class AudioCoordinator extends ChangeNotifier {
     _activePlayer = ActivePlayer.none;
     _usesPlaylist = false;
     _isSwitching = false;
+    if (!DirectVideoPlayerSession().isActive &&
+        YouTubePlayerSession().isHidden) {
+      DurationCacheService().resumeBackgroundProbes();
+      RecitationCategoriesData.resumeBackgroundSync();
+    }
     _onServiceChanged();
   }
 
@@ -704,6 +769,12 @@ class AudioCoordinator extends ChangeNotifier {
     await init();
     await _activateAudioSession();
     _pausedByInterruption = false;
+    DurationCacheService().cancelBackgroundProbes();
+    RecitationCategoriesData.pauseBackgroundSync();
+    DirectVideoPlayerSession().closeIfActive(clearPairedAudio: false);
+    if (!YouTubePlayerSession().isHidden) {
+      unawaited(YouTubePlayerSession().close());
+    }
     switch (_activePlayer) {
       case ActivePlayer.online:
         await _onlineRadio.resume();
@@ -821,7 +892,15 @@ class AudioCoordinator extends ChangeNotifier {
           if (_onlineRadio.isCurrentSourceLocal) {
             await _onlineRadio.playLocalFile(station);
           } else {
-            await _onlineRadio.playStation(station);
+            final isQuranRadio =
+                station.id == RadioIntillegence.quranRadioStationId &&
+                _lastFailoverUrls != null &&
+                _lastFailoverUrls!.isNotEmpty;
+            await _onlineRadio.playStation(
+              station,
+              fallbackUrls: isQuranRadio ? _lastFailoverUrls : null,
+              perUrlTimeout: isQuranRadio ? _lastFailoverTimeout : null,
+            );
           }
         } else {
           await _onlineRadio.resume();
@@ -847,7 +926,15 @@ class AudioCoordinator extends ChangeNotifier {
           if (_onlineRadio.isCurrentSourceLocal) {
             await _onlineRadio.playLocalFile(station);
           } else {
-            await _onlineRadio.playStation(station);
+            final isQuranRadio =
+                station.id == RadioIntillegence.quranRadioStationId &&
+                _lastFailoverUrls != null &&
+                _lastFailoverUrls!.isNotEmpty;
+            await _onlineRadio.playStation(
+              station,
+              fallbackUrls: isQuranRadio ? _lastFailoverUrls : null,
+              perUrlTimeout: isQuranRadio ? _lastFailoverTimeout : null,
+            );
           }
         }
         break;

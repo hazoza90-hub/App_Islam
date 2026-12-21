@@ -12,6 +12,7 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../../models/recitation_models.dart';
 import '../../services/audio_coordinator.dart';
+import 'direct_video_player_session.dart';
 
 enum YouTubePlayerViewMode { hidden, expanded, fullscreen, minimized }
 
@@ -280,6 +281,10 @@ class YouTubePlayerSession extends ChangeNotifier {
   }) async {
     if (!_testMode) {
       await _ensureQualityLoaded();
+      DirectVideoPlayerSession().closeIfActive(
+        clearPairedAudio: true,
+        resumeProbes: false,
+      );
       await AudioCoordinator().stopAll();
     }
 

@@ -5,7 +5,6 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/services/Radio_Intillegence.dart';
 import 'package:islamic_app/screens/radio/services/audio_coordinator.dart';
-import 'package:islamic_app/screens/radio/services/online_surah_service.dart';
 import 'package:islamic_app/screens/radio/services/radio_download_service.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/models/downloadable_item.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/item_download_service.dart';
@@ -42,6 +41,20 @@ class SurahPlayerScreen extends StatefulWidget {
     required this.primary,
     this.isOnline = false,
   });
+
+  /// Pure helper to avoid skipping playback when switching local surahs.
+  @visibleForTesting
+  static bool shouldSkipPlaybackInit({
+    required bool isOnline,
+    required String? currentUrl,
+    required String? expectedOnlineUrl,
+    required String? expectedLocalPath,
+  }) {
+    if (currentUrl == null || currentUrl.isEmpty) return false;
+    final expectedUrl = isOnline ? expectedOnlineUrl : expectedLocalPath;
+    if (expectedUrl == null || expectedUrl.isEmpty) return false;
+    return currentUrl == expectedUrl;
+  }
 
   @override
   State<SurahPlayerScreen> createState() => _SurahPlayerScreenState();
@@ -93,19 +106,33 @@ class _SurahPlayerScreenState extends State<SurahPlayerScreen>
   Future<void> _initPlayer() async {
     if (!mounted) return;
 
+    final coordinator = context.read<AudioCoordinator>();
     final radio = context.read<RadioIntillegence>();
-    final currentUrl = radio.currentStation?.url;
-    final expectedUrl = widget.isOnline ? (_surahUrl ?? '') : currentUrl;
+    final activeUrl = switch (coordinator.activePlayer) {
+      ActivePlayer.online => radio.currentStation?.url,
+      ActivePlayer.onlineSurah =>
+        coordinator.onlineSurah.currentStation?.surahStreamUrl(
+          coordinator.onlineSurah.currentSurahNumber,
+        ),
+      ActivePlayer.offlineRadio =>
+        coordinator.offlineRadio.currentStation?.url,
+      ActivePlayer.none => null,
+    };
 
-    if (currentUrl != null &&
-        expectedUrl != null &&
-        expectedUrl.isNotEmpty &&
-        currentUrl == expectedUrl) {
+    String? localPath;
+    if (!widget.isOnline && _itemId != null) {
+      localPath = context.read<ItemDownloadService>().getLocalPath(_itemId!);
+    }
+
+    if (SurahPlayerScreen.shouldSkipPlaybackInit(
+      isOnline: widget.isOnline,
+      currentUrl: activeUrl,
+      expectedOnlineUrl: _surahUrl,
+      expectedLocalPath: localPath,
+    )) {
       if (mounted) setState(() => _isInitialized = true);
       return;
     }
-
-    final coordinator = context.read<AudioCoordinator>();
 
     if (widget.isOnline) {
       await coordinator.playSurahTrack(
@@ -114,12 +141,6 @@ class _SurahPlayerScreenState extends State<SurahPlayerScreen>
         isLocal: false,
       );
     } else {
-      String? localPath;
-      if (_itemId != null) {
-        localPath =
-            context.read<ItemDownloadService>().getLocalPath(_itemId!);
-      }
-
       await coordinator.playSurahTrack(
         station: widget.station,
         surahNumber: widget.surahNumber,
@@ -139,21 +160,47 @@ class _SurahPlayerScreenState extends State<SurahPlayerScreen>
   }
 
   Future<void> _togglePlayPause(AudioCoordinator c) async {
-    widget.isOnline
-        ? await c.onlineSurah.togglePlayPause()
-        : await c.offlineRadio.togglePlayPause();
+    await c.togglePlayPause();
   }
 
   Future<void> _playNext(AudioCoordinator c) async {
-    widget.isOnline
-        ? await c.onlineSurah.playNext()
-        : await c.offlineRadio.playNext();
+    switch (c.activePlayer) {
+      case ActivePlayer.onlineSurah:
+        await c.onlineSurah.playNext();
+        break;
+      case ActivePlayer.offlineRadio:
+        await c.offlineRadio.playNext();
+        break;
+      case ActivePlayer.online:
+      case ActivePlayer.none:
+        final nextSurah = widget.surahNumber >= 114 ? 1 : widget.surahNumber + 1;
+        await c.playSurahTrack(
+          station: widget.station,
+          surahNumber: nextSurah,
+          isLocal: !widget.isOnline,
+        );
+        break;
+    }
   }
 
   Future<void> _playPrevious(AudioCoordinator c) async {
-    widget.isOnline
-        ? await c.onlineSurah.playPrevious()
-        : await c.offlineRadio.playPrevious();
+    switch (c.activePlayer) {
+      case ActivePlayer.onlineSurah:
+        await c.onlineSurah.playPrevious();
+        break;
+      case ActivePlayer.offlineRadio:
+        await c.offlineRadio.playPrevious();
+        break;
+      case ActivePlayer.online:
+      case ActivePlayer.none:
+        final prevSurah = widget.surahNumber <= 1 ? 114 : widget.surahNumber - 1;
+        await c.playSurahTrack(
+          station: widget.station,
+          surahNumber: prevSurah,
+          isLocal: !widget.isOnline,
+        );
+        break;
+    }
   }
 
   void _downloadCurrentSurah() {
@@ -431,7 +478,7 @@ class _StaticAppBar extends StatelessWidget {
         surah: surah,
         primary: primary,
         onRestart: () async =>
-            context.read<RadioIntillegence>().player.seek(Duration.zero),
+            context.read<AudioCoordinator>().seek(Duration.zero),
         onDownload: isOnline ? onDownload : null,
       ),
     );
@@ -458,9 +505,8 @@ class _AlbumArtSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // âœ… Selector ظٹط±ط§ظ‚ط¨ isPlaying ظپظ‚ط·
-    return Selector<RadioIntillegence, bool>(
-      selector: (_, r) => r.isPlaying,
+    return Selector<AudioCoordinator, bool>(
+      selector: (_, c) => c.isCurrentlyPlaying,
       builder: (_, isPlaying, __) => SpAlbumArt(
         albumArtController: animHelper.albumArtController,
         equalizerController: animHelper.equalizerController,
@@ -490,55 +536,27 @@ class _ProgressSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Selector2<
-      RadioIntillegence,
-      OnlineSurahService,
-      ({
-        Duration position,
-        Duration duration,
-        Duration bufferedPosition,
-        bool useOnlineSurah,
-      })
+    return Selector<
+      AudioCoordinator,
+      ({Duration position, Duration duration, Duration bufferedPosition})
     >(
-      selector: (_, r, onlineSurah) {
-        final useOnlineSurah =
-            isOnline &&
-            onlineSurah.currentStation != null &&
-            r.currentStation == null;
-        final pos = useOnlineSurah ? onlineSurah.position : r.player.position;
-        final dur =
-            useOnlineSurah
-                ? onlineSurah.duration
-                : (r.player.duration ?? Duration.zero);
-        final buf =
-            !isOnline
-                ? dur
-                : (useOnlineSurah
-                    ? onlineSurah.bufferedPosition
-                    : r.bufferedPosition);
-        return (
-          position: pos,
-          duration: dur,
-          bufferedPosition: buf,
-          useOnlineSurah: useOnlineSurah,
-        );
-      },
-      builder: (_, data, __) => SpProgressBar(
-        position: data.position,
-        duration: data.duration,
-        bufferedPosition: data.bufferedPosition,
-        isDark: isDark,
-        isTablet: isTablet,
-        isOnline: isOnline,
-        primary: primary,
-        onSeek: (pos) async {
-          if (data.useOnlineSurah) {
-            await context.read<OnlineSurahService>().seek(pos);
-          } else {
-            await context.read<RadioIntillegence>().player.seek(pos);
-          }
-        },
-      ),
+      selector:
+          (_, c) => (
+            position: c.position,
+            duration: c.duration,
+            bufferedPosition: !isOnline ? c.duration : c.bufferedPosition,
+          ),
+      builder:
+          (_, data, __) => SpProgressBar(
+            position: data.position,
+            duration: data.duration,
+            bufferedPosition: data.bufferedPosition,
+            isDark: isDark,
+            isTablet: isTablet,
+            isOnline: isOnline,
+            primary: primary,
+            onSeek: (pos) async => context.read<AudioCoordinator>().seek(pos),
+          ),
     );
   }
 }
@@ -565,14 +583,17 @@ class _ControlsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Selector<RadioIntillegence,
-        ({bool isPlaying, bool isLoading, Duration position, Duration duration})>(
-      selector: (_, r) => (
-      isPlaying: r.isPlaying,
-      isLoading: r.isLoading || r.isBuffering,
-      position: r.player.position,
-      duration: r.player.duration ?? Duration.zero,
-      ),
+    return Selector<
+      AudioCoordinator,
+      ({bool isPlaying, bool isLoading, Duration position, Duration duration})
+    >(
+      selector:
+          (_, c) => (
+            isPlaying: c.isCurrentlyPlaying,
+            isLoading: c.isCurrentlyBuffering,
+            position: c.position,
+            duration: c.duration,
+          ),
       builder: (_, data, __) {
         final coordinator = context.read<AudioCoordinator>();
         return SpControls(
@@ -583,12 +604,10 @@ class _ControlsSection extends StatelessWidget {
           primary: primary,
           position: data.position,
           duration: data.duration,
-          onTogglePlayPause: () async =>
-              context.read<RadioIntillegence>().togglePlayPause(),
-          onNext: () async => onNext(coordinator),
-          onPrevious: () async => onPrevious(coordinator),
-          onSeek: (pos) async =>
-              context.read<RadioIntillegence>().player.seek(pos),
+          onTogglePlayPause: () => coordinator.togglePlayPause(),
+          onNext: () => onNext(coordinator),
+          onPrevious: () => onPrevious(coordinator),
+          onSeek: (pos) => coordinator.seek(pos),
         );
       },
     );

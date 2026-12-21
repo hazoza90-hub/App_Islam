@@ -23,15 +23,16 @@ import 'package:islamic_app/screens/radio/data/recitation_categories_data.dart';
 import 'package:islamic_app/screens/radio/services/audio_coordinator.dart';
 import 'package:islamic_app/screens/radio/services/listening_history_service.dart';
 import 'package:islamic_app/screens/radio/widgets/cached_image_widget.dart';
+import 'package:islamic_app/screens/radio/video/services/direct_video_player_session.dart';
 import 'package:islamic_app/screens/radio/video/services/video_download_service.dart';
 import 'package:islamic_app/screens/radio/video/services/video_watch_history_service.dart';
 import 'package:islamic_app/screens/radio/video/services/youtube_player_session.dart';
+import 'package:islamic_app/screens/radio/video/widgets/global_direct_video_overlay.dart';
 import 'package:islamic_app/screens/radio/video/widgets/global_youtube_player_overlay.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/item_download_service.dart';
 import 'package:islamic_app/screens/radio/services/radio_download_service.dart';
 import 'package:islamic_app/screens/radio/widgets/global_radio_mini_bar.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/playlist_service.dart';
-import 'package:media_kit/media_kit.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest.dart' as tz_data;
@@ -48,7 +49,6 @@ import 'widgets/active_adhan_stop_banner.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  MediaKit.ensureInitialized();
 
   ImageCacheConfig.configure();
 
@@ -551,6 +551,7 @@ class _AppBootstrapState extends State<AppBootstrap>
               ChangeNotifierProvider.value(value: PlaylistService()),
               ChangeNotifierProvider.value(value: ListeningHistoryService()),
               ChangeNotifierProvider.value(value: VideoDownloadService()),
+              ChangeNotifierProvider.value(value: DirectVideoPlayerSession()),
               ChangeNotifierProvider.value(value: YouTubePlayerSession()),
               ChangeNotifierProvider.value(value: _startupData!.authService),
               ChangeNotifierProvider.value(value: _startupData!.statsService),
@@ -561,10 +562,13 @@ class _AppBootstrapState extends State<AppBootstrap>
             ],
             child: GlobalYouTubePlayerOverlay(
               navigatorKey: navigatorKey,
-              child: GlobalRadioMiniBarOverlay(
+              child: GlobalDirectVideoOverlay(
                 navigatorKey: navigatorKey,
-                primaryColor: appColors[_selectedColorIndex],
-                child: wrappedChild,
+                child: GlobalRadioMiniBarOverlay(
+                  navigatorKey: navigatorKey,
+                  primaryColor: appColors[_selectedColorIndex],
+                  child: wrappedChild,
+                ),
               ),
             ),
           );

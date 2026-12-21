@@ -39,9 +39,24 @@ class RecitationCategoriesData {
   static const int _cacheSchemaVersion = 2;
   static const String _cacheSchemaPrefsKey =
       'recitations_cache_schema_version';
-  static const int _maxConcurrentRequests = 4;
+  static const int _maxConcurrentRequests = 2;
 
   static const int _maxCategories = 500;
+  static bool _backgroundSyncPaused = false;
+
+  /// Temporarily halts background HuggingFace JSON syncing so active audio/video
+  /// streaming gets full bandwidth (especially on slow connections).
+  static void pauseBackgroundSync() {
+    _backgroundSyncPaused = true;
+  }
+
+  /// Allows background HuggingFace JSON syncing again once media playback stops.
+  static void resumeBackgroundSync() {
+    _backgroundSyncPaused = false;
+  }
+
+  @visibleForTesting
+  static bool get isBackgroundSyncPaused => _backgroundSyncPaused;
 
   // ✅ القائمة الحية - تُحدَّث واحدة واحدة
   static final List<RecitationCategory> _liveList = [];
@@ -188,6 +203,10 @@ class RecitationCategoriesData {
   // ══════════════════════════════════════════════════════
   static Future<void> _runBackgroundSync(bool refreshRemote) async {
     try {
+      if (_backgroundSyncPaused && !refreshRemote) {
+        debugPrint('⏸️ [hf] Background sync deferred while media is active');
+        return;
+      }
       final now = DateTime.now();
       final shouldSync =
           refreshRemote ||
@@ -196,6 +215,10 @@ class RecitationCategoriesData {
       if (shouldSync) {
         _lastRemoteSync = now;
         await _syncWithRemoteStreaming();
+      }
+
+      if (_backgroundSyncPaused && !refreshRemote) {
+        return;
       }
 
       final shouldSyncYouTube =
@@ -545,6 +568,11 @@ class RecitationCategoriesData {
       );
 
       for (var i = 0; i < contentFiles.length; i += _maxConcurrentRequests) {
+        if (_backgroundSyncPaused) {
+          _lastRemoteSync = null;
+          debugPrint('⏸️ [hf] Content sync paused for active media playback');
+          return;
+        }
         final end =
             (i + _maxConcurrentRequests < contentFiles.length)
                 ? i + _maxConcurrentRequests
@@ -1669,8 +1697,13 @@ class RecitationCategoriesData {
         '🎥 [hf] ${youtubeFiles.length} YouTube file(s) in index',
       );
 
-      // 2) حمّل ملفات YouTube على دفعات متوازية (بحد أقصى 4) مع ETag 304
+      // 2) حمّل ملفات YouTube على دفعات متوازية (بحد أقصى 2) مع ETag 304
       for (var i = 0; i < youtubeFiles.length; i += _maxConcurrentRequests) {
+        if (_backgroundSyncPaused) {
+          _lastYouTubeSync = null;
+          debugPrint('⏸️ [hf] YouTube sync paused for active media playback');
+          return totalAdded > 0;
+        }
         final end =
             (i + _maxConcurrentRequests < youtubeFiles.length)
                 ? i + _maxConcurrentRequests

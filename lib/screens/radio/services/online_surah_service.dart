@@ -6,6 +6,8 @@ import 'package:just_audio/just_audio.dart';
 import '../models/radio_station.dart';
 import '../models/surah_model.dart';
 import '../data/quran_data.dart';
+import '../data/recitation_categories_data.dart';
+import '../widgets_recitations_screen/services/duration_cache_service.dart';
 import 'audio_player_factory.dart';
 
 class OnlineSurahService extends ChangeNotifier {
@@ -32,12 +34,6 @@ class OnlineSurahService extends ChangeNotifier {
 
   // ══ للتأكد من عدم تشغيل أكثر من طلب في نفس الوقت ══
   int _playRequestId = 0;
-
-  static const Map<String, String> _httpHeaders = {
-    'User-Agent':
-        'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
-    'Accept': '*/*',
-  };
 
   IslamicRadioStation? get currentStation => _currentStation;
   SurahModel? get currentSurah => _currentSurah;
@@ -202,15 +198,17 @@ class OnlineSurahService extends ChangeNotifier {
       // تحقق مجدداً
       if (requestId != _playRequestId) return;
 
+      DurationCacheService().cancelBackgroundProbes();
+      RecitationCategoriesData.pauseBackgroundSync();
+
       bool loaded = false;
       Object? lastError;
       for (int attempt = 0; attempt < 2; attempt++) {
         if (requestId != _playRequestId) return;
         try {
-          final source = AudioSource.uri(
-            Uri.parse(url),
-            headers: _httpHeaders,
-          );
+          // Omit custom headers so just_audio streams HTTPS directly via ExoPlayer
+          // without routing through its local 127.0.0.1 Dart proxy.
+          final source = AudioSource.uri(Uri.parse(url));
           await _player!
               .setAudioSource(source, preload: false)
               .timeout(const Duration(seconds: 22));

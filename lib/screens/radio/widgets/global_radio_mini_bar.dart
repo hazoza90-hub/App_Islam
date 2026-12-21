@@ -1,31 +1,59 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/models/player_snapshot.dart';
 import 'package:islamic_app/screens/radio/radio_screen.dart';
 import 'package:islamic_app/screens/radio/services/audio_coordinator.dart';
+import 'package:islamic_app/screens/radio/video/services/direct_video_player_session.dart';
 import 'package:islamic_app/screens/radio/widgets/cached_image_widget.dart';
 import 'package:provider/provider.dart';
 
 /// متتبّع عددي لوجود المستخدم داخل شاشات الراديو/التلاوات/الفيديو.
+/// يؤجّل إشعار المستمعين إلى post-frame عند استدعائه أثناء build/dispose لمنع
+/// خطأ `setState() or markNeedsBuild() called during build` الذي كان يُبقي الشريط عالقاً.
 class RadioOverlayController {
   RadioOverlayController._();
 
   static final ValueNotifier<int> activeRadioScreensCount =
       ValueNotifier<int>(0);
+  static int _count = 0;
+  static bool _syncScheduled = false;
+
+  static void _scheduleSync() {
+    final binding = SchedulerBinding.instance;
+    if (binding.schedulerPhase == SchedulerPhase.idle) {
+      activeRadioScreensCount.value = _count;
+      return;
+    }
+    if (_syncScheduled) return;
+    _syncScheduled = true;
+    binding.addPostFrameCallback((_) {
+      _syncScheduled = false;
+      activeRadioScreensCount.value = _count;
+    });
+  }
 
   static void enterRadioScreen() {
-    activeRadioScreensCount.value = activeRadioScreensCount.value + 1;
+    _count = _count + 1;
+    _scheduleSync();
   }
 
   static void exitRadioScreen() {
-    final next = activeRadioScreensCount.value - 1;
-    activeRadioScreensCount.value = next < 0 ? 0 : next;
+    final next = _count - 1;
+    _count = next < 0 ? 0 : next;
+    _scheduleSync();
   }
 
-  static bool get isInsideRadioArea => activeRadioScreensCount.value > 0;
+  @visibleForTesting
+  static void resetForTesting() {
+    _count = 0;
+    _syncScheduled = false;
+    activeRadioScreensCount.value = 0;
+  }
+
+  static bool get isInsideRadioArea => _count > 0;
 }
 
 /// شريط راديو مصغّر عام يظهر في كافة شاشات التطبيق عند التشغيل من خارج قسم الراديو.
@@ -51,18 +79,25 @@ class GlobalRadioMiniBarOverlay extends StatelessWidget {
           left: 0,
           right: 0,
           bottom: 0,
-          child: ValueListenableBuilder<int>(
-            valueListenable: RadioOverlayController.activeRadioScreensCount,
-            builder: (context, activeScreens, _) {
-              if (activeScreens > 0) {
+          child: ListenableBuilder(
+            listenable: DirectVideoPlayerSession(),
+            builder: (context, _) {
+              if (DirectVideoPlayerSession().isVisible) {
                 return const SizedBox.shrink();
               }
+              return ValueListenableBuilder<int>(
+                valueListenable: RadioOverlayController.activeRadioScreensCount,
+                builder: (context, activeScreens, _) {
+                  if (activeScreens > 0) {
+                    return const SizedBox.shrink();
+                  }
 
-              return Selector<AudioCoordinator, _GlobalMiniState>(
+                  return Selector<AudioCoordinator, _GlobalMiniState>(
                 selector: (_, coordinator) => _GlobalMiniState(
                   snapshot: coordinator.snapshot,
                   position: coordinator.position,
                   duration: coordinator.duration,
+                  bufferedPosition: coordinator.bufferedPosition,
                 ),
                 builder: (context, state, _) {
                   final snapshot = state.snapshot;
@@ -76,13 +111,21 @@ class GlobalRadioMiniBarOverlay extends StatelessWidget {
                   final activeStation = coordinator.activeStation;
                   final displayTitle =
                       activeStation?.localizedName(context) ?? snapshot.name;
+                  final hasFiniteDuration =
+                      !snapshot.isLiveStream &&
+                      state.duration.inMilliseconds > 0;
                   final progress =
-                      (!snapshot.isLiveStream &&
-                              state.duration.inMilliseconds > 0)
+                      hasFiniteDuration
                           ? (state.position.inMilliseconds /
                                   state.duration.inMilliseconds)
                               .clamp(0.0, 1.0)
                           : null;
+                  final bufferedProgress =
+                      hasFiniteDuration
+                          ? (state.bufferedPosition.inMilliseconds /
+                                  state.duration.inMilliseconds)
+                              .clamp(0.0, 1.0)
+                          : 0.0;
 
                   return SafeArea(
                     top: false,
@@ -283,13 +326,41 @@ class GlobalRadioMiniBarOverlay extends StatelessWidget {
                                     ),
                                   ),
                                   if (progress != null)
-                                    LinearProgressIndicator(
-                                      value: progress,
-                                      minHeight: 2.5,
-                                      backgroundColor:
-                                          primaryColor.withValues(alpha: 0.12),
-                                      valueColor: AlwaysStoppedAnimation<Color>(
-                                        primaryColor,
+                                    SizedBox(
+                                      key: const ValueKey(
+                                        'global_radio_mini_3layer_progress',
+                                      ),
+                                      height: 3.0,
+                                      child: Stack(
+                                        fit: StackFit.expand,
+                                        children: [
+                                          ColoredBox(
+                                            color: primaryColor.withValues(
+                                              alpha: 0.14,
+                                            ),
+                                          ),
+                                          FractionallySizedBox(
+                                            alignment:
+                                                AlignmentDirectional.centerStart,
+                                            widthFactor: bufferedProgress,
+                                            child: ColoredBox(
+                                              color:
+                                                  isDark
+                                                      ? Colors.white54
+                                                      : primaryColor.withValues(
+                                                        alpha: 0.42,
+                                                      ),
+                                            ),
+                                          ),
+                                          FractionallySizedBox(
+                                            alignment:
+                                                AlignmentDirectional.centerStart,
+                                            widthFactor: progress,
+                                            child: ColoredBox(
+                                              color: primaryColor,
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ),
                                 ],
@@ -300,6 +371,8 @@ class GlobalRadioMiniBarOverlay extends StatelessWidget {
                       ),
                     ),
                   );
+                },
+              );
                 },
               );
             },
@@ -339,11 +412,13 @@ class _GlobalMiniState {
   final PlayerSnapshot snapshot;
   final Duration position;
   final Duration duration;
+  final Duration bufferedPosition;
 
   const _GlobalMiniState({
     required this.snapshot,
     required this.position,
     required this.duration,
+    required this.bufferedPosition,
   });
 
   @override
@@ -351,9 +426,14 @@ class _GlobalMiniState {
       other is _GlobalMiniState &&
       other.snapshot == snapshot &&
       other.position.inSeconds == position.inSeconds &&
-      other.duration.inSeconds == duration.inSeconds;
+      other.duration.inSeconds == duration.inSeconds &&
+      other.bufferedPosition.inSeconds == bufferedPosition.inSeconds;
 
   @override
-  int get hashCode =>
-      Object.hash(snapshot, position.inSeconds, duration.inSeconds);
+  int get hashCode => Object.hash(
+    snapshot,
+    position.inSeconds,
+    duration.inSeconds,
+    bufferedPosition.inSeconds,
+  );
 }

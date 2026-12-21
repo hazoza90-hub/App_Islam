@@ -23,11 +23,9 @@ class RadioMiniPlayer extends StatelessWidget {
         return ValueListenableBuilder<bool>(
           valueListenable: RadioService.hasError,
           builder: (context, hasError, _) {
-            return StreamBuilder<bool>(
-              stream: RadioService.player.playingStream,
-              initialData: RadioService.player.playing,
-              builder: (context, snapshot) {
-                final isPlaying = snapshot.data ?? false;
+            return ValueListenableBuilder<bool>(
+              valueListenable: RadioService.isPlaying,
+              builder: (context, isPlaying, _) {
                 return Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 8,

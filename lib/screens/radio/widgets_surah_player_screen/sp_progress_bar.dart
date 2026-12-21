@@ -1,4 +1,4 @@
-﻿// lib/screens/radio/widgets_surah_player/sp_progress_bar.dart
+﻿// lib/screens/radio/widgets_surah_player_screen/sp_progress_bar.dart
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -6,10 +6,8 @@ import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/widgets_surah_player_screen/theme/sp_colors.dart';
 import 'package:islamic_app/screens/radio/widgets_surah_player_screen/theme/sp_shapes.dart';
 
-/// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-/// ط´ط±ظٹط· ط§ظ„طھظ‚ط¯ظ… ظ…ط¹ ط§ظ„ظˆظ‚طھ
-/// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-class SpProgressBar extends StatelessWidget {
+/// 3-layer buffered progress bar with local drag preview and single seek on drag end.
+class SpProgressBar extends StatefulWidget {
   final Duration position;
   final Duration duration;
   final Duration bufferedPosition;
@@ -31,6 +29,14 @@ class SpProgressBar extends StatelessWidget {
     required this.onSeek,
   });
 
+  @override
+  State<SpProgressBar> createState() => _SpProgressBarState();
+}
+
+class _SpProgressBarState extends State<SpProgressBar> {
+  bool _isDragging = false;
+  double _dragRatio = 0.0;
+
   String _format(Duration d) {
     final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
     final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
@@ -39,67 +45,86 @@ class SpProgressBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final progress = duration.inMilliseconds > 0
-        ? (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0)
-        : 0.0;
-    final bufferedProgress = duration.inMilliseconds > 0
-        ? (bufferedPosition.inMilliseconds / duration.inMilliseconds)
-            .clamp(0.0, 1.0)
-        : 0.0;
+    final durMs = widget.duration.inMilliseconds;
+    final actualProgress =
+        durMs > 0
+            ? (widget.position.inMilliseconds / durMs).clamp(0.0, 1.0)
+            : 0.0;
+    final displayProgress =
+        _isDragging ? _dragRatio.clamp(0.0, 1.0) : actualProgress;
+    final bufferedProgress =
+        durMs > 0
+            ? (widget.bufferedPosition.inMilliseconds / durMs).clamp(0.0, 1.0)
+            : 0.0;
+    final shownPosition =
+        (_isDragging && durMs > 0)
+            ? Duration(milliseconds: (displayProgress * durMs).round())
+            : widget.position;
 
     final timeStyle = GoogleFonts.poppins(
-      fontSize: SpSizes.timeSize(isTablet),
-      color: SpColors.textTertiary(isDark),
+      fontSize: SpSizes.timeSize(widget.isTablet),
+      color: SpColors.textTertiary(widget.isDark),
       fontWeight: FontWeight.w500,
     );
 
     return Padding(
       padding: EdgeInsets.symmetric(
-        horizontal: SpSizes.progressPadding(isTablet),
+        horizontal: SpSizes.progressPadding(widget.isTablet),
       ),
       child: Column(
         children: [
-          // â•گâ•گ Slider â•گâ•گ
           SliderTheme(
             data: SliderThemeData(
-              trackHeight: SpSizes.trackHeight(isTablet),
+              trackHeight: SpSizes.trackHeight(widget.isTablet),
               thumbShape: RoundSliderThumbShape(
-                enabledThumbRadius: SpSizes.thumbRadius(isTablet),
+                enabledThumbRadius: SpSizes.thumbRadius(widget.isTablet),
               ),
               overlayShape: RoundSliderOverlayShape(
-                overlayRadius: SpSizes.overlayRadius(isTablet),
+                overlayRadius: SpSizes.overlayRadius(widget.isTablet),
               ),
-              activeTrackColor: primary,
+              activeTrackColor: widget.primary,
               secondaryActiveTrackColor:
-                  isDark
+                  widget.isDark
                       ? Colors.white54
-                      : primary.withValues(alpha: 0.48),
+                      : widget.primary.withValues(alpha: 0.48),
               inactiveTrackColor:
-                  isDark ? Colors.white12 : primary.withValues(alpha: 0.14),
-              thumbColor: primary,
-              overlayColor: primary.withValues(alpha: 0.15),
+                  widget.isDark
+                      ? Colors.white12
+                      : widget.primary.withValues(alpha: 0.14),
+              thumbColor: widget.primary,
+              overlayColor: widget.primary.withValues(alpha: 0.15),
             ),
             child: Slider(
-              value: progress,
+              value: displayProgress,
               secondaryTrackValue: bufferedProgress,
+              onChangeStart: (v) {
+                setState(() {
+                  _isDragging = true;
+                  _dragRatio = v.clamp(0.0, 1.0);
+                });
+              },
               onChanged: (v) {
-                final newPos = Duration(
-                  milliseconds: (v * duration.inMilliseconds).toInt(),
-                );
-                onSeek(newPos);
+                setState(() => _dragRatio = v.clamp(0.0, 1.0));
+              },
+              onChangeEnd: (v) {
+                final clamped = v.clamp(0.0, 1.0);
+                setState(() => _isDragging = false);
+                if (durMs > 0) {
+                  widget.onSeek(
+                    Duration(milliseconds: (clamped * durMs).round()),
+                  );
+                }
               },
             ),
           ),
-
-          // â•گâ•گ ط§ظ„ظˆظ‚طھ â•گâ•گ
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(_format(position), style: timeStyle),
-                if (isOnline) _buildOnlineIndicator(context),
-                Text(_format(duration), style: timeStyle),
+                Text(_format(shownPosition), style: timeStyle),
+                if (widget.isOnline) _buildOnlineIndicator(context),
+                Text(_format(widget.duration), style: timeStyle),
               ],
             ),
           ),

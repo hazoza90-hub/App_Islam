@@ -15,22 +15,67 @@ class DurationCacheService {
 
   static const int _maxQueueSize = 15;
 
-  // ✅ Cache في الذاكرة
   final Map<String, Duration> _memCache = {};
-
-  // ✅ Player مشترك واحد
   AudioPlayer? _sharedPlayer;
 
-  // ✅ Queue لتسلسل الطلبات
   final List<_DurationTask> _queue = [];
   bool _isProcessing = false;
-
-  // ✅ Set للروابط الجاري تحميلها
   final Set<String> _pending = {};
 
-  // ══════════════════════════════════════════════════════
-  // فحص استثناء الروابط الثقيلة من التحميل المسبق في الخلفية
-  // ══════════════════════════════════════════════════════
+  bool _probesPaused = false;
+  int _probeGeneration = 0;
+
+  Future<Duration?> Function(String url)? _probeOverrideForTest;
+
+  @visibleForTesting
+  bool get areProbesPaused => _probesPaused;
+
+  @visibleForTesting
+  int get queuedCount => _queue.length;
+
+  @visibleForTesting
+  void configureForTest({Future<Duration?> Function(String url)? probe}) {
+    _probeOverrideForTest = probe;
+  }
+
+  @visibleForTesting
+  void resetForTesting() {
+    cancelBackgroundProbes();
+    _probesPaused = false;
+    _probeOverrideForTest = null;
+    _memCache.clear();
+  }
+
+  /// Immediately cancels any in-flight duration probe, drains the queue,
+  /// and prevents new background probes while active audio/video plays.
+  void cancelBackgroundProbes() {
+    _probesPaused = true;
+    _probeGeneration++;
+
+    for (final task in _queue) {
+      if (!task.completer.isCompleted) {
+        task.completer.complete(null);
+      }
+    }
+    _queue.clear();
+    _pending.clear();
+
+    final player = _sharedPlayer;
+    if (player != null) {
+      try {
+        unawaited(player.stop().catchError((_) {}));
+      } catch (_) {}
+    }
+  }
+
+  /// Alias for [cancelBackgroundProbes] for readability at call sites.
+  void pauseBackgroundProbes() => cancelBackgroundProbes();
+
+  /// Allows background probes to run again once active playback has stopped.
+  void resumeBackgroundProbes() {
+    _probesPaused = false;
+  }
+
   @visibleForTesting
   static bool shouldSkipBackgroundProbe(String url) {
     final lower = url.trim().toLowerCase();
@@ -39,15 +84,11 @@ class DurationCacheService {
     return lower.contains('archive.org') || cleanPath.endsWith('.mp4');
   }
 
-  // ══════════════════════════════════════════════════════
-  // ✅ جلب سريع من cache الذاكرة فقط - بدون network
-  // ══════════════════════════════════════════════════════
   Duration? getCached(String audioUrl) {
     if (audioUrl.isEmpty) return null;
     return _memCache[_keyFrom(audioUrl)];
   }
 
-  /// حفظ المدة الحقيقية التي تم اكتشافها أثناء التشغيل الفعلي
   Future<void> cacheKnownDuration(String url, Duration duration) async {
     if (url.isEmpty || duration.inSeconds <= 0) return;
     final key = _keyFrom(url);
@@ -56,33 +97,26 @@ class DurationCacheService {
     await _saveToPrefs(key, duration);
   }
 
-  // ══════════════════════════════════════════════════════
-  // جلب المدة - من cache أو network
-  // ══════════════════════════════════════════════════════
   Future<Duration?> getDuration(String audioUrl) async {
     if (audioUrl.isEmpty) return null;
 
     final key = _keyFrom(audioUrl);
 
-    // ✅ من cache الذاكرة - فوري
     if (_memCache.containsKey(key)) return _memCache[key];
 
-    // ✅ من التخزين المحلي
     final saved = await _loadFromPrefs(key);
     if (saved != null) {
       _memCache[key] = saved;
       return saved;
     }
 
-    // ❌ لا تفتح اتصالات خفية على archive.org أو ملفات .mp4 أثناء التمرير
-    if (shouldSkipBackgroundProbe(audioUrl)) {
+    // Never probe archive.org or .mp4 files or while media playback is active.
+    if (_probesPaused || shouldSkipBackgroundProbe(audioUrl)) {
       return null;
     }
 
-    // ✅ إذا كان جاري التحميل بالفعل
     if (_pending.contains(key)) return null;
 
-    // ✅ سقف طابور الانتظار (15) لمنع تراكم الطلبات عند التمرير السريع
     while (_queue.length >= _maxQueueSize) {
       final oldest = _queue.removeAt(0);
       _pending.remove(oldest.key);
@@ -91,9 +125,15 @@ class DurationCacheService {
       }
     }
 
-    // ✅ أضف للـ queue
     final completer = Completer<Duration?>();
-    _queue.add(_DurationTask(url: audioUrl, key: key, completer: completer));
+    _queue.add(
+      _DurationTask(
+        url: audioUrl,
+        key: key,
+        completer: completer,
+        generation: _probeGeneration,
+      ),
+    );
     _pending.add(key);
 
     if (!_isProcessing) _processQueue();
@@ -105,10 +145,28 @@ class DurationCacheService {
     _isProcessing = true;
 
     while (_queue.isNotEmpty) {
+      if (_probesPaused) {
+        cancelBackgroundProbes();
+        break;
+      }
+
       final task = _queue.removeAt(0);
+      if (task.generation != _probeGeneration) {
+        _pending.remove(task.key);
+        if (!task.completer.isCompleted) {
+          task.completer.complete(null);
+        }
+        continue;
+      }
 
       try {
         final duration = await _fetchDuration(task.url);
+        if (_probesPaused || task.generation != _probeGeneration) {
+          if (!task.completer.isCompleted) {
+            task.completer.complete(null);
+          }
+          continue;
+        }
         if (duration != null && duration.inSeconds > 0) {
           _memCache[task.key] = duration;
           await _saveToPrefs(task.key, duration);
@@ -124,8 +182,7 @@ class DurationCacheService {
         _pending.remove(task.key);
       }
 
-      // ✅ تأخير بين الطلبات
-      if (_queue.isNotEmpty) {
+      if (_queue.isNotEmpty && !_probesPaused) {
         await Future.delayed(const Duration(milliseconds: 200));
       }
     }
@@ -134,6 +191,12 @@ class DurationCacheService {
   }
 
   Future<Duration?> _fetchDuration(String url) async {
+    final override = _probeOverrideForTest;
+    if (override != null) {
+      return override(url);
+    }
+    if (_probesPaused) return null;
+
     try {
       _sharedPlayer ??= AudioPlayer(
         handleInterruptions: false,
@@ -176,9 +239,6 @@ class DurationCacheService {
 
   void clearMemCache() => _memCache.clear();
 
-  // ══════════════════════════════════════════════════════
-  // ✅ تنسيق المدة - static
-  // ══════════════════════════════════════════════════════
   static String formatDuration(Duration? d) {
     if (d == null || d.inSeconds <= 0) return '';
     if (d.inHours > 0) {
@@ -193,13 +253,7 @@ class DurationCacheService {
   }
 
   void dispose() {
-    for (final task in _queue) {
-      if (!task.completer.isCompleted) {
-        task.completer.complete(null);
-      }
-    }
-    _queue.clear();
-    _pending.clear();
+    cancelBackgroundProbes();
     _sharedPlayer?.dispose();
     _sharedPlayer = null;
   }
@@ -209,10 +263,12 @@ class _DurationTask {
   final String url;
   final String key;
   final Completer<Duration?> completer;
+  final int generation;
 
   _DurationTask({
     required this.url,
     required this.key,
     required this.completer,
+    required this.generation,
   });
 }

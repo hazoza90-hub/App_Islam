@@ -8,6 +8,7 @@ import 'package:islamic_app/screens/radio/downloads_hub_screen.dart';
 import 'package:islamic_app/screens/radio/recitations_screen.dart';
 import 'package:islamic_app/screens/radio/search_screen.dart';
 import 'package:islamic_app/screens/radio/services/Radio_Intillegence.dart';
+import 'package:islamic_app/screens/radio/services/audio_coordinator.dart';
 import 'package:islamic_app/screens/radio/services/offline_radio_service.dart';
 import 'package:islamic_app/screens/radio/services/online_surah_service.dart';
 import 'package:islamic_app/screens/radio/services/radio_download_service.dart';
@@ -40,30 +41,29 @@ class RadioScreen extends StatefulWidget {
 }
 
 class _RadioScreenState extends State<RadioScreen>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
 
-  // âœ… Controllers
   late final AnimationController _equalizerController;
   late final AnimationController _bgController;
   late final AnimationController _headerController;
 
-  // âœ… Animations
   late final Animation<double> _headerFadeAnim;
 
   late final Widget _radioTabPage;
-  late final Widget _recitationsTabPage;
-  late final Widget _videosTabPage;
+  Widget? _recitationsTabPage;
+  Widget? _videosTabPage;
+  final Set<int> _visitedTabs = <int>{0};
 
   final ScrollController _scrollController = ScrollController();
   late final TabController _tabController;
 
-  // âœ… Cache
   late final List<RecitationCategory> _categories;
   late final List<String> _stationCategories;
 
-  Widget? _recitationsScreen;
+  bool _isAppActive = true;
+  bool _isRouteCurrent = true;
+  AudioCoordinator? _coordinatorRef;
 
-  // âœ… Overlay styles ظ…ط­ط³ظˆط¨ط© ظ…ط±ط© ظˆط§ط­ط¯ط©
   static const _darkStyle = SystemUiOverlayStyle(
     statusBarBrightness: Brightness.dark,
     statusBarIconBrightness: Brightness.light,
@@ -82,12 +82,12 @@ class _RadioScreenState extends State<RadioScreen>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     RadioOverlayController.enterRadioScreen();
 
     _categories = RecitationCategoriesData.build();
     _stationCategories = RadioStationsData.categories;
 
-    // âœ… ظ‡ظٹظ‘ط¦ ط§ظ„ظ€ controllers ط£ظˆظ„ط§ظ‹
     _equalizerController = RadioAnimationManager.createEqualizer(this);
     _bgController = RadioAnimationManager.createBackground(this);
     _headerController = RadioAnimationManager.createHeaderFade(this);
@@ -98,33 +98,74 @@ class _RadioScreenState extends State<RadioScreen>
     );
 
     _tabController = TabController(length: 3, vsync: this);
+    _tabController.addListener(_onTabChanged);
 
-    // âœ… ط¨ط¹ط¯ ط°ظ„ظƒ ط£ظ†ط´ط¦ طµظپط­ط§طھ ط§ظ„طھط¨ظˆظٹط¨ط§طھ
+    final view = WidgetsBinding.instance.platformDispatcher.views.first;
+    final viewMq = MediaQueryData.fromView(view);
     _radioTabPage = _RadioTab(
       primary: _primary,
-      isTablet: MediaQueryData.fromView(
-        WidgetsBinding.instance.platformDispatcher.views.first,
-      ).size.width > 600,
-      safePadding: MediaQueryData.fromView(
-        WidgetsBinding.instance.platformDispatcher.views.first,
-      ).padding,
+      isTablet: viewMq.size.width > 600,
+      safePadding: viewMq.padding,
       equalizerController: _equalizerController,
       stationCategories: _stationCategories,
       onStationPlayed: () {},
     );
 
-    _recitationsTabPage = RecitationsScreen(
-      primary: _primary,
-      embedded: true,
-    );
+    _coordinatorRef = AudioCoordinator();
+    _coordinatorRef?.addListener(_syncRepeatingAnimations);
+  }
 
-    _videosTabPage = VideoFeedTab(
-      primary: _primary,
-    );
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _isRouteCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+    _syncRepeatingAnimations();
+  }
+
+  void _onTabChanged() {
+    final idx = _tabController.index;
+    if (_visitedTabs.add(idx)) {
+      if (idx == 1) {
+        _recitationsTabPage ??= RecitationsScreen(
+          primary: _primary,
+          embedded: true,
+        );
+      } else if (idx == 2) {
+        _videosTabPage ??= VideoFeedTab(primary: _primary);
+      }
+      if (mounted) setState(() {});
+    }
+    _syncRepeatingAnimations();
+  }
+
+  void _syncRepeatingAnimations() {
+    final visible = mounted && _isAppActive && _isRouteCurrent;
+    final isPlaying = _coordinatorRef?.isCurrentlyPlaying ?? false;
+
+    if (visible) {
+      if (!_bgController.isAnimating) _bgController.repeat();
+    } else {
+      if (_bgController.isAnimating) _bgController.stop();
+    }
+
+    if (visible && isPlaying) {
+      if (!_equalizerController.isAnimating) _equalizerController.repeat();
+    } else {
+      if (_equalizerController.isAnimating) _equalizerController.stop();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _isAppActive = state == AppLifecycleState.resumed;
+    _syncRepeatingAnimations();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _coordinatorRef?.removeListener(_syncRepeatingAnimations);
+    _tabController.removeListener(_onTabChanged);
     RadioOverlayController.exitRadioScreen();
     VideoCacheManager().disposeAll();
     _equalizerController.dispose();
@@ -143,11 +184,9 @@ class _RadioScreenState extends State<RadioScreen>
     final isTablet = size.width > 600;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    SystemChrome.setSystemUIOverlayStyle(
-      isDark ? _darkStyle : _lightStyle,
-    );
-
-    return Scaffold(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: isDark ? _darkStyle : _lightStyle,
+      child: Scaffold(
       backgroundColor: RadioColors.background(context),
       body: Stack(
           children: [
@@ -217,8 +256,8 @@ class _RadioScreenState extends State<RadioScreen>
                         index: _tabController.index,
                         children: [
                           _radioTabPage,
-                          _recitationsTabPage,
-                          _videosTabPage,
+                          _recitationsTabPage ?? const SizedBox.shrink(),
+                          _videosTabPage ?? const SizedBox.shrink(),
                         ],
                       );
                     },
@@ -254,6 +293,7 @@ class _RadioScreenState extends State<RadioScreen>
               ),
             ),
           ],
+      ),
       ),
     );
   }

@@ -36,6 +36,7 @@ class ModernBottomPlayer extends StatelessWidget {
         snapshot: coordinator.snapshot,
         position: coordinator.position,
         duration: coordinator.duration,
+        bufferedPosition: coordinator.bufferedPosition,
       ),
       builder: (_, state, __) {
         final snapshot = state.snapshot;
@@ -155,6 +156,7 @@ class ModernBottomPlayer extends StatelessWidget {
                   _SeekBar(
                     position: state.position,
                     duration: state.duration,
+                    bufferedPosition: state.bufferedPosition,
                     primary: primary,
                     onSeek: coordinator.seek,
                   ),
@@ -398,6 +400,7 @@ class ModernBottomPlayer extends StatelessWidget {
                               _SeekBar(
                                 position: coordinator.position,
                                 duration: coordinator.duration,
+                                bufferedPosition: coordinator.bufferedPosition,
                                 primary: primary,
                                 onSeek: coordinator.seek,
                               ),
@@ -639,11 +642,13 @@ class _PlayerViewState {
   final PlayerSnapshot snapshot;
   final Duration position;
   final Duration duration;
+  final Duration bufferedPosition;
 
   const _PlayerViewState({
     required this.snapshot,
     required this.position,
     required this.duration,
+    required this.bufferedPosition,
   });
 
   @override
@@ -651,10 +656,12 @@ class _PlayerViewState {
       other is _PlayerViewState &&
       other.snapshot == snapshot &&
       other.position == position &&
-      other.duration == duration;
+      other.duration == duration &&
+      other.bufferedPosition == bufferedPosition;
 
   @override
-  int get hashCode => Object.hash(snapshot, position, duration);
+  int get hashCode =>
+      Object.hash(snapshot, position, duration, bufferedPosition);
 }
 
 class _ControlButton extends StatelessWidget {
@@ -713,36 +720,91 @@ class _PlayButton extends StatelessWidget {
       );
 }
 
-class _SeekBar extends StatelessWidget {
+class _SeekBar extends StatefulWidget {
   final Duration position;
   final Duration duration;
+  final Duration bufferedPosition;
   final Color primary;
   final ValueChanged<Duration> onSeek;
 
   const _SeekBar({
     required this.position,
     required this.duration,
+    required this.bufferedPosition,
     required this.primary,
     required this.onSeek,
   });
 
   @override
+  State<_SeekBar> createState() => _SeekBarState();
+}
+
+class _SeekBarState extends State<_SeekBar> {
+  bool _isDragging = false;
+  double _dragValueMs = 0.0;
+
+  @override
   Widget build(BuildContext context) {
-    final max = duration.inMilliseconds.toDouble();
-    final value = position.inMilliseconds.clamp(0, duration.inMilliseconds).toDouble();
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final durMs = widget.duration.inMilliseconds;
+    final max = durMs > 0 ? durMs.toDouble() : 1.0;
+    final value =
+        _isDragging
+            ? _dragValueMs.clamp(0.0, max)
+            : widget.position.inMilliseconds.toDouble().clamp(0.0, max);
+    final buffered = widget.bufferedPosition.inMilliseconds.toDouble().clamp(
+      0.0,
+      max,
+    );
+
     return Row(
       children: [
-        Text(_format(position), style: const TextStyle(fontSize: 9)),
+        Text(
+          _format(Duration(milliseconds: value.round())),
+          style: const TextStyle(fontSize: 9),
+        ),
         Expanded(
-          child: Slider(
-            value: value,
-            min: 0,
-            max: max,
-            activeColor: primary,
-            onChanged: (value) => onSeek(Duration(milliseconds: value.round())),
+          child: SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 3.2,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5.5),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 11),
+              activeTrackColor: widget.primary,
+              secondaryActiveTrackColor:
+                  isDark
+                      ? Colors.white54
+                      : widget.primary.withValues(alpha: 0.42),
+              inactiveTrackColor:
+                  isDark
+                      ? Colors.white12
+                      : widget.primary.withValues(alpha: 0.14),
+              thumbColor: widget.primary,
+            ),
+            child: Slider(
+              value: value,
+              secondaryTrackValue: buffered,
+              min: 0.0,
+              max: max,
+              onChangeStart: (v) {
+                setState(() {
+                  _isDragging = true;
+                  _dragValueMs = v.clamp(0.0, max);
+                });
+              },
+              onChanged: (v) {
+                setState(() => _dragValueMs = v.clamp(0.0, max));
+              },
+              onChangeEnd: (v) {
+                final clamped = v.clamp(0.0, max);
+                setState(() => _isDragging = false);
+                if (durMs > 0) {
+                  widget.onSeek(Duration(milliseconds: clamped.round()));
+                }
+              },
+            ),
           ),
         ),
-        Text(_format(duration), style: const TextStyle(fontSize: 9)),
+        Text(_format(widget.duration), style: const TextStyle(fontSize: 9)),
       ],
     );
   }

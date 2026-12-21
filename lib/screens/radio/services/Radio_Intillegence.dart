@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../data/radio_data.dart';
+import '../data/recitation_categories_data.dart';
 import '../models/radio_station.dart';
 import '../widgets_recitations_screen/services/duration_cache_service.dart';
 import 'audio_player_factory.dart';
@@ -26,12 +27,6 @@ class RadioIntillegence extends ChangeNotifier {
   StreamSubscription<Duration?>? _durationSub;
   StreamSubscription<Duration>? _bufferedPositionSub;
   StreamSubscription<ProcessingState>? _processingStateSub;
-
-  static const Map<String, String> _httpHeaders = {
-    'User-Agent':
-        'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
-    'Accept': '*/*',
-  };
 
   IslamicRadioStation? _currentStation;
   bool _isPlaying = false;
@@ -82,10 +77,13 @@ class RadioIntillegence extends ChangeNotifier {
 
   bool get isCurrentSourceLocal => _isCurrentSourceLocal;
 
+  static const int quranRadioStationId = 9001;
+
   bool get isLiveRadioStream =>
       _currentStation != null &&
       !_isCurrentSourceLocal &&
-      RadioStationsData.byId(_currentStation!.id) != null;
+      (RadioStationsData.byId(_currentStation!.id) != null ||
+          _currentStation!.id == quranRadioStationId);
 
   void _applyDurationUpdate(Duration? duration) {
     if (duration == null || isLiveRadioStream) {
@@ -248,10 +246,14 @@ class RadioIntillegence extends ChangeNotifier {
   Future<void> playStation(
     IslamicRadioStation station, {
     Duration? initialPosition,
+    List<String>? fallbackUrls,
+    Duration? perUrlTimeout,
   }) async {
     final reqId = ++_playRequestId;
     try {
-      final isLive = RadioStationsData.byId(station.id) != null;
+      final isLive =
+          RadioStationsData.byId(station.id) != null ||
+          station.id == quranRadioStationId;
       final effectiveInitialPos =
           (!isLive && initialPosition != null && initialPosition.inSeconds > 3)
               ? initialPosition
@@ -268,46 +270,66 @@ class RadioIntillegence extends ChangeNotifier {
       _stopListenTimer();
       notifyListeners();
 
-      await _ensurePlayerForUrl(station.url);
-      if (reqId != _playRequestId) return;
+      final candidateUrls = <String>[
+        if (fallbackUrls != null && fallbackUrls.isNotEmpty)
+          ...fallbackUrls
+        else
+          station.url,
+      ];
 
-      if (_player.processingState != ProcessingState.idle) {
-        try {
-          await _player.stop();
-        } catch (_) {}
-      }
-      if (reqId != _playRequestId) return;
-
+      final hasFailoverList = candidateUrls.length > 1;
       final loadTimeout =
-          isLive ? const Duration(seconds: 15) : const Duration(seconds: 25);
+          perUrlTimeout ??
+          (isLive ? const Duration(seconds: 12) : const Duration(seconds: 25));
 
       bool loaded = false;
+      String? activeUrl;
       Object? lastError;
-      for (int attempt = 0; attempt < 2; attempt++) {
+
+      DurationCacheService().cancelBackgroundProbes();
+      RecitationCategoriesData.pauseBackgroundSync();
+
+      for (final targetUrl in candidateUrls) {
         if (reqId != _playRequestId) return;
-        try {
-          final source = AudioSource.uri(
-            Uri.parse(station.url),
-            headers: _httpHeaders,
-          );
-          await _player
-              .setAudioSource(
-                source,
-                initialPosition: effectiveInitialPos,
-                preload: false,
-              )
-              .timeout(loadTimeout);
-          loaded = true;
-          break;
-        } catch (e) {
-          lastError = e;
-          if (attempt == 0) {
-            try {
-              await _player.stop();
-            } catch (_) {}
-            await Future.delayed(const Duration(milliseconds: 350));
+
+        await _ensurePlayerForUrl(targetUrl);
+        if (reqId != _playRequestId) return;
+
+        if (_player.processingState != ProcessingState.idle) {
+          try {
+            await _player.stop();
+          } catch (_) {}
+        }
+        if (reqId != _playRequestId) return;
+
+        final attempts = hasFailoverList ? 1 : 2;
+        for (int attempt = 0; attempt < attempts; attempt++) {
+          if (reqId != _playRequestId) return;
+          try {
+            // Omit custom headers so just_audio streams HTTPS directly via ExoPlayer
+            // without routing through its local 127.0.0.1 Dart proxy.
+            final source = AudioSource.uri(Uri.parse(targetUrl));
+            await _player
+                .setAudioSource(
+                  source,
+                  initialPosition: effectiveInitialPos,
+                  preload: false,
+                )
+                .timeout(loadTimeout);
+            loaded = true;
+            activeUrl = targetUrl;
+            break;
+          } catch (e) {
+            lastError = e;
+            if (attempt + 1 < attempts) {
+              try {
+                await _player.stop();
+              } catch (_) {}
+              await Future.delayed(const Duration(milliseconds: 300));
+            }
           }
         }
+        if (loaded) break;
       }
 
       if (reqId != _playRequestId) {
@@ -348,7 +370,7 @@ class RadioIntillegence extends ChangeNotifier {
       _startListenTimer();
       notifyListeners();
 
-      debugPrint('✅ online station playing');
+      debugPrint('▶️ online station play requested: ${activeUrl ?? station.url}');
     } catch (e) {
       if (reqId != _playRequestId) return;
       _error = 'تعذّر الاتصال بالمحطة';
@@ -372,6 +394,7 @@ class RadioIntillegence extends ChangeNotifier {
     _currentStation = null;
     _position = Duration.zero;
     _duration = Duration.zero;
+    _bufferedPosition = Duration.zero;
     _isPlaying = false;
     _isLoading = false;
     _isBuffering = false;
@@ -463,7 +486,11 @@ class RadioIntillegence extends ChangeNotifier {
 
       debugPrint('🎵 RadioIntillegence.playLocalFile: ${station.url}');
 
-      // أوقف أي تشغيل سابق
+      // Ensure local playback always uses fastMp3 profile (not stuck on archiveSafe).
+      await _ensurePlayerForUrl(station.url);
+      if (reqId != _playRequestId) return;
+
+      // Stop any previous playback
       if (_player.processingState != ProcessingState.idle) {
         try {
           await _player.stop();

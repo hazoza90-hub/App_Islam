@@ -13,6 +13,8 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../data/recitation_categories_data.dart';
 import '../services/audio_coordinator.dart';
 import '../widgets/global_radio_mini_bar.dart';
+import '../widgets_recitations_screen/services/duration_cache_service.dart';
+import 'services/direct_video_player_session.dart';
 import 'services/playback_position_service.dart';
 import 'services/smart_video_controller.dart';
 import 'services/video_cache_manager.dart';
@@ -22,11 +24,13 @@ import 'services/youtube_player_session.dart';
 class VideoPlayerScreen extends StatefulWidget {
   final RecitationSubItem item;
   final Color primary;
+  final SmartVideoController? initialController;
 
   const VideoPlayerScreen({
     super.key,
     required this.item,
     required this.primary,
+    this.initialController,
   });
 
   /// التحقق مما إذا كان رابط الفيديو يشير لملف محلي مباشر أو له نسخة محمّلة محلياً
@@ -70,6 +74,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   bool _isSpeedMenuOpen = false;
   bool _isDraggingSlider = false;
   double _dragSliderValue = 0.0;
+  bool _transferredToMiniPlayer = false;
   String? _seekFeedbackLabel;
   String? _lastErrorDetail;
 
@@ -82,12 +87,64 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     super.initState();
     RadioOverlayController.enterRadioScreen();
     WidgetsBinding.instance.addObserver(this);
-    unawaited(AudioCoordinator().stopAll());
+    if (AudioCoordinator().hasActivePlayer) {
+      unawaited(AudioCoordinator().stopAll());
+    }
     if (!YouTubePlayerSession().isHidden) {
       unawaited(YouTubePlayerSession().close());
     }
     unawaited(WakelockPlus.enable());
-    unawaited(_initVideo());
+
+    final adopted = widget.initialController;
+    if (adopted != null && !adopted.isDisposed) {
+      _controller = adopted;
+      final rawUrl = widget.item.videoUrl ?? '';
+      final videoId = VideoDownloadService.videoIdFromUrl(rawUrl);
+      final downloadedPath =
+          rawUrl.isNotEmpty
+              ? VideoDownloadService().getLocalPath(videoId)
+              : null;
+      _playKey =
+          VideoPlayerScreen.resolveLocalVideoPath(
+            rawUrl,
+            downloadedLocalPath: downloadedPath,
+          ) ??
+          rawUrl;
+      _initialized = adopted.value.isInitialized;
+      _showControls = true;
+      _startAutoHideTimer();
+    } else {
+      DirectVideoPlayerSession().closeIfActive(
+        clearPairedAudio: true,
+        resumeProbes: false,
+      );
+      unawaited(_initVideo());
+    }
+  }
+
+  void _minimizeAndPop() {
+    if (_isFullscreen) {
+      _toggleFullscreen();
+      return;
+    }
+    final c = _controller;
+    if (_initialized && c != null && !c.isDisposed) {
+      _saveCurrentPosition();
+      _transferredToMiniPlayer = true;
+      _controller = null;
+      final rawUrl = widget.item.videoUrl ?? '';
+      final isLocal =
+          _playKey != null && rawUrl.isNotEmpty && _playKey != rawUrl;
+      DirectVideoPlayerSession().minimizeFromVideoPlayer(
+        controller: c,
+        item: widget.item,
+        primary: widget.primary,
+        isLocal: isLocal,
+      );
+    }
+    if (mounted) {
+      Navigator.of(context).pop();
+    }
   }
 
   @override
@@ -109,17 +166,12 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   void _saveCurrentPosition() {
     final key = _playKey;
     final c = _controller;
-    if (key == null || key.isEmpty || c == null) return;
+    if (key == null || key.isEmpty || c == null || c.isDisposed) return;
     final pos = c.value.position;
     if (pos.inSeconds > 0) {
       VideoCacheManager().savePosition(key, pos);
       PlaybackPositionService().savePosition(key, pos);
     }
-  }
-
-  void _onControllerUpdate() {
-    if (_disposed || !mounted) return;
-    setState(() {});
   }
 
   Future<void> _initVideo() async {
@@ -185,9 +237,13 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       try {
         candidate =
             resolvedLocalPath != null
-                ? SmartVideoController.file(File(resolvedLocalPath))
+                ? SmartVideoController.file(
+                  File(resolvedLocalPath),
+                  initialPosition: savedPos.inSeconds > 3 ? savedPos : null,
+                )
                 : SmartVideoController.networkUrl(
                   Uri.parse(url),
+                  initialPosition: savedPos.inSeconds > 3 ? savedPos : null,
                   httpHeaders: const {
                     'User-Agent':
                         'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
@@ -213,22 +269,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
           return;
         }
 
-        if (savedPos.inSeconds > 3) {
-          await candidate.seekTo(savedPos);
-          if (_disposed || !mounted) {
-            if (identical(_controller, candidate)) {
-              _controller = null;
-            }
-            unawaited(candidate.dispose());
-            return;
-          }
-        }
-
-        candidate.addListener(_onControllerUpdate);
         await candidate.play();
 
         if (_disposed || !mounted) {
-          candidate.removeListener(_onControllerUpdate);
           if (identical(_controller, candidate)) {
             _controller = null;
           }
@@ -249,7 +292,6 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         debugPrint('❌ Video error (attempt ${attempt + 1}): $e');
         final candidateErr = candidate?.value.errorDescription ?? e.toString();
         if (candidate != null) {
-          candidate.removeListener(_onControllerUpdate);
           if (identical(_controller, candidate)) {
             _controller = null;
           }
@@ -361,9 +403,15 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
 
     final c = _controller;
     _controller = null;
-    if (c != null) {
-      c.removeListener(_onControllerUpdate);
+    if (!_transferredToMiniPlayer && c != null && !c.isDisposed) {
       unawaited(c.dispose());
+    }
+    if (!_transferredToMiniPlayer &&
+        !AudioCoordinator().hasActivePlayer &&
+        !DirectVideoPlayerSession().isActive &&
+        YouTubePlayerSession().isHidden) {
+      DurationCacheService().resumeBackgroundProbes();
+      RecitationCategoriesData.resumeBackgroundSync();
     }
 
     unawaited(WakelockPlus.disable());
@@ -377,29 +425,26 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   @override
   Widget build(BuildContext context) {
     final c = _controller;
-    final val = c?.value ?? const SmartVideoValue();
 
     return PopScope(
-      canPop: !_isFullscreen,
+      canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _isFullscreen) {
-          _toggleFullscreen();
-        }
+        if (didPop) return;
+        _minimizeAndPop();
       },
       child: Scaffold(
         backgroundColor: Colors.black,
         body: Stack(
           fit: StackFit.expand,
           children: [
-            if (_initialized && c != null && !val.hasError)
-              _buildPlayerSurface(c, val)
-            else if (_hasError || val.hasError)
-              _buildError(val.errorDescription ?? _lastErrorDetail)
+            if (_initialized && c != null)
+              _buildPlayerSurface(c)
+            else if (_hasError)
+              _buildError(_lastErrorDetail)
             else
               _buildLoading(),
 
-            // الشريط العلوي (عند التوقف/التحميل/إظهار الضوابط)
-            if (_showControls || !_initialized || _hasError || val.hasError)
+            if (_showControls || !_initialized || _hasError)
               Positioned(
                 top: 0,
                 left: 0,
@@ -408,37 +453,40 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
               ),
 
             if (_isSpeedMenuOpen && _initialized && c != null)
-              _buildSpeedMenuOverlay(c, val),
+              ListenableBuilder(
+                listenable: c,
+                builder: (_, __) => _buildSpeedMenuOverlay(c, c.value),
+              ),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildPlayerSurface(SmartVideoController c, SmartVideoValue val) {
-    final totalMs = val.duration.inMilliseconds.toDouble();
-    final sliderMax = totalMs > 0 ? totalMs : 1.0;
-    final sliderPos =
-        _isDraggingSlider
-            ? _dragSliderValue.clamp(0.0, sliderMax)
-            : val.position.inMilliseconds.toDouble().clamp(0.0, sliderMax);
-    final sliderBuffered = val.bufferedEnd.inMilliseconds.toDouble().clamp(
-      0.0,
-      sliderMax,
-    );
+  Widget _buildPlayerSurface(SmartVideoController c) {
     final safeBottom = MediaQuery.of(context).padding.bottom;
 
     return Stack(
       fit: StackFit.expand,
       children: [
-        Center(
-          child: AspectRatio(
-            aspectRatio: val.aspectRatio > 0 ? val.aspectRatio : 16 / 9,
-            child: c.buildTextureWidget(),
-          ),
+        // Stable Texture subtree rebuilt only on size/rotation/error changes
+        ListenableBuilder(
+          listenable: c,
+          builder: (_, __) {
+            final v = c.value;
+            if (v.hasError) {
+              return _buildError(v.errorDescription ?? _lastErrorDetail);
+            }
+            return Center(
+              child: AspectRatio(
+                aspectRatio: v.aspectRatio > 0 ? v.aspectRatio : 16 / 9,
+                child: c.buildTextureWidget(),
+              ),
+            );
+          },
         ),
 
-        // طبقة النقر والنقر المزدوج
+        // Double-tap seek & tap controls layer
         Directionality(
           textDirection: TextDirection.ltr,
           child: Row(
@@ -461,6 +509,32 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
           ),
         ),
 
+        // Always-visible buffering indicator even when controls are hidden
+        ListenableBuilder(
+          listenable: c,
+          builder: (_, __) {
+            if (!c.value.isBuffering || c.value.hasError || _showControls) {
+              return const SizedBox.shrink();
+            }
+            return IgnorePointer(
+              child: Center(
+                child: Container(
+                  key: const ValueKey('video_player_buffering_indicator'),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.55),
+                    shape: BoxShape.circle,
+                  ),
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.6,
+                    color: widget.primary,
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+
         if (_seekFeedbackLabel != null)
           Center(
             child: Container(
@@ -481,215 +555,243 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
           ),
 
         if (_showControls)
-          IgnorePointer(
-            ignoring: false,
-            child: Container(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Colors.black.withValues(alpha: 0.55),
-                    Colors.transparent,
-                    Colors.transparent,
-                    Colors.black.withValues(alpha: 0.78),
-                  ],
-                  stops: const [0.0, 0.25, 0.65, 1.0],
-                ),
-              ),
-              child: Stack(
-                children: [
-                  // أزرار المنتصف
-                  Center(
-                    child: Directionality(
-                      textDirection: TextDirection.ltr,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _CircleControlBtn(
-                            icon: Icons.replay_10_rounded,
-                            size: 46,
-                            onTap: () => _seekRelative(-10),
-                          ),
-                          const SizedBox(width: 24),
-                          GestureDetector(
-                            onTap: () {
-                              if (val.isPlaying) {
-                                unawaited(c.pause());
-                              } else {
-                                unawaited(c.play());
-                              }
-                              _startAutoHideTimer();
-                            },
-                            child: Container(
-                              width: 64,
-                              height: 64,
-                              decoration: BoxDecoration(
-                                color: widget.primary.withValues(alpha: 0.92),
-                                shape: BoxShape.circle,
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: Colors.black.withValues(alpha: 0.35),
-                                    blurRadius: 12,
-                                  ),
-                                ],
-                              ),
-                              child:
-                                  val.isBuffering
-                                      ? const Padding(
-                                        padding: EdgeInsets.all(18),
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2.5,
-                                          color: Colors.white,
-                                        ),
-                                      )
-                                      : Icon(
-                                        val.isPlaying
-                                            ? Icons.pause_rounded
-                                            : Icons.play_arrow_rounded,
-                                        color: Colors.white,
-                                        size: 36,
-                                      ),
-                            ),
-                          ),
-                          const SizedBox(width: 24),
-                          _CircleControlBtn(
-                            icon: Icons.forward_10_rounded,
-                            size: 46,
-                            onTap: () => _seekRelative(10),
-                          ),
-                        ],
-                      ),
+          ListenableBuilder(
+            listenable: c,
+            builder: (context, _) {
+              final val = c.value;
+              if (val.hasError) return const SizedBox.shrink();
+              final totalMs = val.duration.inMilliseconds.toDouble();
+              final sliderMax = totalMs > 0 ? totalMs : 1.0;
+              final sliderPos =
+                  _isDraggingSlider
+                      ? _dragSliderValue.clamp(0.0, sliderMax)
+                      : val.position.inMilliseconds.toDouble().clamp(
+                        0.0,
+                        sliderMax,
+                      );
+              final sliderBuffered = val.bufferedEnd.inMilliseconds
+                  .toDouble()
+                  .clamp(0.0, sliderMax);
+
+              return IgnorePointer(
+                ignoring: false,
+                child: Container(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.black.withValues(alpha: 0.55),
+                        Colors.transparent,
+                        Colors.transparent,
+                        Colors.black.withValues(alpha: 0.78),
+                      ],
+                      stops: const [0.0, 0.25, 0.65, 1.0],
                     ),
                   ),
-
-                  // شريط التحكم السفلي
-                  Positioned(
-                    left: 12,
-                    right: 12,
-                    bottom: safeBottom + 10,
-                    child: Directionality(
-                      textDirection: TextDirection.ltr,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          SizedBox(
-                            height: 24,
-                            child: SliderTheme(
-                              data: SliderTheme.of(context).copyWith(
-                                trackHeight: 3.5,
-                                thumbShape: const RoundSliderThumbShape(
-                                  enabledThumbRadius: 6,
-                                ),
-                                overlayShape: const RoundSliderOverlayShape(
-                                  overlayRadius: 12,
-                                ),
-                                activeTrackColor: widget.primary,
-                                secondaryActiveTrackColor: Colors.white70,
-                                inactiveTrackColor: Colors.white24,
-                                thumbColor: Colors.white,
-                              ),
-                              child: Slider(
-                                value: sliderPos,
-                                secondaryTrackValue: sliderBuffered,
-                                min: 0.0,
-                                max: sliderMax,
-                                onChangeStart: (v) {
-                                  _hideControlsTimer?.cancel();
-                                  setState(() {
-                                    _isDraggingSlider = true;
-                                    _dragSliderValue = v;
-                                  });
-                                },
-                                onChanged: (v) {
-                                  setState(() => _dragSliderValue = v);
-                                },
-                                onChangeEnd: (v) {
-                                  setState(() => _isDraggingSlider = false);
-                                  unawaited(
-                                    c.seekTo(Duration(milliseconds: v.toInt())),
-                                  );
-                                  _startAutoHideTimer();
-                                },
-                              ),
-                            ),
-                          ),
-                          Row(
+                  child: Stack(
+                    children: [
+                      Center(
+                        child: Directionality(
+                          textDirection: TextDirection.ltr,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(
-                                '${_formatDuration(Duration(milliseconds: sliderPos.toInt()))} / ${_formatDuration(val.duration)}',
-                                style: GoogleFonts.poppins(
-                                  color: Colors.white,
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w500,
-                                ),
+                              _CircleControlBtn(
+                                icon: Icons.replay_10_rounded,
+                                size: 46,
+                                onTap: () => _seekRelative(-10),
                               ),
-                              const Spacer(),
-                              IconButton(
-                                visualDensity: VisualDensity.compact,
-                                onPressed: () {
-                                  HapticFeedback.selectionClick();
-                                  unawaited(
-                                    c.setVolume(val.volume > 0 ? 0.0 : 1.0),
-                                  );
+                              const SizedBox(width: 24),
+                              GestureDetector(
+                                onTap: () {
+                                  if (val.isPlaying) {
+                                    unawaited(c.pause());
+                                  } else {
+                                    unawaited(c.play());
+                                  }
                                   _startAutoHideTimer();
                                 },
-                                icon: Icon(
-                                  val.volume > 0
-                                      ? Icons.volume_up_rounded
-                                      : Icons.volume_off_rounded,
-                                  color: Colors.white,
-                                  size: 20,
-                                ),
-                              ),
-                              InkWell(
-                                onTap: () {
-                                  _hideControlsTimer?.cancel();
-                                  setState(
-                                    () => _isSpeedMenuOpen = !_isSpeedMenuOpen,
-                                  );
-                                },
-                                borderRadius: BorderRadius.circular(10),
                                 child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 4,
-                                  ),
+                                  width: 64,
+                                  height: 64,
                                   decoration: BoxDecoration(
-                                    color: Colors.white.withValues(alpha: 0.16),
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Text(
-                                    '${val.playbackSpeed == 1.0 ? '1' : val.playbackSpeed}x',
-                                    style: GoogleFonts.poppins(
-                                      color: Colors.white,
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w700,
+                                    color: widget.primary.withValues(
+                                      alpha: 0.92,
                                     ),
+                                    shape: BoxShape.circle,
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black.withValues(
+                                          alpha: 0.35,
+                                        ),
+                                        blurRadius: 12,
+                                      ),
+                                    ],
                                   ),
+                                  child:
+                                      val.isBuffering
+                                          ? const Padding(
+                                            padding: EdgeInsets.all(18),
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2.5,
+                                              color: Colors.white,
+                                            ),
+                                          )
+                                          : Icon(
+                                            val.isPlaying
+                                                ? Icons.pause_rounded
+                                                : Icons.play_arrow_rounded,
+                                            color: Colors.white,
+                                            size: 36,
+                                          ),
                                 ),
                               ),
-                              const SizedBox(width: 4),
-                              IconButton(
-                                visualDensity: VisualDensity.compact,
-                                onPressed: _toggleFullscreen,
-                                icon: Icon(
-                                  _isFullscreen
-                                      ? Icons.fullscreen_exit_rounded
-                                      : Icons.fullscreen_rounded,
-                                  color: Colors.white,
-                                  size: 22,
-                                ),
+                              const SizedBox(width: 24),
+                              _CircleControlBtn(
+                                icon: Icons.forward_10_rounded,
+                                size: 46,
+                                onTap: () => _seekRelative(10),
                               ),
                             ],
                           ),
-                        ],
+                        ),
                       ),
-                    ),
+
+                      Positioned(
+                        left: 12,
+                        right: 12,
+                        bottom: safeBottom + 10,
+                        child: Directionality(
+                          textDirection: TextDirection.ltr,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              SizedBox(
+                                height: 24,
+                                child: SliderTheme(
+                                  data: SliderTheme.of(context).copyWith(
+                                    trackHeight: 3.5,
+                                    thumbShape: const RoundSliderThumbShape(
+                                      enabledThumbRadius: 6,
+                                    ),
+                                    overlayShape: const RoundSliderOverlayShape(
+                                      overlayRadius: 12,
+                                    ),
+                                    activeTrackColor: widget.primary,
+                                    secondaryActiveTrackColor: Colors.white70,
+                                    inactiveTrackColor: Colors.white24,
+                                    thumbColor: Colors.white,
+                                  ),
+                                  child: Slider(
+                                    value: sliderPos,
+                                    secondaryTrackValue: sliderBuffered,
+                                    min: 0.0,
+                                    max: sliderMax,
+                                    onChangeStart: (v) {
+                                      _hideControlsTimer?.cancel();
+                                      setState(() {
+                                        _isDraggingSlider = true;
+                                        _dragSliderValue = v;
+                                      });
+                                    },
+                                    onChanged: (v) {
+                                      setState(() => _dragSliderValue = v);
+                                    },
+                                    onChangeEnd: (v) {
+                                      setState(() => _isDraggingSlider = false);
+                                      unawaited(
+                                        c.seekTo(
+                                          Duration(milliseconds: v.toInt()),
+                                        ),
+                                      );
+                                      _startAutoHideTimer();
+                                    },
+                                  ),
+                                ),
+                              ),
+                              Row(
+                                children: [
+                                  Text(
+                                    '${_formatDuration(Duration(milliseconds: sliderPos.toInt()))} / ${_formatDuration(val.duration)}',
+                                    style: GoogleFonts.poppins(
+                                      color: Colors.white,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                  const Spacer(),
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: () {
+                                      HapticFeedback.selectionClick();
+                                      unawaited(
+                                        c.setVolume(val.volume > 0 ? 0.0 : 1.0),
+                                      );
+                                      _startAutoHideTimer();
+                                    },
+                                    icon: Icon(
+                                      val.volume > 0
+                                          ? Icons.volume_up_rounded
+                                          : Icons.volume_off_rounded,
+                                      color: Colors.white,
+                                      size: 20,
+                                    ),
+                                  ),
+                                  InkWell(
+                                    onTap: () {
+                                      _hideControlsTimer?.cancel();
+                                      setState(
+                                        () =>
+                                            _isSpeedMenuOpen =
+                                                !_isSpeedMenuOpen,
+                                      );
+                                    },
+                                    borderRadius: BorderRadius.circular(10),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white.withValues(
+                                          alpha: 0.16,
+                                        ),
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: Text(
+                                        '${val.playbackSpeed == 1.0 ? '1' : val.playbackSpeed}x',
+                                        style: GoogleFonts.poppins(
+                                          color: Colors.white,
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: _toggleFullscreen,
+                                    icon: Icon(
+                                      _isFullscreen
+                                          ? Icons.fullscreen_exit_rounded
+                                          : Icons.fullscreen_rounded,
+                                      color: Colors.white,
+                                      size: 22,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-            ),
+                ),
+              );
+            },
           ),
       ],
     );
@@ -769,13 +871,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       child: Row(
         children: [
           GestureDetector(
-            onTap: () {
-              if (_isFullscreen) {
-                _toggleFullscreen();
-              } else {
-                Navigator.pop(context);
-              }
-            },
+            onTap: _minimizeAndPop,
             child: Container(
               width: 38,
               height: 38,
@@ -992,8 +1088,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                     });
                     final c = _controller;
                     _controller = null;
-                    if (c != null) {
-                      c.removeListener(_onControllerUpdate);
+                    if (c != null && !c.isDisposed) {
                       unawaited(c.dispose());
                     }
                     unawaited(_initVideo());

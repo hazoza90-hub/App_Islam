@@ -18,8 +18,11 @@ import 'package:islamic_app/screens/radio/widgets_recitations_screen/rec_item_do
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/theme/rec_colors.dart';
 import 'package:provider/provider.dart';
 
+import '../data/radio_data.dart';
 import '../video/audio_video_swiper.dart';
+import '../video/services/direct_video_player_session.dart';
 import '../video/services/playback_position_service.dart';
+import '../video/services/smart_video_controller.dart';
 import '../video/services/video_cache_manager.dart';
 import '../video/services/video_size_service.dart';
 import '../widgets/cached_image_widget.dart';
@@ -34,6 +37,8 @@ class RecItemPlayerScreen extends StatefulWidget {
   final String? videoUrl;
   final VideoSource? videoSource;
   final bool fromPlaylist;
+  final SmartVideoController? initialVideoController;
+  final bool initialVideoTab;
 
   const RecItemPlayerScreen({
     super.key,
@@ -44,6 +49,8 @@ class RecItemPlayerScreen extends StatefulWidget {
     this.videoUrl,
     this.videoSource,
     this.fromPlaylist = false,
+    this.initialVideoController,
+    this.initialVideoTab = false,
   });
 
   @override
@@ -73,33 +80,119 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
   ValueNotifier(Duration.zero);
 
   bool _isLive = false;
+  bool _isOnVideoTab = false;
+  bool _isDraggingSlider = false;
+  double _dragSliderValue = 0.0;
+  final GlobalKey<AudioVideoSwiperState> _swiperKey =
+      GlobalKey<AudioVideoSwiperState>();
 
   double _currentSpeed = 1.0;
+
+  bool get _isLiveStation =>
+      !widget.isLocal &&
+      (RadioStationsData.byId(widget.station.id) != null ||
+          widget.station.id == RadioIntillegence.quranRadioStationId);
 
   @override
   void initState() {
     super.initState();
     RadioOverlayController.enterRadioScreen();
+    _isOnVideoTab = widget.initialVideoTab;
+    _isLive = _isLiveStation;
 
     _bgController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 10),
-    )..repeat();
-
+    );
     _equalizerController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1200),
-    )..repeat();
-
+    );
     _albumArtController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 12),
-    )..repeat();
+    );
+
+    if (!_isOnVideoTab) {
+      _resumeAnimations();
+    }
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _attachPlayerBindings();
     });
+  }
+
+  void _pauseAnimations() {
+    _bgController.stop();
+    _equalizerController.stop();
+    _albumArtController.stop();
+  }
+
+  void _resumeAnimations() {
+    if (!_bgController.isAnimating) _bgController.repeat();
+    if (!_equalizerController.isAnimating) _equalizerController.repeat();
+    if (!_albumArtController.isAnimating) _albumArtController.repeat();
+  }
+
+  void _onActivePageChanged(int page) {
+    final onVideo = page == 1;
+    if (_isOnVideoTab == onVideo) return;
+    _isOnVideoTab = onVideo;
+    if (onVideo) {
+      _pauseAnimations();
+    } else {
+      _resumeAnimations();
+    }
+    if (mounted) setState(() {});
+  }
+
+  bool _minimizeCurrentVideoIfEligible() {
+    if (!_isOnVideoTab) return false;
+    final swiper = _swiperKey.currentState;
+    if (swiper == null) return false;
+    if (swiper.isVideoFullscreen) {
+      swiper.exitVideoFullscreen();
+      return true;
+    }
+    final liveController = swiper.takeLiveVideoControllerForMiniPlayer();
+    if (liveController == null) return false;
+
+    final videoUrl = widget.videoUrl ?? widget.item.videoUrl;
+    final videoSource = widget.videoSource ?? widget.item.videoSource;
+    final subItem = RecitationSubItem(
+      title: widget.item.title,
+      subtitle: widget.item.subtitle,
+      emoji: widget.item.emoji,
+      audioUrl: widget.item.audioUrl ?? widget.station.url,
+      imageUrl: widget.item.imageUrl,
+      videoUrl: videoUrl,
+      videoSource: videoSource,
+      mediaType: MediaType.both,
+      publishedAt: widget.item.publishedAt,
+    );
+
+    DirectVideoPlayerSession().minimizeFromRecItem(
+      controller: liveController,
+      item: subItem,
+      recItem: widget.item,
+      station: widget.station,
+      primary: widget.primary,
+      isLocal: widget.isLocal,
+      fromPlaylist: widget.fromPlaylist,
+      videoUrl: videoUrl,
+      videoSource: videoSource,
+      // Tapping X on the floating mini-player stops paired audio only if it
+      // still belongs to this recitation session.
+      onCloseCleanup: () {
+        final coordinator = AudioCoordinator();
+        final active = coordinator.activeStation;
+        if (active != null && active.url == widget.station.url) {
+          unawaited(coordinator.stopAll());
+        }
+      },
+    );
+    return false;
   }
 
   void _cancelListeners() {
@@ -166,7 +259,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
   void _attachPlayerBindings() {
     final radio = context.read<RadioIntillegence>();
     _radioRef = radio;
-    _isLive = !widget.isLocal && widget.station.url.startsWith('http');
+    _isLive = _isLiveStation;
 
     _cancelListeners();
     _bindStreamsToPlayer(radio.player);
@@ -186,15 +279,15 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
     _radioPlayerSwapListener = onRadioChanged;
     radio.addListener(onRadioChanged);
 
-    // استعادة الموضع
     _restoreSavedPosition();
   }
 
   Future<void> _restoreSavedPosition() async {
+    if (_isLive) return;
     final key = widget.item.audioUrl ?? widget.station.url;
     final radio = context.read<RadioIntillegence>();
 
-    // إذا تم تمرير الموضع عند تهيئة المصدر بالفعل، لا تقم بعمل seek ثانٍ يقطع الاتصال الأول
+    // Prefer initialPosition already passed into AudioCoordinator / RadioIntillegence.
     if (radio.hasRestoredInitialPositionFor(key) ||
         radio.hasRestoredInitialPositionFor(widget.station.url) ||
         (_activePlayer != null && _activePlayer!.position.inSeconds > 3)) {
@@ -205,46 +298,20 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
       return;
     }
 
-    // أولاً من الكاش السريع
     final cacheManager = VideoCacheManager();
-    final cachedPos = cacheManager.getSavedPosition(key);
-    if (cachedPos != null && cachedPos.inSeconds > 3) {
-      for (int i = 0; i < 20; i++) {
-        await Future.delayed(const Duration(milliseconds: 200));
-        if (!mounted) return;
-        if (radio.hasRestoredInitialPositionFor(key) ||
-            radio.hasRestoredInitialPositionFor(widget.station.url) ||
-            (_activePlayer != null && _activePlayer!.position.inSeconds > 3)) {
-          _positionNotifier.value = _activePlayer?.position ?? radio.position;
-          return;
-        }
-        final dur = _activePlayer?.duration;
-        if (dur != null && dur.inSeconds > 0) break;
-      }
-      if (!mounted || _activePlayer == null) return;
-      await _activePlayer!.seek(cachedPos);
-      _positionNotifier.value = cachedPos;
-      return;
-    }
+    final savedPos =
+        cacheManager.getSavedPosition(key) ??
+        await PlaybackPositionService().getPositionAsync(key);
+    if (!mounted || savedPos.inSeconds <= 3 || _activePlayer == null) return;
 
-    // ثانياً من SharedPreferences
-    final savedPos = await PlaybackPositionService().getPositionAsync(key);
-    if (savedPos.inSeconds > 3 && mounted && _activePlayer != null) {
-      for (int i = 0; i < 20; i++) {
-        await Future.delayed(const Duration(milliseconds: 200));
-        if (!mounted) return;
-        if (radio.hasRestoredInitialPositionFor(key) ||
-            radio.hasRestoredInitialPositionFor(widget.station.url) ||
-            (_activePlayer != null && _activePlayer!.position.inSeconds > 3)) {
-          _positionNotifier.value = _activePlayer?.position ?? radio.position;
-          return;
-        }
-        final dur = _activePlayer?.duration;
-        if (dur != null && dur.inSeconds > 0) break;
-      }
-      if (!mounted || _activePlayer == null) return;
+    // Minimal single fallback only if player is already ready at position <= 3s.
+    final dur = _activePlayer!.duration;
+    if (dur != null &&
+        dur.inSeconds > 0 &&
+        _activePlayer!.position.inSeconds <= 3 &&
+        !radio.hasRestoredInitialPositionFor(key)) {
       await _activePlayer!.seek(savedPos);
-      _positionNotifier.value = savedPos;
+      if (mounted) _positionNotifier.value = savedPos;
     }
   }
 
@@ -270,30 +337,40 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
 
     final bgColors = RecColors.bgGradient(context).colors;
 
-    return Scaffold(
-      backgroundColor: RecColors.background(context),
-      body: Stack(
-        children: [
-          Positioned.fill(
-            child: RepaintBoundary(
-              child: AnimatedBuilder(
-                animation: _bgController,
-                builder: (_, __) => CustomPaint(
-                  painter: _PlayerBgPainter(
-                    progress: _bgController.value,
-                    primary: widget.primary,
-                    gold: _gold,
-                    backgroundColors: bgColors,
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        final handledFullscreen = _minimizeCurrentVideoIfEligible();
+        if (!handledFullscreen && mounted) {
+          Navigator.of(context).pop();
+        }
+      },
+      child: Scaffold(
+        backgroundColor: RecColors.background(context),
+        body: Stack(
+          children: [
+            Positioned.fill(
+              child: RepaintBoundary(
+                child: AnimatedBuilder(
+                  animation: _bgController,
+                  builder: (_, __) => CustomPaint(
+                    painter: _PlayerBgPainter(
+                      progress: _bgController.value,
+                      primary: widget.primary,
+                      gold: _gold,
+                      backgroundColors: bgColors,
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
 
-          SafeArea(
-            child: _buildPlayerContent(isTablet),
-          ),
-        ],
+            SafeArea(
+              child: _buildPlayerContent(isTablet),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -321,16 +398,28 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
     }
 
     return AudioVideoSwiper(
+      key: _swiperKey,
       item: RecitationSubItem(
         title: widget.item.title,
         subtitle: widget.item.subtitle,
         emoji: widget.item.emoji,
         audioUrl: widget.item.audioUrl ?? widget.station.url,
+        imageUrl: widget.item.imageUrl,
         videoUrl: videoUrl,
         videoSource: videoSource,
         mediaType: MediaType.both,
+        publishedAt: widget.item.publishedAt,
       ),
       primary: widget.primary,
+      initialVideoController: widget.initialVideoController,
+      initialPage: widget.initialVideoTab ? 1 : 0,
+      onActivePageChanged: _onActivePageChanged,
+      onMinimizeRequested: () {
+        final handledFullscreen = _minimizeCurrentVideoIfEligible();
+        if (!handledFullscreen && mounted) {
+          Navigator.of(context).pop();
+        }
+      },
       audioPlayerWidget: SingleChildScrollView(
         physics: const BouncingScrollPhysics(),
         child: ConstrainedBox(
@@ -346,18 +435,31 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
       onPauseAudio: () async {
         await context.read<RadioIntillegence>().pause();
       },
-      onResumeAudio: () async {
+      onResumeAudio: ({Duration? targetPosition}) async {
         final coordinator = context.read<AudioCoordinator>();
         final radio = context.read<RadioIntillegence>();
         if (radio.currentStation == null) {
           if (widget.isLocal) {
-            await coordinator.playLocalItem(station: widget.station);
+            await coordinator.playLocalItem(
+              station: widget.station,
+              initialPosition: targetPosition,
+            );
           } else {
-            await coordinator.playOnlineRadio(widget.station);
+            await coordinator.playOnlineRadio(
+              widget.station,
+              initialPosition: targetPosition,
+            );
           }
           if (mounted) _attachPlayerBindings();
         } else {
           await radio.resume();
+          if (targetPosition != null &&
+              AudioVideoSwiper.shouldSeekForDelta(
+                radio.position,
+                targetPosition,
+              )) {
+            await _activePlayer?.seek(targetPosition);
+          }
         }
       },
       onSeekAudio: (pos) async {
@@ -968,18 +1070,33 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
               RecColors.primary(widget.primary, 0.15),
             ),
             child: Slider(
-              value: duration.inMilliseconds > 0
-                  ? (position.inMilliseconds /
-                  duration.inMilliseconds)
-                  .clamp(0.0, 1.0)
-                  : 0.0,
+              value:
+                  _isDraggingSlider
+                      ? _dragSliderValue.clamp(0.0, 1.0)
+                      : (duration.inMilliseconds > 0
+                          ? (position.inMilliseconds / duration.inMilliseconds)
+                              .clamp(0.0, 1.0)
+                          : 0.0),
               secondaryTrackValue: bufferedValue,
+              onChangeStart: (v) {
+                setState(() {
+                  _isDraggingSlider = true;
+                  _dragSliderValue = v.clamp(0.0, 1.0);
+                });
+              },
               onChanged: (v) {
-                final newPos = Duration(
-                  milliseconds:
-                  (v * duration.inMilliseconds).toInt(),
-                );
-                _activePlayer?.seek(newPos);
+                setState(() => _dragSliderValue = v.clamp(0.0, 1.0));
+              },
+              onChangeEnd: (v) {
+                final clamped = v.clamp(0.0, 1.0);
+                setState(() => _isDraggingSlider = false);
+                if (duration.inMilliseconds > 0) {
+                  final newPos = Duration(
+                    milliseconds: (clamped * duration.inMilliseconds).round(),
+                  );
+                  _positionNotifier.value = newPos;
+                  unawaited(_activePlayer?.seek(newPos));
+                }
               },
             ),
           ),
@@ -990,7 +1107,15 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
               MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  _formatDuration(position),
+                  _formatDuration(
+                    _isDraggingSlider && duration.inMilliseconds > 0
+                        ? Duration(
+                          milliseconds:
+                              (_dragSliderValue * duration.inMilliseconds)
+                                  .round(),
+                        )
+                        : position,
+                  ),
                   style: GoogleFonts.poppins(
                     fontSize: isTablet ? 13 : 11,
                     color: RecColors.textSecondary(context),

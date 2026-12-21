@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:islamic_app/languages/app_localizations.dart';
+import 'package:islamic_app/screens/radio/widgets/global_radio_mini_bar.dart';
 import 'package:islamic_app/screens/radio/widgets/modern_bottom_player.dart';
 import 'package:islamic_app/screens/radio/widgets/station_image_widget.dart';
 import 'package:islamic_app/screens/radio/widgets/station_live_badge_widget.dart';
@@ -56,6 +57,7 @@ class _CategoryStationsScreenState extends State<CategoryStationsScreen>
   @override
   void initState() {
     super.initState();
+    RadioOverlayController.enterRadioScreen();
 
     SystemChrome.setSystemUIOverlayStyle(
       const SystemUiOverlayStyle(
@@ -76,6 +78,7 @@ class _CategoryStationsScreenState extends State<CategoryStationsScreen>
 
   @override
   void dispose() {
+    RadioOverlayController.exitRadioScreen();
     _bgController.dispose();
     _equalizerController.dispose();
     _searchController.dispose();
