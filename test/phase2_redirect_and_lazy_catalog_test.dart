@@ -90,21 +90,62 @@ void main() {
     test('evicts oldest entry when exceeding maxEntries', () {
       for (var i = 0; i < RedirectUrlCache.maxEntries + 5; i++) {
         cache.put(
-          'https://archive.org/download/item/video_$i.mp4',
-          'https://dn1.ca.archive.org/0/items/item/video_$i.mp4',
+          'https://archive.org/download/item_$i/video_$i.mp4',
+          'https://dn1.ca.archive.org/0/items/item_$i/video_$i.mp4',
         );
       }
       expect(cache.length, RedirectUrlCache.maxEntries);
+      expect(cache.itemPrefixCount, RedirectUrlCache.maxItemPrefixes);
       expect(
-        cache.getCached('https://archive.org/download/item/video_0.mp4'),
+        cache.getCached('https://archive.org/download/item_0/video_0.mp4'),
         isNull,
       );
       expect(
         cache.getCached(
-          'https://archive.org/download/item/video_${RedirectUrlCache.maxEntries + 4}.mp4',
+          'https://archive.org/download/item_${RedirectUrlCache.maxEntries + 4}/video_${RedirectUrlCache.maxEntries + 4}.mp4',
         ),
         isNotNull,
       );
+    });
+
+    test('reuses archive.org item prefix across sibling episodes and invalidates on mismatch', () {
+      const ep1 =
+          'https://archive.org/download/movie-tafseer-alsha3rawi-video-full/EP001.mp4';
+      const ep1Resolved =
+          'https://dn710807.ca.archive.org/0/items/movie-tafseer-alsha3rawi-video-full/EP001.mp4';
+      const ep8 =
+          'https://archive.org/download/movie-tafseer-alsha3rawi-video-full/EP008.mp4';
+      const ep8Predicted =
+          'https://dn710807.ca.archive.org/0/items/movie-tafseer-alsha3rawi-video-full/EP008.mp4';
+
+      cache.put(ep1, ep1Resolved);
+      expect(cache.itemPrefixCount, 1);
+      // Sibling episode skips 302 hop immediately via cached item prefix.
+      expect(cache.getCached(ep8), ep8Predicted);
+      expect(cache.resolveForRequest(ep8), ep8Predicted);
+
+      // Different item does NOT reuse that prefix.
+      const other = 'https://archive.org/download/other-item/001.mp3';
+      expect(cache.getCached(other), isNull);
+      expect(cache.resolveForRequest(other), other);
+
+      // Failing with the predicted prefix URL invalidates the item prefix safely.
+      cache.invalidateIfMatches(ep8, ep8Predicted);
+      expect(cache.itemPrefixCount, 0);
+      expect(cache.getCached(ep8), isNull);
+      expect(cache.resolveForRequest(ep8), ep8);
+    });
+
+    test('item prefix expires cleanly at 45 minutes', () {
+      const ep1 = 'https://archive.org/download/reciter-x/001.mp3';
+      const ep1Resolved =
+          'https://dn711109.ca.archive.org/0/items/reciter-x/001.mp3';
+      const ep2 = 'https://archive.org/download/reciter-x/002.mp3';
+
+      cache.put(ep1, ep1Resolved);
+      now = now.add(const Duration(minutes: 45));
+      expect(cache.getCached(ep2), isNull);
+      expect(cache.resolveForRequest(ep2), ep2);
     });
   });
 

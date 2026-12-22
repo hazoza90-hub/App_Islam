@@ -14,11 +14,16 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.TransferListener
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheKeyFactory
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.LoadControl
@@ -58,6 +63,53 @@ class NativeExoVideoPlugin(
         internal const val VIDEO_TARGET_BUFFER_BYTES = 4 * 1024 * 1024
         private const val HTTP_CONNECT_TIMEOUT_MS = 20_000
         private const val HTTP_READ_TIMEOUT_MS = 20_000
+        private const val DISK_CACHE_MAX_BYTES = 128L * 1024L * 1024L
+        private const val DISK_CACHE_DIR_NAME = "exo_video_cache"
+
+        @Volatile
+        private var sharedDiskCache: SimpleCache? = null
+
+        @Synchronized
+        private fun getOrCreateDiskCache(context: Context): SimpleCache? {
+            sharedDiskCache?.let { return it }
+            return try {
+                val appCtx = context.applicationContext
+                val cacheDir = File(appCtx.cacheDir, DISK_CACHE_DIR_NAME)
+                val evictor = LeastRecentlyUsedCacheEvictor(DISK_CACHE_MAX_BYTES)
+                val dbProvider = StandaloneDatabaseProvider(appCtx)
+                SimpleCache(cacheDir, evictor, dbProvider).also {
+                    sharedDiskCache = it
+                    Log.i(TAG, "SimpleCache ready (${DISK_CACHE_MAX_BYTES / (1024 * 1024)}MB) at ${cacheDir.absolutePath}")
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to init SimpleCache; streaming without disk cache: $e")
+                null
+            }
+        }
+
+        private val archiveAwareCacheKeyFactory = CacheKeyFactory { dataSpec ->
+            canonicalCacheKey(dataSpec.uri)
+        }
+
+        internal fun canonicalCacheKey(uri: Uri): String {
+            val host = uri.host?.lowercase() ?: return uri.toString()
+            val path = uri.encodedPath ?: return uri.toString()
+            if ((host == "archive.org" || host == "www.archive.org") &&
+                (path.startsWith("/download/") || path.startsWith("/stream/"))
+            ) {
+                val after = if (path.startsWith("/download/")) {
+                    path.substring("/download/".length)
+                } else {
+                    path.substring("/stream/".length)
+                }
+                if (after.contains("/")) return "archive:$after"
+            }
+            if (host.endsWith(".archive.org") && path.contains("/items/")) {
+                val after = path.substringAfter("/items/", "")
+                if (after.contains("/")) return "archive:$after"
+            }
+            return uri.toString()
+        }
     }
 
     private class PauseAwareSlidingLoadControl(
@@ -444,7 +496,17 @@ class NativeExoVideoPlugin(
                 if (headers.isNotEmpty()) {
                     httpFactory.setDefaultRequestProperties(headers)
                 }
-                DefaultMediaSourceFactory(httpFactory)
+                val diskCache = getOrCreateDiskCache(context)
+                if (diskCache != null) {
+                    val cacheFactory = CacheDataSource.Factory()
+                        .setCache(diskCache)
+                        .setUpstreamDataSourceFactory(httpFactory)
+                        .setCacheKeyFactory(archiveAwareCacheKeyFactory)
+                        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                    DefaultMediaSourceFactory(cacheFactory)
+                } else {
+                    DefaultMediaSourceFactory(httpFactory)
+                }
             } else {
                 DefaultMediaSourceFactory(DefaultDataSource.Factory(context))
             }

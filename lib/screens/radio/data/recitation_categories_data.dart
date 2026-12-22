@@ -14,6 +14,62 @@ import '../models/recitation_models.dart';
 export '../models/recitation_models.dart';
 import 'radio_data.dart';
 
+class _DecodedCacheFileEntry {
+  final String fileName;
+  final String filePath;
+  final List<RecitationCategory> categories;
+  final bool needsResave;
+  final bool isListPayload;
+
+  const _DecodedCacheFileEntry({
+    required this.fileName,
+    required this.filePath,
+    required this.categories,
+    required this.needsResave,
+    required this.isListPayload,
+  });
+}
+
+/// Top-level isolate worker: reads, parses, and normalizes cached category JSON
+/// files completely off the UI isolate so opening Recitations never freezes.
+List<_DecodedCacheFileEntry> _decodeCachedCategoryFilesWorker(
+  List<String> filePaths,
+) {
+  final results = <_DecodedCacheFileEntry>[];
+  for (final path in filePaths) {
+    final name = path.split(Platform.pathSeparator).last;
+    try {
+      final raw = File(path).readAsStringSync();
+      if (raw.trim().isEmpty) continue;
+      final decoded = jsonDecode(raw);
+      final cats = RecitationCategoriesData._parseJson(decoded);
+      if (cats.isEmpty) continue;
+
+      final normalizedCats = <RecitationCategory>[];
+      bool idChanged = false;
+      for (final orig in cats) {
+        final norm = RecitationCategoriesData._normalizeLoadedCategory(orig);
+        if (orig.id != norm.id) {
+          idChanged = true;
+        }
+        normalizedCats.add(norm);
+      }
+      results.add(
+        _DecodedCacheFileEntry(
+          fileName: name,
+          filePath: path,
+          categories: normalizedCats,
+          needsResave: idChanged,
+          isListPayload: decoded is! Map,
+        ),
+      );
+    } catch (_) {
+      // Skip corrupted cache file cleanly without failing the whole batch.
+    }
+  }
+  return results;
+}
+
 class RecitationCategoriesData {
   RecitationCategoriesData._();
 
@@ -701,7 +757,7 @@ class RecitationCategoriesData {
   }
 
   // ══════════════════════════════════════════════════════
-  // ✅ تحميل الكاش تدريجياً - ملف ملف
+  // ✅ تحميل الكاش على isolate خلفي دفعة واحدة (بدون تجميد واجهة التلاوات)
   // ══════════════════════════════════════════════════════
   static Future<bool> _loadCachedCategoriesStreaming() async {
     try {
@@ -709,51 +765,52 @@ class RecitationCategoriesData {
       if (!await dir.exists()) return false;
 
       final entities = await dir.list().toList();
-      final files =
+      final paths =
           entities
               .whereType<File>()
-              .where((f) => f.path.endsWith('.json'))
+              .map((f) => f.path)
+              .where((p) {
+                if (!p.endsWith('.json')) return false;
+                final name = p.split(Platform.pathSeparator).last;
+                return !_metaCacheFiles.contains(name) &&
+                    !name.startsWith('youtube_') &&
+                    !name.startsWith('hf_yt_');
+              })
               .toList()
-            ..sort((a, b) => a.path.compareTo(b.path));
+            ..sort();
 
-      if (files.isEmpty) return false;
+      if (paths.isEmpty) return false;
 
-      for (final file in files) {
-        final name = file.path.split(Platform.pathSeparator).last;
-        if (_metaCacheFiles.contains(name) ||
-            name.startsWith('youtube_') ||
-            name.startsWith('hf_yt_')) {
-          continue;
+      final decodedEntries = await compute(
+        _decodeCachedCategoryFilesWorker,
+        paths,
+      );
+
+      final allCats = <RecitationCategory>[];
+      final resaves = <_DecodedCacheFileEntry>[];
+      for (final entry in decodedEntries) {
+        allCats.addAll(entry.categories);
+        _loadedCacheFiles.add(entry.fileName);
+        if (entry.needsResave) {
+          resaves.add(entry);
         }
-        try {
-          final raw = await file.readAsString();
-          if (raw.trim().isEmpty) continue; // ✅ تخطي الملفات الفارغة
-          final decoded = jsonDecode(raw);
-          final cats = _parseJson(decoded);
-          if (cats.isNotEmpty) {
-            final normalizedCats = <RecitationCategory>[];
-            bool changed = false;
-            for (final orig in cats) {
-              final norm = _normalizeLoadedCategory(orig);
-              if (_categoryNeedsResave(orig, norm)) {
-                changed = true;
-              }
-              normalizedCats.add(norm);
-            }
-            _addCategories(normalizedCats);
-            _loadedCacheFiles.add(name);
-            if (changed) {
-              final payload =
-                  decoded is Map && normalizedCats.length == 1
-                      ? normalizedCats.first.toJson()
-                      : normalizedCats.map((e) => e.toJson()).toList();
-              await _cacheFile(name, jsonEncode(payload));
-            }
-            await Future.delayed(const Duration(milliseconds: 16));
+      }
+
+      if (allCats.isNotEmpty) {
+        _addCategories(allCats);
+      }
+
+      // Persist ID-canonicalization migrations asynchronously without blocking startup.
+      if (resaves.isNotEmpty) {
+        unawaited(() async {
+          for (final entry in resaves) {
+            final payload =
+                !entry.isListPayload && entry.categories.length == 1
+                    ? entry.categories.first.toJson()
+                    : entry.categories.map((e) => e.toJson()).toList();
+            await _cacheFile(entry.fileName, jsonEncode(payload));
           }
-        } catch (e) {
-          debugPrint('⚠️ Cache load failed [${file.path}]: $e');
-        }
+        }());
       }
 
       debugPrint('📦 From cache: ${_liveList.length}');
@@ -765,7 +822,7 @@ class RecitationCategoriesData {
   }
 
   // ══════════════════════════════════════════════════════
-  // ✅ تحميل كاش يوتيوب (بعد assets — يتجاوز القديم)
+  // ✅ تحميل كاش يوتيوب على isolate خلفي دفعة واحدة
   // ══════════════════════════════════════════════════════
   static Future<void> _loadCachedYouTubeCategories() async {
     _loadedYouTubeCategoryIds.clear();
@@ -773,40 +830,50 @@ class RecitationCategoriesData {
       final dir = await _getCacheDir();
       if (!await dir.exists()) return;
       final entities = await dir.list().toList();
-      for (final file in entities.whereType<File>()) {
-        final name = file.path.split(Platform.pathSeparator).last;
-        if (!name.startsWith('youtube_') || !name.endsWith('.json')) continue;
-        try {
-          final raw = await file.readAsString();
-          if (raw.trim().isEmpty) continue;
-          final decoded = jsonDecode(raw);
-          final cats = _parseJson(decoded);
-          if (cats.isNotEmpty) {
-            for (final orig in cats) {
-              final norm = _normalizeLoadedCategory(orig);
-              final changed = _categoryNeedsResave(orig, norm);
-              if (_liveList.any((c) => c.id == norm.id)) {
-                await _mergeYouTubeCategory(norm);
-              } else {
-                _addCategories([norm]);
-              }
-              if (norm.id.isNotEmpty) {
-                _loadedYouTubeCategoryIds.add(norm.id);
-              }
-              final expectedFileName = 'youtube_${norm.id}.json';
-              if (changed || name != expectedFileName) {
-                await _cacheYouTubeCategory(norm.id);
-                if (name != expectedFileName) {
-                  try {
-                    if (await file.exists()) await file.delete();
-                  } catch (_) {}
-                }
-              }
+      final paths =
+          entities
+              .whereType<File>()
+              .map((f) => f.path)
+              .where((p) {
+                final name = p.split(Platform.pathSeparator).last;
+                return name.startsWith('youtube_') && name.endsWith('.json');
+              })
+              .toList()
+            ..sort();
+
+      if (paths.isEmpty) return;
+
+      final decodedEntries = await compute(
+        _decodeCachedCategoryFilesWorker,
+        paths,
+      );
+
+      final newCats = <RecitationCategory>[];
+      for (final entry in decodedEntries) {
+        for (final norm in entry.categories) {
+          if (_liveList.any((c) => c.id == norm.id)) {
+            await _mergeYouTubeCategory(norm);
+          } else {
+            newCats.add(norm);
+          }
+          if (norm.id.isNotEmpty) {
+            _loadedYouTubeCategoryIds.add(norm.id);
+          }
+          final expectedFileName = 'youtube_${norm.id}.json';
+          if (entry.needsResave || entry.fileName != expectedFileName) {
+            await _cacheYouTubeCategory(norm.id);
+            if (entry.fileName != expectedFileName) {
+              try {
+                final oldFile = File(entry.filePath);
+                if (await oldFile.exists()) await oldFile.delete();
+              } catch (_) {}
             }
           }
-        } catch (e) {
-          debugPrint('⚠️ YouTube cache load failed [$name]: $e');
         }
+      }
+
+      if (newCats.isNotEmpty) {
+        _addCategories(newCats);
       }
     } catch (e) {
       debugPrint('⚠️ YouTube cache load error: $e');
@@ -857,15 +924,6 @@ class RecitationCategoriesData {
       imageUrl: cat.imageUrl,
       items: cat.items,
     );
-  }
-
-  static bool _categoryNeedsResave(
-    RecitationCategory orig,
-    RecitationCategory norm,
-  ) {
-    if (orig.id != norm.id) return true;
-    if (!orig.items.any(_isYouTubeGroupItem)) return false;
-    return jsonEncode(orig.toJson()) != jsonEncode(norm.toJson());
   }
 
   /// توحيد إيموجي مجلد يوتيوب اعتماداً على الإيموجي والعنوان (لمنع طغيان مجلد على آخر)
