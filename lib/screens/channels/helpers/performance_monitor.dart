@@ -13,7 +13,6 @@ class PerformanceMonitor {
   final List<FrameTiming> _frameTimings = [];
   final int _maxFrames = 120;
 
-  Duration? _lastOperationDuration;
   final Map<String, Duration> _operationDurations = {};
 
   /// بدء مراقبة الأداء
@@ -62,7 +61,6 @@ class PerformanceMonitor {
       final result = await operation();
       stopwatch.stop();
 
-      _lastOperationDuration = stopwatch.elapsed;
       _operationDurations[name] = stopwatch.elapsed;
 
       if (kDebugMode) {
@@ -87,7 +85,6 @@ class PerformanceMonitor {
       final result = operation();
       stopwatch.stop();
 
-      _lastOperationDuration = stopwatch.elapsed;
       _operationDurations[name] = stopwatch.elapsed;
 
       if (kDebugMode) {
@@ -121,7 +118,6 @@ class PerformanceMonitor {
   void clear() {
     _frameTimings.clear();
     _operationDurations.clear();
-    _lastOperationDuration = null;
   }
 }
 

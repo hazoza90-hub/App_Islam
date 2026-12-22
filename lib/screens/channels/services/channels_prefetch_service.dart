@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
+import 'package:islamic_app/screens/channels/services/channel_metadata_registry.dart';
 import 'package:islamic_app/screens/channels/services/channel_usage_service.dart';
 import 'package:islamic_app/screens/channels/services/feed_cache_service.dart';
 import 'package:islamic_app/screens/channels/services/youtube_service.dart';
@@ -134,8 +135,8 @@ class ChannelsPrefetchService {
           if (pm['icon'] == 'youtube') {
             try {
               final videos = await YoutubeService.getChannelLatestBatch(
-                channelUrl: pm['url'] ?? '',
-                handle: pm['handle'],
+                channelUrl: ChannelMetadataRegistry.extractYoutubePlatformUrl(pm),
+                handle: pm['handle']?.toString(),
                 channelId: pm['channelId']?.toString(),
                 maxResults: 10,
               );
@@ -217,8 +218,9 @@ class ChannelsPrefetchService {
     for (final p in platforms) {
       final pm = Map<String, dynamic>.from(p);
       if (pm['icon'] == 'youtube') {
-        return (pm['url']?.toString().isNotEmpty == true)
-            ? pm['url'].toString()
+        final resolvedUrl = ChannelMetadataRegistry.extractYoutubePlatformUrl(pm);
+        return resolvedUrl.isNotEmpty
+            ? resolvedUrl
             : (pm['handle']?.toString() ?? scholar['name']?.toString() ?? '');
       }
     }

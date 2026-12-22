@@ -216,12 +216,30 @@ class FeedCacheService {
       );
 
       return (
-      videos: videos,
-      shorts: shorts,
-      showingRecent: showingRecent,
+        videos: videos,
+        shorts: shorts,
+        showingRecent: showingRecent,
       );
     } catch (e) {
       debugPrint('❌ Feed cache load error: $e');
+      return null;
+    }
+  }
+
+  /// Returns how old the cached feed is, or `null` if no valid cache exists.
+  static Future<Duration?> getCacheAge() async {
+    final memAt = _memCacheAt;
+    if (memAt != null) {
+      return DateTime.now().difference(memAt);
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final timestampStr = prefs.getString(_timestampKey);
+      if (timestampStr == null) return null;
+      final timestamp = DateTime.tryParse(timestampStr);
+      if (timestamp == null) return null;
+      return DateTime.now().difference(timestamp);
+    } catch (_) {
       return null;
     }
   }

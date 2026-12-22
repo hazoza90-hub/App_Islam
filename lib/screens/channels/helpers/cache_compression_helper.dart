@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 class CacheCompressionHelper {
   static const String _gzipPrefix = 'gz:';

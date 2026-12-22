@@ -207,37 +207,33 @@ class YoutubeService {
     String? handle,
     int maxResults = 200,
   }) async {
-    final allVideos = <YoutubeVideo>[];
-    final seenIds = <String>{};
+    List<YoutubeVideo> rssVideos = const [];
+    List<YoutubeVideo> pageVideos = const [];
 
     try {
-      final rss = await getChannelVideos(
+      rssVideos = await getChannelVideos(
         channelUrl: channelUrl,
         handle: handle,
+        channelId: channelId,
         maxResults: 15,
       );
-      for (final v in rss) {
-        if (seenIds.add(v.id)) {
-          allVideos.add(v);
-        }
-      }
     } catch (_) {}
 
     try {
-      final page = await getAllChannelVideos(
+      pageVideos = await getAllChannelVideos(
         channelUrl: channelUrl,
         handle: handle,
+        channelId: channelId,
         maxResults: 100,
       );
-      for (final v in page) {
-        if (seenIds.add(v.id)) {
-          allVideos.add(v);
-        }
-      }
     } catch (_) {}
 
-    allVideos.sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
-    return allVideos.take(maxResults).toList();
+    final merged = mergeVideoMetadataLists(
+      primary: rssVideos,
+      secondary: pageVideos,
+    );
+    merged.sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
+    return merged.take(maxResults).toList();
   }
 
   static Future<void> _saveToLocalCache(
@@ -671,14 +667,71 @@ class YoutubeService {
     }
   }
 
+  /// Merges video lists (e.g. RSS entries + channel-page scrapes) by `id`,
+  /// preserving non-empty `duration`, higher `viewCount`, and richer metadata
+  /// instead of discarding scraped fields when an RSS entry arrived first.
+  static List<YoutubeVideo> mergeVideoMetadataLists({
+    required List<YoutubeVideo> primary,
+    required List<YoutubeVideo> secondary,
+  }) {
+    final byId = <String, YoutubeVideo>{};
+    final order = <String>[];
+
+    void upsert(YoutubeVideo candidate) {
+      if (candidate.id.isEmpty) return;
+      final existing = byId[candidate.id];
+      if (existing == null) {
+        byId[candidate.id] = candidate;
+        order.add(candidate.id);
+      } else {
+        byId[candidate.id] = _mergeVideoPair(existing, candidate);
+      }
+    }
+
+    for (final v in primary) {
+      upsert(v);
+    }
+    for (final v in secondary) {
+      upsert(v);
+    }
+
+    return order.map((id) => byId[id]!).toList();
+  }
+
+  static YoutubeVideo _mergeVideoPair(YoutubeVideo a, YoutubeVideo b) {
+    final aViews = int.tryParse(a.viewCount) ?? 0;
+    final bViews = int.tryParse(b.viewCount) ?? 0;
+    final aLikes = int.tryParse(a.likeCount) ?? 0;
+    final bLikes = int.tryParse(b.likeCount) ?? 0;
+    final aComments = int.tryParse(a.commentCount) ?? 0;
+    final bComments = int.tryParse(b.commentCount) ?? 0;
+
+    return YoutubeVideo(
+      id: a.id,
+      title: a.title.trim().isNotEmpty ? a.title : b.title,
+      description:
+          a.description.trim().isNotEmpty ? a.description : b.description,
+      thumbnail: a.thumbnail.trim().isNotEmpty ? a.thumbnail : b.thumbnail,
+      channelTitle:
+          a.channelTitle.trim().isNotEmpty ? a.channelTitle : b.channelTitle,
+      channelId: a.channelId.trim().isNotEmpty ? a.channelId : b.channelId,
+      publishedAt: a.publishedAt,
+      viewCount: bViews > aViews ? b.viewCount : a.viewCount,
+      likeCount: bLikes > aLikes ? b.likeCount : a.likeCount,
+      commentCount: bComments > aComments ? b.commentCount : a.commentCount,
+      duration: a.duration.trim().isNotEmpty ? a.duration : b.duration,
+      url: a.url.trim().isNotEmpty ? a.url : b.url,
+      type: a.type != VideoType.regular ? a.type : b.type,
+    );
+  }
+
   static Future<List<YoutubeVideo>> getChannelLatestBatch({
     required String channelUrl,
     String? handle,
     String? channelId,
     int maxResults = 40,
   }) async {
-    final all = <YoutubeVideo>[];
-    final seen = <String>{};
+    List<YoutubeVideo> all = [];
 
     try {
       final rss = await getChannelVideos(
@@ -688,12 +741,6 @@ class YoutubeService {
         maxResults: 15,
       );
 
-      for (final v in rss) {
-        if (v.id.isNotEmpty && seen.add(v.id)) {
-          all.add(v);
-        }
-      }
-
       final pageVideos = await getAllChannelVideos(
         channelUrl: channelUrl,
         handle: handle,
@@ -701,11 +748,10 @@ class YoutubeService {
         maxResults: max(maxResults, 80),
       );
 
-      for (final v in pageVideos) {
-        if (v.id.isNotEmpty && seen.add(v.id)) {
-          all.add(v);
-        }
-      }
+      all = mergeVideoMetadataLists(
+        primary: rss,
+        secondary: pageVideos,
+      );
 
       all.sort((a, b) {
         final dateCompare = b.publishedAt.compareTo(a.publishedAt);
@@ -1219,8 +1265,15 @@ class YoutubeService {
             _parseChannelVideosPage(response.body, resolvedChannelId, 120);
 
             for (final v in pageVideos) {
-              if (v.id.isNotEmpty && seenIds.add(v.id)) {
+              if (v.id.isEmpty) continue;
+              if (seenIds.add(v.id)) {
                 allVideos.add(v);
+              } else {
+                final existingIdx = allVideos.indexWhere((e) => e.id == v.id);
+                if (existingIdx != -1) {
+                  allVideos[existingIdx] =
+                      _mergeVideoPair(allVideos[existingIdx], v);
+                }
               }
             }
           }

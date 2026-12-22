@@ -1,8 +1,95 @@
 ﻿import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 
 class ChannelsTheme {
   final bool isDark;
-  ChannelsTheme({required this.isDark});
+
+  ChannelsTheme._({required this.isDark});
+
+  static final ChannelsTheme _dark = ChannelsTheme._(isDark: true);
+  static final ChannelsTheme _light = ChannelsTheme._(isDark: false);
+
+  factory ChannelsTheme({required bool isDark}) => isDark ? _dark : _light;
+
+  // ── Pre-computed & cached TextStyles (avoids GoogleFonts lookup per card build) ──
+  late final TextStyle cairoW500 = GoogleFonts.cairo(fontWeight: FontWeight.w500);
+  late final TextStyle cairoW600 = GoogleFonts.cairo(fontWeight: FontWeight.w600);
+  late final TextStyle cairoW700 = GoogleFonts.cairo(fontWeight: FontWeight.w700);
+  late final TextStyle cairoW800 = GoogleFonts.cairo(fontWeight: FontWeight.w800);
+  late final TextStyle poppinsW800 = GoogleFonts.poppins(fontWeight: FontWeight.w800);
+
+  late final TextStyle videoTitleStyle = GoogleFonts.cairo(
+    fontSize: 14.5,
+    fontWeight: FontWeight.w700,
+    color: textColor,
+    height: 1.32,
+  );
+  late final TextStyle videoMetaStyle = GoogleFonts.cairo(
+    fontSize: 12.0,
+    fontWeight: FontWeight.w500,
+    color: subtitleColor,
+  );
+  late final TextStyle durationBadgeStyle = const TextStyle(
+    fontSize: 10.5,
+    color: Colors.white,
+    fontWeight: FontWeight.w700,
+  );
+  late final TextStyle shortTitleStyle = GoogleFonts.cairo(
+    fontSize: 12.0,
+    fontWeight: FontWeight.w700,
+    color: Colors.white,
+    height: 1.25,
+  );
+  late final TextStyle shortMetaStyle = GoogleFonts.cairo(
+    fontSize: 10.0,
+    fontWeight: FontWeight.w500,
+    color: const Color(0xCCFFFFFF),
+  );
+  late final TextStyle shortsHeaderStyle = GoogleFonts.poppins(
+    fontSize: 19.0,
+    fontWeight: FontWeight.w800,
+    color: textColor,
+  );
+  late final TextStyle chipTextStyle = GoogleFonts.cairo(
+    fontSize: 12.5,
+    fontWeight: FontWeight.w600,
+    color: textColor,
+  );
+  late final TextStyle chipSelectedTextStyle = GoogleFonts.cairo(
+    fontSize: 12.5,
+    fontWeight: FontWeight.w800,
+    color: isDark ? const Color(0xFF0F172A) : Colors.white,
+  );
+  late final TextStyle headerTitleStyle = GoogleFonts.cairo(
+    fontSize: 20.0,
+    fontWeight: FontWeight.w800,
+    color: textColor,
+  );
+  late final TextStyle headerSubtitleStyle = GoogleFonts.cairo(
+    fontSize: 11.5,
+    fontWeight: FontWeight.w500,
+    color: subtitleColor,
+  );
+  late final TextStyle bannerTitleStyle = GoogleFonts.cairo(
+    fontSize: 12.5,
+    fontWeight: FontWeight.w800,
+    color: Colors.white,
+  );
+  late final TextStyle scholarNameStyle = GoogleFonts.cairo(
+    fontSize: 15.0,
+    fontWeight: FontWeight.w800,
+    color: textColor,
+  );
+  late final TextStyle scholarSubsStyle = GoogleFonts.cairo(
+    fontSize: 12.0,
+    fontWeight: FontWeight.w700,
+    color: const Color(0xFFFF0000),
+  );
+  late final TextStyle scholarTitleStyle = GoogleFonts.cairo(
+    fontSize: 12.0,
+    fontWeight: FontWeight.w500,
+    color: subtitleColor,
+  );
 
 
   // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ

@@ -10,8 +10,12 @@ import 'package:webview_flutter/webview_flutter.dart';
 // ignore: depend_on_referenced_packages
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
+import '../../../channels/services/channel_metadata_registry.dart';
+import '../../../channels/services/channel_usage_service.dart';
 import '../../../channels/services/channels_prefetch_service.dart';
 import '../../../channels/services/feed_cache_service.dart';
+import '../../../channels/services/user_interest_service.dart';
+import '../../../channels/services/video_history_service.dart';
 import '../../../channels/services/youtube_service.dart';
 import '../../data/recitation_categories_data.dart';
 import '../../services/audio_coordinator.dart';
@@ -78,9 +82,14 @@ class YouTubePlayerSession extends ChangeNotifier {
   bool _isChannelVideo = false;
   String _channelId = '';
   String _viewCount = '';
+  String _channelAvatarUrl = '';
+  String _channelSubscribers = '';
+  String _videoDescription = '';
 
   static const String _qualityPrefKey = 'yt_selected_quality';
   static const String _captionsPrefKey = 'yt_captions_enabled';
+  static const String _autoplayNextPrefKey = 'yt_autoplay_next_enabled';
+  static const int autoplayCountdownStart = 5;
   static const Duration readyTimeoutDuration = Duration(seconds: 18);
   static const List<String> availableQualities = [
     'auto',
@@ -103,6 +112,13 @@ class YouTubePlayerSession extends ChangeNotifier {
   bool _qualityLoaded = false;
   String _selectedQuality = 'auto';
   bool _captionsEnabled = false;
+  bool _autoplayNext = true;
+  YoutubeVideo? _suggestedNextVideo;
+  bool _isEndedCountdownActive = false;
+  int _endedCountdownSeconds = autoplayCountdownStart;
+  Timer? _endedCountdownTimer;
+  int _lastReportedWatchSecond = 0;
+  bool _currentVideoCompletedReported = false;
   int _loadGeneration = 0;
   int _ytState = -1; // -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued
   double _currentSeconds = 0;
@@ -130,6 +146,19 @@ class YouTubePlayerSession extends ChangeNotifier {
   int _webViewFullLoadCountForTest = 0;
   int _loadVideoByIdCountForTest = 0;
 
+  @visibleForTesting
+  void Function({
+    required String videoId,
+    required String channelId,
+    required String channelTitle,
+    required String videoTitle,
+    required String description,
+    required int watchedSeconds,
+    required int totalSeconds,
+    required int positionSeconds,
+    required bool completed,
+  })? watchProgressReporterForTest;
+
   // Getters
   WebViewController? get controller => _controller;
   YouTubePlayerViewMode get viewMode => _viewMode;
@@ -149,6 +178,12 @@ class YouTubePlayerSession extends ChangeNotifier {
   bool get isChannelVideo => _isChannelVideo;
   String get channelId => _channelId;
   String get viewCount => _viewCount;
+  String get channelAvatarUrl => _channelAvatarUrl;
+  String get channelSubscribers => _channelSubscribers;
+  bool get autoplayNext => _autoplayNext;
+  YoutubeVideo? get suggestedNextVideo => _suggestedNextVideo;
+  bool get isEndedCountdownActive => _isEndedCountdownActive;
+  int get endedCountdownSeconds => _endedCountdownSeconds;
 
   bool get isPageLoading => _isPageLoading;
   bool get isReady => _isReady;
@@ -331,6 +366,94 @@ class YouTubePlayerSession extends ChangeNotifier {
     );
   }
 
+  /// Reports channel video watch progress & completion into
+  /// [VideoHistoryService], [ChannelUsageService], and [UserInterestService].
+  void _reportChannelWatchProgress({bool completed = false}) {
+    if (!_isChannelVideo) return;
+    final vid = _videoId;
+    if (vid == null || vid.isEmpty) return;
+
+    final positionSec = _currentSeconds.floor().clamp(0, 864000);
+    final totalSec = _durationSeconds.floor().clamp(0, 864000);
+    final ratio = totalSec > 0 ? positionSec / totalSec : 0.0;
+    final isCompleted = completed || (totalSec > 0 && ratio >= 0.85);
+
+    final delta =
+        positionSec > _lastReportedWatchSecond
+            ? positionSec - _lastReportedWatchSecond
+            : 0;
+    if (positionSec > _lastReportedWatchSecond) {
+      _lastReportedWatchSecond = positionSec;
+    }
+
+    // Avoid duplicate empty reports when nothing progressed and not completed.
+    if (delta <= 0 && !(isCompleted && !_currentVideoCompletedReported)) {
+      return;
+    }
+    if (isCompleted) {
+      _currentVideoCompletedReported = true;
+    }
+
+    final reporter = watchProgressReporterForTest;
+    if (reporter != null) {
+      reporter(
+        videoId: vid,
+        channelId: _channelId,
+        channelTitle: _subtitle,
+        videoTitle: _title,
+        description: _videoDescription,
+        watchedSeconds: delta,
+        totalSeconds: totalSec,
+        positionSeconds: positionSec,
+        completed: isCompleted,
+      );
+    }
+
+    if (_testMode) return;
+
+    final channelKey = _channelId.isNotEmpty ? _channelId : _subtitle;
+    if (totalSec > 0 && positionSec > 0) {
+      unawaited(
+        VideoHistoryService.saveProgressSnapshot(
+          videoId: vid,
+          positionSeconds: positionSec,
+          durationSeconds: totalSec,
+        ),
+      );
+    }
+    if (isCompleted) {
+      unawaited(VideoHistoryService.markAsWatched(vid));
+      if (channelKey.isNotEmpty) {
+        unawaited(
+          ChannelUsageService.markVideoCompleted(
+            channelId: channelKey,
+            videoId: vid,
+          ),
+        );
+      }
+    }
+    if (delta > 0 && channelKey.isNotEmpty) {
+      unawaited(
+        ChannelUsageService.addWatchTime(
+          channelId: channelKey,
+          watchedSeconds: delta,
+        ),
+      );
+    }
+    unawaited(
+      UserInterestService.trackVideoWatch(
+        videoId: vid,
+        channelId: _channelId,
+        channelTitle: _subtitle,
+        videoTitle: _title,
+        description: _videoDescription,
+        watchedSeconds: delta,
+        totalSeconds: totalSec,
+        completed: isCompleted,
+      ),
+    );
+  }
+
   Future<int> _loadStartSeconds(String videoId) async {
     if (_testMode) return 0;
     final saved = await PlaybackPositionService().getPositionAsync(
@@ -369,6 +492,7 @@ class YouTubePlayerSession extends ChangeNotifier {
   void resetForTesting() {
     _cancelReadyTimeout();
     _cancelResizeTimers();
+    _cancelEndedCountdown(notify: false);
     _loadGeneration++;
     _controller = null;
     _viewMode = YouTubePlayerViewMode.hidden;
@@ -382,6 +506,14 @@ class YouTubePlayerSession extends ChangeNotifier {
     _isChannelVideo = false;
     _channelId = '';
     _viewCount = '';
+    _channelAvatarUrl = '';
+    _channelSubscribers = '';
+    _videoDescription = '';
+    _suggestedNextVideo = null;
+    _autoplayNext = true;
+    _lastReportedWatchSecond = 0;
+    _currentVideoCompletedReported = false;
+    watchProgressReporterForTest = null;
     _isIframeApiLoaded = false;
     _isPageLoading = false;
     _isReady = false;
@@ -422,7 +554,12 @@ class YouTubePlayerSession extends ChangeNotifier {
     bool isChannelVideo = false,
     String channelId = '',
     String viewCount = '',
+    String channelAvatarUrl = '',
+    String channelSubscribers = '',
+    String description = '',
   }) async {
+    _cancelEndedCountdown(notify: false);
+    _reportChannelWatchProgress();
     _saveCurrentPositionNow();
     if (!_testMode) {
       await _ensureQualityLoaded();
@@ -464,14 +601,37 @@ class YouTubePlayerSession extends ChangeNotifier {
             : url;
     final newId = extractYouTubeVideoId(targetUrl);
 
+    final registryMeta =
+        isChannelVideo
+            ? ChannelMetadataRegistry.lookup(
+              channelId: channelId,
+              channelTitle:
+                  activeItem.subtitle.isNotEmpty
+                      ? activeItem.subtitle
+                      : subtitle,
+            )
+            : null;
     _primaryColor = primary;
     _url = targetUrl;
     _title = activeItem.title.isNotEmpty ? activeItem.title : title;
     _subtitle = activeItem.subtitle.isNotEmpty ? activeItem.subtitle : subtitle;
     _publishedAt = activeItem.publishedAt ?? publishedAt;
     _isChannelVideo = isChannelVideo;
-    _channelId = channelId;
+    _channelId =
+        channelId.isNotEmpty ? channelId : (registryMeta?.channelId ?? '');
     _viewCount = viewCount;
+    _channelAvatarUrl =
+        channelAvatarUrl.isNotEmpty
+            ? channelAvatarUrl
+            : (registryMeta?.avatarUrl ?? '');
+    _channelSubscribers =
+        channelSubscribers.isNotEmpty
+            ? channelSubscribers
+            : (registryMeta?.subscribersFormatted ?? '');
+    _videoDescription = description;
+    _suggestedNextVideo = null;
+    _lastReportedWatchSecond = 0;
+    _currentVideoCompletedReported = false;
 
     if (newId == null || newId.isEmpty) {
       _cancelReadyTimeout();
@@ -563,7 +723,114 @@ class YouTubePlayerSession extends ChangeNotifier {
         _selectedQuality = saved;
       }
       _captionsEnabled = prefs.getBool(_captionsPrefKey) ?? false;
+      _autoplayNext = prefs.getBool(_autoplayNextPrefKey) ?? true;
     } catch (_) {}
+  }
+
+  Future<void> setAutoplayNext(bool enabled) async {
+    if (_autoplayNext == enabled) return;
+    _autoplayNext = enabled;
+    if (!enabled) {
+      _cancelEndedCountdown(notify: false);
+    }
+    notifyListeners();
+    if (!_testMode) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool(_autoplayNextPrefKey, enabled);
+      } catch (_) {}
+    }
+  }
+
+  Future<void> toggleAutoplayNext() => setAutoplayNext(!_autoplayNext);
+
+  void setSuggestedNextVideo(YoutubeVideo? video) {
+    _suggestedNextVideo = video;
+  }
+
+  void cancelAutoplayCountdown() {
+    if (!_isEndedCountdownActive) return;
+    _cancelEndedCountdown(notify: true);
+  }
+
+  void _cancelEndedCountdown({bool notify = true}) {
+    _endedCountdownTimer?.cancel();
+    _endedCountdownTimer = null;
+    final wasActive = _isEndedCountdownActive;
+    _isEndedCountdownActive = false;
+    _endedCountdownSeconds = autoplayCountdownStart;
+    if (notify && wasActive) {
+      notifyListeners();
+    }
+  }
+
+  void _startEndedCountdown() {
+    if (_suggestedNextVideo == null || !_autoplayNext) return;
+    _endedCountdownTimer?.cancel();
+    _isEndedCountdownActive = true;
+    _endedCountdownSeconds = autoplayCountdownStart;
+    notifyListeners();
+
+    if (_testMode) return;
+    _endedCountdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!_isEndedCountdownActive ||
+          _viewMode == YouTubePlayerViewMode.hidden ||
+          !_autoplayNext ||
+          _suggestedNextVideo == null) {
+        timer.cancel();
+        _cancelEndedCountdown(notify: true);
+        return;
+      }
+      if (_endedCountdownSeconds <= 1) {
+        timer.cancel();
+        playSuggestedNextNow();
+        return;
+      }
+      _endedCountdownSeconds--;
+      notifyListeners();
+    });
+  }
+
+  void playSuggestedNextNow() {
+    final next = _suggestedNextVideo;
+    _cancelEndedCountdown(notify: false);
+    if (next == null) {
+      notifyListeners();
+      return;
+    }
+    final meta = ChannelMetadataRegistry.lookup(
+      channelId: next.channelId,
+      channelTitle: next.channelTitle,
+    );
+    unawaited(
+      open(
+        url:
+            next.url.isNotEmpty
+                ? next.url
+                : 'https://www.youtube.com/watch?v=${next.id}',
+        title: next.title,
+        subtitle: next.channelTitle,
+        primary: _primaryColor,
+        publishedAt: next.publishedAt.toIso8601String(),
+        isChannelVideo: true,
+        channelId: next.channelId,
+        viewCount: next.viewCount,
+        channelAvatarUrl: meta?.avatarUrl ?? '',
+        channelSubscribers: meta?.subscribersFormatted ?? '',
+        description: next.description,
+      ),
+    );
+  }
+
+  @visibleForTesting
+  void tickEndedCountdownForTest() {
+    if (!_isEndedCountdownActive) return;
+    if (_endedCountdownSeconds <= 1) {
+      playSuggestedNextNow();
+      return;
+    }
+    _endedCountdownSeconds--;
+    notifyListeners();
   }
 
   Future<void> setCaptionsEnabled(bool enabled) async {
@@ -665,6 +932,8 @@ class YouTubePlayerSession extends ChangeNotifier {
 
   Future<void> close() async {
     if (_viewMode == YouTubePlayerViewMode.hidden && _videoId == null) return;
+    _cancelEndedCountdown(notify: false);
+    _reportChannelWatchProgress();
     _saveCurrentPositionNow();
     _cancelReadyTimeout();
     _cancelResizeTimers();
@@ -691,6 +960,12 @@ class YouTubePlayerSession extends ChangeNotifier {
     _isChannelVideo = false;
     _channelId = '';
     _viewCount = '';
+    _channelAvatarUrl = '';
+    _channelSubscribers = '';
+    _videoDescription = '';
+    _suggestedNextVideo = null;
+    _lastReportedWatchSecond = 0;
+    _currentVideoCompletedReported = false;
     _ytState = -1;
     _currentSeconds = 0;
     _durationSeconds = 0;
@@ -744,11 +1019,13 @@ class YouTubePlayerSession extends ChangeNotifier {
       return;
     }
     if (isPlaying) {
+      _reportChannelWatchProgress();
       _saveCurrentPositionNow();
       _runJs('window.ytPause && window.ytPause();');
       _ytState = 2;
       _disableWakelock();
     } else {
+      _cancelEndedCountdown(notify: false);
       _pauseBackgroundServices();
       _runJs('window.ytPlay && window.ytPlay();');
       _ytState = 1;
@@ -799,6 +1076,8 @@ class YouTubePlayerSession extends ChangeNotifier {
   void playAtIndex(int index) {
     if (index < 0 || index >= _playlist.length) return;
     HapticFeedback.lightImpact();
+    _cancelEndedCountdown(notify: false);
+    _reportChannelWatchProgress();
     _saveCurrentPositionNow();
 
     final bool hadError = _hasError;
@@ -939,6 +1218,7 @@ class YouTubePlayerSession extends ChangeNotifier {
     }
     if (_viewMode == YouTubePlayerViewMode.hidden) return;
     if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      _reportChannelWatchProgress();
       _saveCurrentPositionNow();
       _runJs('window.ytPause && window.ytPause();');
       _disableWakelock();
@@ -1347,8 +1627,15 @@ class YouTubePlayerSession extends ChangeNotifier {
     final sec = _currentSeconds.floor();
     if (sec > 3 && (_lastSavedSecond < 0 || (sec - _lastSavedSecond).abs() >= 5)) {
       _saveCurrentPositionNow();
-    } else if (newState == 2 && wasPlaying) {
+    }
+    if (newState == 2 && wasPlaying) {
+      _reportChannelWatchProgress();
       _saveCurrentPositionNow();
+    }
+
+    // Cancel any ended countdown if user resumes playback manually.
+    if (newState == 1 && _isEndedCountdownActive) {
+      _cancelEndedCountdown(notify: false);
     }
 
     if (newState == 1 && !wasPlaying) {
@@ -1371,9 +1658,14 @@ class YouTubePlayerSession extends ChangeNotifier {
 
     // الانتقال التلقائي للفيديو التالي عند الانتهاء
     if (newState == 0 && prevState != 0) {
+      _reportChannelWatchProgress(completed: true);
       _saveCurrentPositionNow();
       if (hasNext) {
         playAtIndex(_currentIndex + 1);
+      } else if (_isChannelVideo &&
+          _autoplayNext &&
+          _suggestedNextVideo != null) {
+        _startEndedCountdown();
       }
     }
   }

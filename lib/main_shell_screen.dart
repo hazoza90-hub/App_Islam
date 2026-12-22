@@ -35,6 +35,8 @@ import 'package:islamic_app/screens/qibla/qibla_splash_screen.dart';
 import 'package:islamic_app/screens/qibla/qibla_screen.dart';
 import 'package:islamic_app/screens/quran/quran_screen.dart';
 import 'package:islamic_app/screens/radio/radio_screen.dart';
+import 'package:islamic_app/screens/radio/video/services/direct_video_player_session.dart';
+import 'package:islamic_app/screens/radio/video/services/youtube_player_session.dart';
 import 'package:islamic_app/screens/salawat/salawat_reminder_screen.dart';
 import 'package:islamic_app/screens/settings/settings_screen.dart';
 import 'package:islamic_app/screens/sunnah/sunnah_tracker_screen.dart';
@@ -85,6 +87,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
   String? _profileImage;
 
   bool _channelsTabWarmed = false;
+  DateTime? _lastBackPressAt;
 
   Color get _primary => widget.appColors[widget.selectedColorIndex];
 
@@ -150,12 +153,61 @@ class _MainShellScreenState extends State<MainShellScreen> {
     }
   }
 
+  void _handleRootBackPress() {
+    // 1. Let the YouTube player overlay handle back first (fullscreen -> expanded -> PiP).
+    if (YouTubePlayerSession().handleBackNavigation()) {
+      return;
+    }
+
+    // 2. DirectVideoPlayerSession only exposes a floating PiP bar (no fullscreen/expanded
+    // overlay state on top of MainShellScreen), so leave it playing while navigating.
+    final _ = DirectVideoPlayerSession().isActive;
+
+    // 3. If not on the Home tab (0), switch back to Home instead of exiting.
+    if (_currentIndex != 0) {
+      setState(() => _currentIndex = 0);
+      return;
+    }
+
+    // 4. Double-back-to-exit on the Home tab.
+    final now = DateTime.now();
+    if (_lastBackPressAt == null ||
+        now.difference(_lastBackPressAt!) > const Duration(seconds: 2)) {
+      _lastBackPressAt = now;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              'اضغط مرة أخرى للخروج',
+              style: GoogleFonts.cairo(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            duration: const Duration(seconds: 2),
+            behavior: SnackBarBehavior.floating,
+            margin: const EdgeInsets.fromLTRB(16, 0, 16, 92),
+          ),
+        );
+      return;
+    }
+
+    SystemNavigator.pop();
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bg = isDark ? const Color(0xFF0E1714) : const Color(0xFFF7F3EA);
 
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        _handleRootBackPress();
+      },
+      child: Scaffold(
       backgroundColor: bg,
       // âœ… ط£ط¶ظپ ط§ظ„ط²ط± ط§ظ„ط¹ط§ط¦ظ… ظ‡ظ†ط§
       floatingActionButton: _buildFatwaFAB(context, isDark),
@@ -194,6 +246,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
           ),
         ],
       ),
+    ),
     );
   }
 
@@ -273,7 +326,10 @@ class _MainShellScreenState extends State<MainShellScreen> {
         onApplyCalculationMethod: widget.onApplyCalculationMethod,
         onReminderOffsetChanged: widget.onReminderOffsetChanged,
       ),
-      ChannelsScreen(primaryColor: _primary),
+      ChannelsScreen(
+        primaryColor: _primary,
+        isVisible: _currentIndex == 3,
+      ),
       _buildMoreTab(context, _primary, isDark),
     ];
   }

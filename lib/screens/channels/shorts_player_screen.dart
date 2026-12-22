@@ -7,6 +7,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:islamic_app/screens/channels/services/channel_usage_service.dart';
 import 'package:islamic_app/screens/channels/services/channels_prefetch_service.dart';
 import 'package:islamic_app/screens/channels/services/share_service.dart';
+import 'package:islamic_app/screens/channels/services/user_interest_service.dart';
 import 'package:islamic_app/screens/channels/services/video_history_service.dart';
 import 'package:islamic_app/screens/channels/services/youtube_service.dart';
 import 'package:islamic_app/screens/radio/data/recitation_categories_data.dart';
@@ -460,7 +461,8 @@ class _ShortsPlayerScreenState extends State<ShortsPlayerScreen>
     );
 
     final progress = VideoHistoryService.getProgress(video.id);
-    if (progress >= 0.85 && !_completedTracked.contains(video.id)) {
+    final isCompleted = progress >= 0.85;
+    if (isCompleted && !_completedTracked.contains(video.id)) {
       _completedTracked.add(video.id);
       final channelKey =
           video.channelId.isNotEmpty ? video.channelId : video.channelTitle;
@@ -469,6 +471,19 @@ class _ShortsPlayerScreenState extends State<ShortsPlayerScreen>
         videoId: video.id,
       );
       await VideoHistoryService.markAsWatched(video.id);
+    }
+
+    if (delta > 0 || isCompleted) {
+      await UserInterestService.trackVideoWatch(
+        videoId: video.id,
+        channelId: video.channelId,
+        channelTitle: video.channelTitle,
+        videoTitle: video.title,
+        description: video.description,
+        watchedSeconds: delta > 0 ? delta : 0,
+        totalSeconds: duration,
+        completed: isCompleted,
+      );
     }
   }
 

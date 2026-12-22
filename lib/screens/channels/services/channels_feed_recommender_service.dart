@@ -3,8 +3,7 @@ import 'dart:collection';
 import 'dart:convert';
 import 'dart:math';
 
-import 'package:islamic_app/screens/channels/services/channel_feed_ranking_service.dart';
-import 'package:islamic_app/screens/channels/services/channel_usage_service.dart';
+import 'package:islamic_app/screens/channels/services/channel_metadata_registry.dart';
 import 'package:islamic_app/screens/channels/services/user_interest_service.dart';
 import 'package:islamic_app/screens/channels/services/video_history_service.dart';
 import 'package:islamic_app/screens/channels/services/youtube_service.dart';
@@ -20,20 +19,30 @@ class ChannelsFeedRecommenderService {
   static const String _fastClickKey = 'channels_fast_click_v3';
   static const String _lastInteractionKey = 'channels_last_interaction_v3';
   static const String _lastExposureTimeKey = 'channels_last_exposure_time_v3';
-  static const String _rotationKey = 'channels_feed_rotation_v4';
-  static const String _channelExposureCountKey = 'channels_feed_exposure_count_v1';
 
-  static const int _rotationStep = 13;
   static const int _topFeedCount = 7;
 
-  // ═══════════════════════════════════════════════
-  //  ✅ حد أقصى صارم لكل قناة في الفيد النهائي
-  // ═══════════════════════════════════════════════
-  static const int _absoluteMaxPerChannel = 2;
-  static const int _maxConsecutiveSameChannel = 1; // لا تتابع نفس القناة
+  /// Soft cap per channel across a feed window so one channel never takes over
+  /// while favorite channels can still surface comfortably.
+  static const int _maxPerChannelPersonalized = 3;
+  static const int _maxPerChannelBroad = 2;
+
+  /// 70% personalized / 30% discovery cycle (7 P + 3 D = 10 items).
+  static const List<bool> _interleavePattern = <bool>[
+    true,
+    true,
+    false,
+    true,
+    true,
+    true,
+    false,
+    true,
+    true,
+    false,
+  ];
 
   // ═══════════════════════════════════════════════
-  //  Main Smart Feed Builder
+  //  Main Smart Feed Builder (70% Personalized / 30% Discovery)
   // ═══════════════════════════════════════════════
   static Future<
       ({List<YoutubeVideo> videos, List<YoutubeVideo> shorts, bool showingRecent})
@@ -41,238 +50,241 @@ class ChannelsFeedRecommenderService {
     required List<YoutubeVideo> pool,
     required List<YoutubeVideo> shortsPool,
     required int sessionSeed,
+    String selectedTopic = ChannelMetadataRegistry.topicForYou,
+    Map<String, String> scholarCategories = const {},
+    int maxItems = 80,
+    bool deprioritizeShown = false,
   }) async {
     final random = Random(sessionSeed);
-    bool showingRecent = true;
 
     final history = await _loadHistory();
     final stats = await _loadStats();
-    final channelExposure = await _loadChannelExposureCount();
 
-    // ── إزالة المكررات أولاً ──
-    pool = _removeDuplicates(pool);
-    shortsPool = _removeDuplicates(shortsPool);
+    // ── Deduplicate cleanly ONCE ──
+    final uniquePool = _removeDuplicates(pool)
+        .where((v) => !UserInterestService.isVideoSkipped(v.id))
+        .toList();
+    final uniqueShorts = _removeDuplicates(shortsPool)
+        .where((v) => !UserInterestService.isVideoSkipped(v.id))
+        .toList();
 
-    // ── تصنيف الفيديوهات ──
-    final partial = <YoutubeVideo>[];
-    final recent = <YoutubeVideo>[];
-    final popular = <YoutubeVideo>[];
+    // ── Apply topic filter when a specific topic chip is active ──
+    final isSpecificTopic =
+        selectedTopic.isNotEmpty &&
+        selectedTopic != ChannelMetadataRegistry.topicForYou &&
+        selectedTopic != ChannelMetadataRegistry.topicAll;
 
-    for (final v in pool) {
-      if (VideoHistoryService.isCompleted(v.id)) continue;
+    final topicFilteredPool =
+        isSpecificTopic
+            ? uniquePool
+                .where(
+                  (v) => ChannelMetadataRegistry.matchesTopic(
+                    video: v,
+                    topic: selectedTopic,
+                    scholarCategory: _categoryFor(v, scholarCategories),
+                  ),
+                )
+                .toList()
+            : uniquePool;
 
-      if (VideoHistoryService.isPartiallyWatched(v.id)) {
-        partial.add(v);
-      } else {
-        final days = DateTime.now().difference(v.publishedAt).inDays;
-        if (days <= 30) {
-          recent.add(v);
-        } else {
-          popular.add(v);
-        }
-      }
-    }
+    final topicFilteredShorts =
+        isSpecificTopic
+            ? uniqueShorts
+                .where(
+                  (v) => ChannelMetadataRegistry.matchesTopic(
+                    video: v,
+                    topic: selectedTopic,
+                    scholarCategory: _categoryFor(v, scholarCategories),
+                  ),
+                )
+                .toList()
+            : uniqueShorts;
 
-    partial.sort((a, b) => VideoHistoryService.getProgress(b.id)
-        .compareTo(VideoHistoryService.getProgress(a.id)));
+    // ── Exclude completed videos unless that would empty the feed ──
+    final unwatchedPool =
+        topicFilteredPool
+            .where((v) => !VideoHistoryService.isCompleted(v.id))
+            .toList();
+    final workingPool =
+        unwatchedPool.isNotEmpty ? unwatchedPool : topicFilteredPool;
 
-    recent.sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
+    final showingRecent =
+        workingPool.any(
+          (v) => DateTime.now().difference(v.publishedAt).inDays <= 30,
+        );
 
-    popular.sort((a, b) {
-      final vA = int.tryParse(a.viewCount) ?? 0;
-      final vB = int.tryParse(b.viewCount) ?? 0;
-      return vB.compareTo(vA);
-    });
-
-    // ── بناء القائمة الأولية ──
+    // ── Rank & interleave ──
     List<YoutubeVideo> primaryList;
-
-    if (partial.isNotEmpty) {
-      primaryList = [...partial.take(6), ...recent, ...popular];
-      showingRecent = true;
-    } else if (recent.isNotEmpty) {
-      primaryList = List.from(recent);
-      showingRecent = true;
-    } else if (popular.isNotEmpty) {
-      primaryList = List.from(popular);
-      showingRecent = false;
-    } else {
-      primaryList = List.from(pool);
-      showingRecent = true;
-    }
-
-    // ✅ حد صارم لكل قناة
-    primaryList = _strictLimitPerChannel(
-      primaryList,
-      maxPerChannel: _absoluteMaxPerChannel,
-    );
-
-    if (primaryList.length > 80) {
-      primaryList = primaryList.take(80).toList();
-    }
-
-    // ── Scoring مع عقوبة القنوات المسيطرة ──
-    final scored = primaryList.map((video) {
-      final base = _scoreVideo(video);
-      final penalty = _historyPenalty(video, history);
-      final adaptive = _adaptiveBonus(video, stats);
-      final engagement = _engagementBonus(video);
-      final dominancePenalty = _channelDominancePenalty(video, channelExposure);
-      final boost = random.nextDouble() * 3.0;
-
-      return _Scored(
-        video: video,
-        score: base - penalty + adaptive + engagement - dominancePenalty + boost,
+    if (selectedTopic == ChannelMetadataRegistry.topicAll) {
+      // Broad diverse mix across all scholars (recency + light popularity)
+      primaryList = _buildBroadDiverseFeed(
+        pool: workingPool,
+        maxItems: maxItems,
+        deprioritizeShown: deprioritizeShown,
+        random: random,
       );
-    }).toList();
-
-    scored.sort((a, b) => b.score.compareTo(a.score));
-    primaryList = scored.map((e) => e.video).toList();
-
-    // ── ✅ Diversity Injection: ضمان تنوع القنوات ──
-    primaryList = _ensureChannelDiversity(primaryList);
-
-    // ── Spread + Balance ──
-    primaryList = _spreadChannelsStrict(primaryList);
-
-    primaryList = ChannelFeedRankingService.buildBalancedFeed(
-      videos: primaryList,
-      maxItems: 80,
-    );
-
-    // ── Rotation ──
-    final rotIndex = await _loadRotation();
-
-    if (primaryList.length > 16) {
-      final eliteSize = min(28, primaryList.length);
-      final elite = primaryList.take(eliteSize).toList();
-      final rest = primaryList.skip(eliteSize).toList();
-
-      final start = rotIndex % elite.length;
-      final rotated = [...elite.skip(start), ...elite.take(start)];
-
-      final window = rotated.take(min(16, rotated.length)).toList();
-      final remaining = rotated.skip(window.length).toList();
-
-      window.shuffle(random);
-
-      primaryList = [...window, ...remaining, ...rest];
+    } else {
+      // Personalized 70% / Discovery 30%
+      primaryList = _buildPersonalizedDiscoveryFeed(
+        pool: workingPool,
+        history: history,
+        stats: stats,
+        random: random,
+        maxItems: maxItems,
+        deprioritizeShown: deprioritizeShown,
+      );
     }
 
-    // ── ✅ Anti-Cluster الصارم ──
+    // ── Strictly prevent 2 consecutive videos from the same channel ──
     primaryList = _antiClusterStrict(primaryList);
 
-    // ── ✅ إزالة المكررات النهائية ──
-    primaryList = _removeDuplicates(primaryList);
-
-    // ── ✅ حد نهائي صارم لكل قناة ──
-    primaryList = _strictLimitPerChannel(
-      primaryList,
-      maxPerChannel: _absoluteMaxPerChannel,
-    );
-
-    await _saveRotation(rotIndex + _rotationStep);
-
-    if (primaryList.length > 80) {
-      primaryList = primaryList.take(80).toList();
+    if (primaryList.length > maxItems) {
+      primaryList = primaryList.take(maxItems).toList();
     }
 
-    // ── Shorts ──
-    var finalShorts = _buildSmartShorts(
-      shortsPool: shortsPool,
+    // ── Smart Shorts ──
+    final finalShorts = _buildSmartShorts(
+      shortsPool: topicFilteredShorts,
       history: history,
       stats: stats,
       random: random,
-      rotIndex: rotIndex,
-      channelExposure: channelExposure,
+      broadMode: selectedTopic == ChannelMetadataRegistry.topicAll,
+      deprioritizeShown: deprioritizeShown,
     );
 
-    // ── Save History + Exposure ──
+    // ── Save lightweight history ──
     unawaited(_saveHistory(primaryList));
-    unawaited(_updateChannelExposureCount(primaryList, finalShorts));
 
     return (
-    videos: primaryList,
-    shorts: finalShorts,
-    showingRecent: showingRecent,
+      videos: primaryList,
+      shorts: finalShorts,
+      showingRecent: showingRecent,
     );
   }
 
-  // ═══════════════════════════════════════════════
-  //  ✅ إزالة المكررات
-  // ═══════════════════════════════════════════════
-  static List<YoutubeVideo> _removeDuplicates(List<YoutubeVideo> videos) {
-    final seen = <String>{};
-    final result = <YoutubeVideo>[];
+  /// Broad diverse mix for the `الكل` chip across all scholars.
+  static List<YoutubeVideo> _buildBroadDiverseFeed({
+    required List<YoutubeVideo> pool,
+    required int maxItems,
+    required bool deprioritizeShown,
+    required Random random,
+  }) {
+    final scored =
+        pool
+            .map(
+              (v) => _Scored(
+                video: v,
+                score:
+                    _broadScore(v, deprioritizeShown: deprioritizeShown) +
+                    random.nextDouble() * (deprioritizeShown ? 4.0 : 0.4),
+              ),
+            )
+            .toList()
+          ..sort((a, b) => b.score.compareTo(a.score));
 
-    for (final v in videos) {
-      if (v.id.isNotEmpty && seen.add(v.id)) {
-        result.add(v);
+    final capped = _limitPerChannel(
+      scored.map((e) => e.video).toList(),
+      maxPerChannel: _maxPerChannelBroad,
+    );
+    return capped.take(maxItems).toList();
+  }
+
+  /// Clean 70% personalized / 30% discovery interleaving strategy.
+  /// Favorite channels are REWARDED by affinity score — never penalized.
+  static List<YoutubeVideo> _buildPersonalizedDiscoveryFeed({
+    required List<YoutubeVideo> pool,
+    required _History history,
+    required _Stats stats,
+    required Random random,
+    required int maxItems,
+    required bool deprioritizeShown,
+  }) {
+    final personalized = <_Scored>[];
+    final discovery = <_Scored>[];
+
+    for (final video in pool) {
+      final ch = _channelKey(video);
+      final channelAffinity = UserInterestService.getChannelInterestScore(ch);
+      final videoInterest = UserInterestService.getVideoInterestScore(
+        channelId: video.channelId,
+        channelTitle: video.channelTitle,
+        videoTitle: video.title,
+        description: video.description,
+      );
+      final isPartial = VideoHistoryService.isPartiallyWatched(video.id);
+
+      // Tiny jitter strictly for tie-breaking; slightly wider on rotation if
+      // everything is already shown so repeated launches surface varied order.
+      final tieBreaker = random.nextDouble() * (deprioritizeShown ? 1.5 : 0.4);
+
+      final isPersonalizedCandidate =
+          channelAffinity > 0 || isPartial || videoInterest >= 10.0;
+
+      if (isPersonalizedCandidate) {
+        final score =
+            _personalizedScore(
+              video: video,
+              channelAffinity: channelAffinity,
+              videoInterest: videoInterest,
+              history: history,
+              stats: stats,
+              deprioritizeShown: deprioritizeShown,
+            ) +
+            tieBreaker;
+        personalized.add(_Scored(video: video, score: score));
+      } else {
+        final score =
+            _discoveryScore(
+              video,
+              history,
+              deprioritizeShown: deprioritizeShown,
+            ) +
+            tieBreaker;
+        discovery.add(_Scored(video: video, score: score));
       }
     }
 
-    return result;
-  }
+    personalized.sort((a, b) => b.score.compareTo(a.score));
+    discovery.sort((a, b) => b.score.compareTo(a.score));
 
-  // ═══════════════════════════════════════════════
-  //  ✅ عقوبة القنوات المسيطرة
-  // ═══════════════════════════════════════════════
-  static double _channelDominancePenalty(
-      YoutubeVideo video,
-      Map<String, int> channelExposure,
-      ) {
-    final ch = video.channelId.isNotEmpty ? video.channelId : video.channelTitle;
-    if (ch.isEmpty) return 0;
+    final pQueue = Queue<YoutubeVideo>.from(
+      _limitPerChannel(
+        personalized.map((e) => e.video).toList(),
+        maxPerChannel: _maxPerChannelPersonalized,
+      ),
+    );
+    final dQueue = Queue<YoutubeVideo>.from(
+      _limitPerChannel(
+        discovery.map((e) => e.video).toList(),
+        maxPerChannel: _maxPerChannelBroad,
+      ),
+    );
 
-    final exposure = channelExposure[ch] ?? 0;
+    final interleaved = <YoutubeVideo>[];
+    int patternIdx = 0;
 
-    // كلما ظهرت القناة أكثر، تزيد العقوبة بشكل تصاعدي
-    if (exposure >= 20) return 40;
-    if (exposure >= 15) return 30;
-    if (exposure >= 10) return 20;
-    if (exposure >= 7) return 12;
-    if (exposure >= 5) return 6;
-    if (exposure >= 3) return 3;
-    return 0;
-  }
+    while ((pQueue.isNotEmpty || dQueue.isNotEmpty) &&
+        interleaved.length < maxItems) {
+      final wantPersonalized =
+          _interleavePattern[patternIdx % _interleavePattern.length];
+      patternIdx++;
 
-  // ═══════════════════════════════════════════════
-  //  ✅ ضمان تنوع القنوات
-  // ═══════════════════════════════════════════════
-  static List<YoutubeVideo> _ensureChannelDiversity(List<YoutubeVideo> videos) {
-    if (videos.length <= 6) return videos;
-
-    final channelCounts = <String, int>{};
-    for (final v in videos) {
-      final ch = v.channelId.isNotEmpty ? v.channelId : v.channelTitle;
-      channelCounts[ch] = (channelCounts[ch] ?? 0) + 1;
-    }
-
-    final totalChannels = channelCounts.keys.length;
-    if (totalChannels <= 3) return videos;
-
-    // حساب الحد المثالي لكل قناة
-    final idealMax = max(2, (videos.length / totalChannels).ceil());
-    final effectiveMax = min(idealMax, _absoluteMaxPerChannel);
-
-    final result = <YoutubeVideo>[];
-    final currentCounts = <String, int>{};
-
-    for (final v in videos) {
-      final ch = v.channelId.isNotEmpty ? v.channelId : v.channelTitle;
-      final count = currentCounts[ch] ?? 0;
-
-      if (count < effectiveMax) {
-        result.add(v);
-        currentCounts[ch] = count + 1;
+      if (wantPersonalized && pQueue.isNotEmpty) {
+        interleaved.add(pQueue.removeFirst());
+      } else if (!wantPersonalized && dQueue.isNotEmpty) {
+        interleaved.add(dQueue.removeFirst());
+      } else if (pQueue.isNotEmpty) {
+        interleaved.add(pQueue.removeFirst());
+      } else if (dQueue.isNotEmpty) {
+        interleaved.add(dQueue.removeFirst());
       }
     }
 
-    return result;
+    return interleaved;
   }
 
   // ═══════════════════════════════════════════════
-  //  Fast Feed (للتحديثات السريعة)
+  //  Fast Feed (for instant initial paint)
   // ═══════════════════════════════════════════════
   static Future<
       ({List<YoutubeVideo> videos, List<YoutubeVideo> shorts, bool showingRecent})
@@ -281,60 +293,48 @@ class ChannelsFeedRecommenderService {
     required List<YoutubeVideo> shortsPool,
     required int sessionSeed,
   }) async {
-    final random = Random(sessionSeed);
-
-    pool = _removeDuplicates(pool);
-    shortsPool = _removeDuplicates(shortsPool);
-
-    final unwatched = pool
-        .where((v) => !VideoHistoryService.isCompleted(v.id))
+    final uniquePool = _removeDuplicates(pool)
+        .where((v) => !UserInterestService.isVideoSkipped(v.id))
+        .toList();
+    final uniqueShorts = _removeDuplicates(shortsPool)
+        .where((v) => !UserInterestService.isVideoSkipped(v.id))
         .toList();
 
-    final source = unwatched.isNotEmpty ? unwatched : pool;
-    final limited = _strictLimitPerChannel(
-      source,
-      maxPerChannel: _absoluteMaxPerChannel,
-    );
+    final unwatched =
+        uniquePool
+            .where((v) => !VideoHistoryService.isCompleted(v.id))
+            .toList();
+    final source = unwatched.isNotEmpty ? unwatched : uniquePool;
 
-    final sorted = List<YoutubeVideo>.from(limited)
+    final sorted = List<YoutubeVideo>.from(source)
       ..sort((a, b) => _fastScore(b).compareTo(_fastScore(a)));
 
-    var result = _spreadChannelsStrict(sorted.take(60).toList());
-
-    result = ChannelFeedRankingService.buildBalancedFeed(
-      videos: result,
-      maxItems: 60,
+    var result = _limitPerChannel(
+      sorted,
+      maxPerChannel: _maxPerChannelPersonalized,
     );
+    result = _antiClusterStrict(result.take(60).toList());
 
-    if (result.length > 16) {
-      final start = sessionSeed % result.length;
-      result = [...result.skip(start), ...result.take(start)];
-    }
-
-    result = _antiClusterStrict(result);
-    result = _removeDuplicates(result);
-    result = _strictLimitPerChannel(result, maxPerChannel: _absoluteMaxPerChannel);
-
-    final shortsFiltered = shortsPool
-        .where((v) => !VideoHistoryService.isCompleted(v.id))
-        .toList();
-
-    final shortsLimited = _strictLimitPerChannel(
-      shortsFiltered,
-      maxPerChannel: 2,
-    );
-
-    final shortsSorted = List<YoutubeVideo>.from(shortsLimited)
+    final shortsFiltered =
+        uniqueShorts
+            .where((v) => !VideoHistoryService.isCompleted(v.id))
+            .toList();
+    final shortsSource =
+        shortsFiltered.isNotEmpty ? shortsFiltered : uniqueShorts;
+    final shortsSorted = List<YoutubeVideo>.from(shortsSource)
       ..sort((a, b) => _fastScore(b).compareTo(_fastScore(a)));
 
-    var shorts = _spreadChannelsStrict(shortsSorted.take(24).toList());
-    shorts.shuffle(random);
-    shorts = _removeDuplicates(shorts);
+    final shorts = _antiClusterStrict(
+      _limitPerChannel(
+        shortsSorted,
+        maxPerChannel: 2,
+      ).take(24).toList(),
+    );
 
     return (
-    videos: result.take(60).toList(),
-    shorts: shorts.take(24).toList(),
-    showingRecent: true,
+      videos: result.take(60).toList(),
+      shorts: shorts.take(24).toList(),
+      showingRecent: true,
     );
   }
 
@@ -346,225 +346,252 @@ class ChannelsFeedRecommenderService {
     required _History history,
     required _Stats stats,
     required Random random,
-    required int rotIndex,
-    required Map<String, int> channelExposure,
+    required bool broadMode,
+    required bool deprioritizeShown,
   }) {
-    shortsPool = _removeDuplicates(shortsPool);
-
     final unwatched = VideoHistoryService.filterUnwatched(
       shortsPool,
-          (v) => v.id,
+      (v) => v.id,
     );
-
     final source = unwatched.isNotEmpty ? unwatched : shortsPool;
-    final limited = _strictLimitPerChannel(source, maxPerChannel: 2);
 
-    final scored = List<YoutubeVideo>.from(limited).map((video) {
-      final base = _scoreVideo(video);
-      final penalty = _historyPenalty(video, history) * 0.3;
-      final adaptive = _adaptiveBonus(video, stats);
-      final dominance = _channelDominancePenalty(video, channelExposure) * 0.5;
-      final boost = random.nextDouble() * 3.0;
+    final scored =
+        source.map((video) {
+            final ch = _channelKey(video);
+            final affinity =
+                broadMode ? 0.0 : UserInterestService.getChannelInterestScore(ch);
+            final interest =
+                broadMode
+                    ? 0.0
+                    : UserInterestService.getVideoInterestScore(
+                      channelId: video.channelId,
+                      channelTitle: video.channelTitle,
+                      videoTitle: video.title,
+                      description: video.description,
+                    );
+            final base =
+                broadMode
+                    ? _broadScore(video, deprioritizeShown: deprioritizeShown)
+                    : _personalizedScore(
+                      video: video,
+                      channelAffinity: affinity,
+                      videoInterest: interest,
+                      history: history,
+                      stats: stats,
+                      deprioritizeShown: deprioritizeShown,
+                    );
+            return _Scored(
+              video: video,
+              score: base + random.nextDouble() * (deprioritizeShown ? 1.5 : 0.4),
+            );
+          }).toList()
+          ..sort((a, b) => b.score.compareTo(a.score));
 
-      return _Scored(
-        video: video,
-        score: base - penalty + adaptive - dominance + boost,
-      );
-    }).toList();
-
-    scored.sort((a, b) => b.score.compareTo(a.score));
-    var result = scored.map((e) => e.video).toList();
-
-    if (result.length > 10) {
-      final start = rotIndex % result.length;
-      result = [...result.skip(start), ...result.take(start)];
-
-      final chunk = result.take(min(14, result.length)).toList()
-        ..shuffle(random);
-      final rest = result.skip(chunk.length).toList();
-
-      result = [...chunk, ...rest];
-    }
-
-    result = _spreadChannelsStrict(result);
-    result = _removeDuplicates(result);
-    result = _strictLimitPerChannel(result, maxPerChannel: 2);
-
-    return result.take(30).toList();
+    final limited = _limitPerChannel(
+      scored.map((e) => e.video).toList(),
+      maxPerChannel: 2,
+    );
+    final clustered = _antiClusterStrict(limited);
+    return clustered.take(30).toList();
   }
 
   // ═══════════════════════════════════════════════
-  //  Scoring
+  //  Scoring Helpers
   // ═══════════════════════════════════════════════
-  static double _scoreVideo(YoutubeVideo video) {
-    final completed = VideoHistoryService.isCompleted(video.id);
+  static double _personalizedScore({
+    required YoutubeVideo video,
+    required double channelAffinity,
+    required double videoInterest,
+    required _History history,
+    required _Stats stats,
+    required bool deprioritizeShown,
+  }) {
     final partial = VideoHistoryService.isPartiallyWatched(video.id);
-    final shown = VideoHistoryService.isShown(video.id);
     final progress = VideoHistoryService.getProgress(video.id);
+    final completed = VideoHistoryService.isCompleted(video.id);
+    final shown = VideoHistoryService.isShown(video.id);
 
     final views = int.tryParse(video.viewCount) ?? 0;
     final days = DateTime.now().difference(video.publishedAt).inDays;
 
-    // 1. حداثة الفيديو (0-20)
-    double freshness = days <= 1
-        ? 20
-        : days <= 3 ? 16
-        : days <= 7 ? 12
-        : days <= 14 ? 8
-        : days <= 30 ? 5
-        : days <= 90 ? 2
-        : 0.5;
+    // 1. User channel & topic affinity (primary signal, rewarded!)
+    double score = channelAffinity * 0.9 + videoInterest * 0.6;
 
-    // 2. ✅ اهتمام المستخدم الذكي (0-40)
-    final interestScore = UserInterestService.getVideoInterestScore(
-      channelId: video.channelId,
-      channelTitle: video.channelTitle,
-      videoTitle: video.title,
-      description: video.description,
-    );
-
-    // 3. شعبية (0-10)
-    double popularity = 0;
-    if (views > 0) {
-      popularity = min(log(views + 1) / ln10 * 1.5, 10.0);
+    // 2. Partially watched resume boost
+    if (partial) {
+      score += 22.0;
+    } else if (progress > 0 && progress < 0.9) {
+      score += 10.0;
+    }
+    if (completed) {
+      score -= 40.0;
     }
 
-    // 4. حالة المشاهدة
-    double watchBonus = 0;
-    if (partial) watchBonus = 12;
-    else if (progress > 0 && progress < 0.9) watchBonus = 8;
-    if (completed) watchBonus = -30;
+    // 3. Recency
+    score += _freshnessScore(days);
 
-    // 5. جديد للمستخدم
-    double novelty = shown ? 0 : 8;
+    // 4. Light popularity
+    if (views > 0) {
+      score += min(log(views + 1) / ln10 * 1.5, 8.0);
+    }
 
-    // 6. وقت اليوم
-    double timeBonus = _timeOfDayBonus(video);
+    // 5. Novelty (exact video unseen — strong rotation signal on new sessions)
+    if (!shown) {
+      score += deprioritizeShown ? 26.0 : 6.0;
+    } else if (deprioritizeShown && !partial) {
+      score -= 24.0;
+    }
 
-    // 7. محتوى
-    double contentBonus = _engagementBonus(video);
+    // 6. Adaptive CTR bonus
+    score += _adaptiveBonus(video, stats);
 
-    double score = freshness
-        + interestScore * 0.5  // ✅ الاهتمام الذكي
-        + popularity
-        + watchBonus
-        + novelty
-        + timeBonus
-        + contentBonus;
+    // 7. Soft history penalty ONLY on exact repeated videos (NOT favorite channels)
+    if (history.lastVideos.contains(video.id)) {
+      score -= deprioritizeShown ? 28.0 : 18.0;
+    } else if (history.prevVideos.contains(video.id)) {
+      score -= deprioritizeShown ? 14.0 : 8.0;
+    }
 
+    // 8. Content quality hint
+    score += _engagementBonus(video);
+
+    return score;
+  }
+
+  static double _discoveryScore(
+    YoutubeVideo video,
+    _History history, {
+    required bool deprioritizeShown,
+  }) {
+    final days = DateTime.now().difference(video.publishedAt).inDays;
+    final views = int.tryParse(video.viewCount) ?? 0;
+    final shown = VideoHistoryService.isShown(video.id);
+
+    double score = _freshnessScore(days);
+    if (views > 0) {
+      score += min(log(views + 1) / ln10 * 2.0, 10.0);
+    }
+    if (!shown) {
+      score += deprioritizeShown ? 26.0 : 8.0;
+    } else if (deprioritizeShown) {
+      score -= 24.0;
+    }
+    if (history.lastVideos.contains(video.id)) {
+      score -= deprioritizeShown ? 28.0 : 16.0;
+    }
+    score += _engagementBonus(video);
+    return score;
+  }
+
+  static double _broadScore(
+    YoutubeVideo video, {
+    required bool deprioritizeShown,
+  }) {
+    final days = DateTime.now().difference(video.publishedAt).inDays;
+    final views = int.tryParse(video.viewCount) ?? 0;
+    final partial = VideoHistoryService.isPartiallyWatched(video.id);
+    final shown = VideoHistoryService.isShown(video.id);
+
+    double score = _freshnessScore(days);
+    if (views > 0) {
+      score += min(log(views + 1) / ln10 * 2.2, 11.0);
+    }
+    if (partial) {
+      score += 8.0;
+    }
+    if (!shown) {
+      score += deprioritizeShown ? 24.0 : 4.0;
+    } else if (deprioritizeShown && !partial) {
+      score -= 22.0;
+    }
+    score += _engagementBonus(video);
     return score;
   }
 
   static double _fastScore(YoutubeVideo video) {
     final completed = VideoHistoryService.isCompleted(video.id);
     final partial = VideoHistoryService.isPartiallyWatched(video.id);
-    final progress = VideoHistoryService.getProgress(video.id);
-
+    final ch = _channelKey(video);
+    final channelAffinity = UserInterestService.getChannelInterestScore(ch);
     final views = int.tryParse(video.viewCount) ?? 0;
     final days = DateTime.now().difference(video.publishedAt).inDays;
 
-    double freshness = days <= 1
-        ? 18 : days <= 3 ? 14 : days <= 7 ? 10 : days <= 30 ? 6 : 2;
-
-    // ✅ اهتمام ذكي
-    final interest = UserInterestService.getVideoInterestScore(
-      channelId: video.channelId,
-      channelTitle: video.channelTitle,
-      videoTitle: video.title,
-      description: video.description,
-    );
-
-    double score = freshness + interest * 0.4;
-
-    if (partial) score += 10;
-    if (progress > 0 && progress < 0.9) score += 7;
-    if (completed) score -= 25;
-    if (views > 0) score += min(views.toString().length * 1.0, 8.0);
-
+    double score = _freshnessScore(days) + channelAffinity * 0.7;
+    if (partial) {
+      score += 14.0;
+    }
+    if (completed) {
+      score -= 30.0;
+    }
+    if (views > 0) {
+      score += min(log(views + 1) / ln10 * 1.4, 7.0);
+    }
     return score;
   }
 
-  // ═══════════════════════════════════════════════
-  //  Engagement & Content Bonus
-  // ═══════════════════════════════════════════════
+  static double _freshnessScore(int days) {
+    if (days <= 1) {
+      return 20.0;
+    } else if (days <= 3) {
+      return 16.0;
+    } else if (days <= 7) {
+      return 12.0;
+    } else if (days <= 14) {
+      return 8.0;
+    } else if (days <= 30) {
+      return 5.0;
+    } else if (days <= 90) {
+      return 2.0;
+    }
+    return 0.5;
+  }
+
   static double _engagementBonus(YoutubeVideo video) {
     final title = video.title.toLowerCase();
     final desc = video.description.toLowerCase();
-
     double score = 0;
 
     const keywords = [
-      'تفسير', 'شرح', 'فتوى', 'محاضرة', 'درس', 'موعظة',
-      'رقائق', 'سيرة', 'دعاء', 'ذكر', 'قرآن', 'حديث',
-      'عقيدة', 'توحيد',
+      'تفسير',
+      'شرح',
+      'فتوى',
+      'محاضرة',
+      'درس',
+      'موعظة',
+      'رقائق',
+      'سيرة',
+      'دعاء',
+      'ذكر',
+      'قرآن',
+      'حديث',
+      'عقيدة',
+      'توحيد',
     ];
 
     for (final k in keywords) {
-      if (title.contains(k) || desc.contains(k)) score += 1.2;
+      if (title.contains(k) || desc.contains(k)) {
+        score += 1.0;
+      }
     }
 
-    if (title.contains('سؤال') || title.contains('جواب')) score += 1.5;
-    if (title.contains('مختصر') || title.contains('دقائق')) score += 1.0;
-    if (title.contains('مؤثر') || title.contains('مهم')) score += 1.2;
-
-    return min(score, 8.0); // حد أقصى
-  }
-
-  static double _timeOfDayBonus(YoutubeVideo video) {
-    final hour = DateTime.now().hour;
-    final title = video.title.toLowerCase();
-    final desc = video.description.toLowerCase();
-
-    double score = 0;
-
-    if (hour >= 4 && hour < 10) {
-      if (title.contains('قرآن') || desc.contains('قرآن')) score += 5;
-      if (title.contains('تفسير') || desc.contains('تفسير')) score += 3;
-      if (title.contains('ذكر') || desc.contains('ذكر')) score += 3;
-    } else if (hour >= 10 && hour < 18) {
-      if (title.contains('شرح') || desc.contains('شرح')) score += 3;
-      if (title.contains('درس') || desc.contains('درس')) score += 3;
-      if (title.contains('فتوى') || desc.contains('فتوى')) score += 2;
-    } else {
-      if (title.contains('موعظة') || desc.contains('موعظة')) score += 4;
-      if (title.contains('رقائق') || desc.contains('رقائق')) score += 4;
-      if (title.contains('دعاء') || desc.contains('دعاء')) score += 3;
+    if (title.contains('سؤال') || title.contains('جواب')) {
+      score += 1.2;
+    }
+    if (title.contains('مؤثر') || title.contains('مهم')) {
+      score += 1.0;
     }
 
-    return min(score, 6.0); // حد أقصى
+    return min(score, 6.0);
   }
 
-  // ═══════════════════════════════════════════════
-  //  History Penalty
-  // ═══════════════════════════════════════════════
-  static double _historyPenalty(YoutubeVideo video, _History h) {
-    double penalty = 0;
-
-    final ch = video.channelId.isNotEmpty ? video.channelId : video.channelTitle;
-
-    if (h.lastVideos.contains(video.id)) penalty += 35;
-    else if (h.prevVideos.contains(video.id)) penalty += 16;
-
-    if (ch.isNotEmpty) {
-      if (h.lastChannels.contains(ch)) penalty += 20;
-      else if (h.prevChannels.contains(ch)) penalty += 10;
-    }
-
-    return penalty;
-  }
-
-  // ═══════════════════════════════════════════════
-  //  Adaptive Channel Adjustment
-  // ═══════════════════════════════════════════════
   static double _adaptiveBonus(YoutubeVideo video, _Stats stats) {
-    final ch = video.channelId.isNotEmpty ? video.channelId : video.channelTitle;
+    final ch = _channelKey(video);
     if (ch.isEmpty) return 0;
 
     final exp = stats.exposure[ch] ?? 0;
     final clicks = stats.clicks[ch] ?? 0;
     final fast = stats.fastClicks[ch] ?? 0;
     final lastMs = stats.lastInteraction[ch];
-
     if (exp == 0) return 0;
 
     final ctr = clicks / exp;
@@ -572,26 +599,24 @@ class ChannelsFeedRecommenderService {
     final recency = _recencyMultiplier(lastMs);
 
     double adj = 0;
+    if (ctr >= 0.45) {
+      adj += 10;
+    } else if (ctr >= 0.30) {
+      adj += 6;
+    }
+    if (fastCtr >= 0.30) {
+      adj += 8;
+    } else if (fastCtr >= 0.18) {
+      adj += 4;
+    }
 
-    // ✅ عقوبات أقوى للقنوات ذات CTR منخفض
-    if (exp >= 6 && ctr < 0.10) adj -= 35;
-    else if (exp >= 4 && ctr < 0.18) adj -= 20;
-
-    // ✅ مكافآت محدودة
-    if (ctr >= 0.45) adj += 10;
-    else if (ctr >= 0.30) adj += 6;
-
-    if (fastCtr >= 0.30) adj += 8;
-    else if (fastCtr >= 0.18) adj += 4;
-
-    return min(adj * recency, 15.0); // حد أقصى للمكافأة
+    return min(adj * recency, 14.0);
   }
 
   static double _recencyMultiplier(int? ms) {
     if (ms == null || ms == 0) return 0.65;
-    final days = DateTime.now()
-        .difference(DateTime.fromMillisecondsSinceEpoch(ms))
-        .inDays;
+    final days =
+        DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(ms)).inDays;
     if (days <= 1) return 1.2;
     if (days <= 3) return 1.1;
     if (days <= 7) return 1.0;
@@ -600,166 +625,88 @@ class ChannelsFeedRecommenderService {
     return 0.55;
   }
 
-  static List<YoutubeVideo> _strictLimitPerChannel(
-      List<YoutubeVideo> videos, {
-        int maxPerChannel = 2,
-      }) {
+  // ═══════════════════════════════════════════════
+  //  De-dup, Channel Capping & Strict Anti-Clustering
+  // ═══════════════════════════════════════════════
+  static List<YoutubeVideo> _removeDuplicates(List<YoutubeVideo> videos) {
+    final seen = <String>{};
+    final result = <YoutubeVideo>[];
+
+    for (final v in videos) {
+      if (v.id.isNotEmpty && seen.add(v.id)) {
+        result.add(v);
+      }
+    }
+    return result;
+  }
+
+  static List<YoutubeVideo> _limitPerChannel(
+    List<YoutubeVideo> videos, {
+    required int maxPerChannel,
+  }) {
     final counts = <String, int>{};
     final result = <YoutubeVideo>[];
 
     for (final v in videos) {
-      final ch = v.channelId.isNotEmpty ? v.channelId : v.channelTitle;
-
+      final ch = _channelKey(v);
       if (ch.isEmpty) {
         result.add(v);
         continue;
       }
-
       final count = counts[ch] ?? 0;
       if (count >= maxPerChannel) continue;
-
       counts[ch] = count + 1;
       result.add(v);
     }
-
     return result;
   }
 
-  // ═══════════════════════════════════════════════
-  //  ✅ Spread الصارم - يمنع تتابع نفس القناة
-  // ═══════════════════════════════════════════════
-  static List<YoutubeVideo> _spreadChannelsStrict(List<YoutubeVideo> videos) {
-    if (videos.length <= 2) return videos;
-
-    final result = <YoutubeVideo>[];
-    final remaining = List<YoutubeVideo>.from(videos);
-    final recentCh = Queue<String>();
-
-    while (remaining.isNotEmpty) {
-      int chosen = -1;
-
-      // ابحث عن فيديو من قناة مختلفة عن آخر 3
-      for (int i = 0; i < remaining.length; i++) {
-        final ch = remaining[i].channelId.isNotEmpty
-            ? remaining[i].channelId
-            : remaining[i].channelTitle;
-
-        if (!recentCh.contains(ch)) {
-          chosen = i;
-          break;
-        }
-      }
-
-      // إذا كل القنوات المتبقية موجودة في الأخيرة، خذ الأول
-      chosen = chosen == -1 ? 0 : chosen;
-
-      final picked = remaining.removeAt(chosen);
-      result.add(picked);
-
-      final ch =
-      picked.channelId.isNotEmpty ? picked.channelId : picked.channelTitle;
-      recentCh.addLast(ch);
-
-      // ✅ نافذة أكبر = توزيع أفضل
-      if (recentCh.length > 4) recentCh.removeFirst();
-    }
-
-    return result;
-  }
-
-  // ═══════════════════════════════════════════════
-  //  ✅ Anti-Cluster الصارم
-  // ═══════════════════════════════════════════════
+  /// Guarantees no 2 consecutive videos come from the same channel whenever
+  /// at least one video from another channel remains.
   static List<YoutubeVideo> _antiClusterStrict(List<YoutubeVideo> videos) {
-    if (videos.length < 3) return videos;
+    if (videos.length < 2) return videos;
 
     final result = <YoutubeVideo>[];
     final remaining = List<YoutubeVideo>.from(videos);
-    final recentChannels = Queue<String>();
 
     while (remaining.isNotEmpty) {
-      YoutubeVideo? picked;
+      final prevCh = result.isNotEmpty ? _channelKey(result.last) : '';
+      int pickIndex = 0;
 
-      // ابحث عن فيديو من قناة لم تظهر في آخر 4
-      for (final c in remaining) {
-        final ch = c.channelId.isNotEmpty ? c.channelId : c.channelTitle;
-
-        if (!recentChannels.contains(ch)) {
-          picked = c;
-          break;
+      if (prevCh.isNotEmpty && _channelKey(remaining.first) == prevCh) {
+        final altIndex = remaining.indexWhere((v) => _channelKey(v) != prevCh);
+        if (altIndex != -1) {
+          pickIndex = altIndex;
         }
       }
 
-      picked ??= remaining.first;
-      result.add(picked);
-      remaining.remove(picked);
-
-      final ch =
-      picked.channelId.isNotEmpty ? picked.channelId : picked.channelTitle;
-
-      recentChannels.addLast(ch);
-      // ✅ نافذة 4 بدل 3
-      if (recentChannels.length > 4) {
-        recentChannels.removeFirst();
-      }
+      result.add(remaining.removeAt(pickIndex));
     }
 
     return result;
   }
 
-  // ═══════════════════════════════════════════════
-  //  ✅ تتبع عدد ظهور كل قناة في الفيد
-  // ═══════════════════════════════════════════════
-  static Future<Map<String, int>> _loadChannelExposureCount() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_channelExposureCountKey);
-      if (raw == null || raw.isEmpty) return {};
-      final decoded = Map<String, dynamic>.from(json.decode(raw));
-      return decoded.map((k, v) => MapEntry(k, int.tryParse('$v') ?? 0));
-    } catch (_) {
-      return {};
+  static String _channelKey(YoutubeVideo v) =>
+      v.channelId.isNotEmpty ? v.channelId : v.channelTitle;
+
+  static String _categoryFor(
+    YoutubeVideo v,
+    Map<String, String> scholarCategories,
+  ) {
+    if (scholarCategories.isNotEmpty) {
+      if (v.channelId.isNotEmpty && scholarCategories.containsKey(v.channelId)) {
+        return scholarCategories[v.channelId]!;
+      }
+      if (v.channelTitle.isNotEmpty &&
+          scholarCategories.containsKey(v.channelTitle)) {
+        return scholarCategories[v.channelTitle]!;
+      }
     }
-  }
-
-  static Future<void> _updateChannelExposureCount(
-      List<YoutubeVideo> videos,
-      List<YoutubeVideo> shorts,
-      ) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final counts = await _loadChannelExposureCount();
-
-      for (final v in [...videos.take(20), ...shorts.take(10)]) {
-        final ch = v.channelId.isNotEmpty ? v.channelId : v.channelTitle;
-        if (ch.isEmpty) continue;
-        counts[ch] = (counts[ch] ?? 0) + 1;
-      }
-
-      // ✅ تقليل القيم القديمة تدريجياً (decay)
-      final now = DateTime.now().millisecondsSinceEpoch;
-      final lastDecayKey = 'channel_exposure_last_decay';
-      final lastDecay = prefs.getInt(lastDecayKey) ?? 0;
-
-      if (now - lastDecay > 86400000) { // 24 ساعة
-        for (final key in counts.keys.toList()) {
-          counts[key] = ((counts[key] ?? 0) * 0.7).round();
-          if ((counts[key] ?? 0) <= 0) counts.remove(key);
-        }
-        await prefs.setInt(lastDecayKey, now);
-      }
-
-      // تقليم
-      if (counts.length > 200) {
-        final sorted = counts.entries.toList()
-          ..sort((a, b) => a.value.compareTo(b.value));
-        for (int i = 0; i < counts.length - 200; i++) {
-          counts.remove(sorted[i].key);
-        }
-      }
-
-      await prefs.setString(_channelExposureCountKey, json.encode(counts));
-    } catch (_) {}
+    return ChannelMetadataRegistry.lookup(
+          channelId: v.channelId,
+          channelTitle: v.channelTitle,
+        )?.category ??
+        '';
   }
 
   // ═══════════════════════════════════════════════
@@ -775,7 +722,7 @@ class ChannelsFeedRecommenderService {
     final topIds = <String>[];
 
     for (final v in videos.take(_topFeedCount)) {
-      final ch = v.channelId.isNotEmpty ? v.channelId : v.channelTitle;
+      final ch = _channelKey(v);
       if (ch.isEmpty) continue;
       exposure[ch] = (exposure[ch] ?? 0) + 1;
       topIds.add(v.id);
@@ -790,7 +737,7 @@ class ChannelsFeedRecommenderService {
   }
 
   static Future<void> trackTopFeedClick(YoutubeVideo video) async {
-    final ch = video.channelId.isNotEmpty ? video.channelId : video.channelTitle;
+    final ch = _channelKey(video);
     if (ch.isEmpty) return;
 
     final stats = await _loadStats();
@@ -818,30 +765,18 @@ class ChannelsFeedRecommenderService {
       }
     } catch (_) {}
 
-    await _saveStats(stats.copyWith(
-      clicks: clicks,
-      fastClicks: fastClicks,
-      lastInteraction: lastInteraction,
-    ));
+    await _saveStats(
+      stats.copyWith(
+        clicks: clicks,
+        fastClicks: fastClicks,
+        lastInteraction: lastInteraction,
+      ),
+    );
   }
 
   // ═══════════════════════════════════════════════
   //  Storage Helpers
   // ═══════════════════════════════════════════════
-  static Future<int> _loadRotation() async {
-    try {
-      return (await SharedPreferences.getInstance()).getInt(_rotationKey) ?? 0;
-    } catch (_) {
-      return 0;
-    }
-  }
-
-  static Future<void> _saveRotation(int v) async {
-    try {
-      (await SharedPreferences.getInstance()).setInt(_rotationKey, v);
-    } catch (_) {}
-  }
-
   static Future<_History> _loadHistory() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -860,20 +795,23 @@ class ChannelsFeedRecommenderService {
 
       final top = videos.take(_topFeedCount).toList();
       final ids = top.map((v) => v.id).toList();
-      final channels = top
-          .map((v) => v.channelId.isNotEmpty ? v.channelId : v.channelTitle)
-          .where((e) => e.isNotEmpty)
-          .toSet()
-          .toList();
+      final channels =
+          top
+              .map(_channelKey)
+              .where((e) => e.isNotEmpty)
+              .toSet()
+              .toList();
 
       await prefs.setString(
         _topFeedHistoryKey,
-        json.encode(_History(
-          lastVideos: ids,
-          prevVideos: old.lastVideos,
-          lastChannels: channels,
-          prevChannels: old.lastChannels,
-        ).toJson()),
+        json.encode(
+          _History(
+            lastVideos: ids,
+            prevVideos: old.lastVideos,
+            lastChannels: channels,
+            prevChannels: old.lastChannels,
+          ).toJson(),
+        ),
       );
     } catch (_) {}
   }
@@ -902,26 +840,25 @@ class ChannelsFeedRecommenderService {
   static Future<void> _saveStats(_Stats s) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-
       _trim(s.exposure, s.clicks, s.fastClicks, s.lastInteraction);
 
       await prefs.setString(_exposureKey, json.encode(s.exposure));
       await prefs.setString(_clickKey, json.encode(s.clicks));
       await prefs.setString(_fastClickKey, json.encode(s.fastClicks));
-      await prefs.setString(
-          _lastInteractionKey, json.encode(s.lastInteraction));
+      await prefs.setString(_lastInteractionKey, json.encode(s.lastInteraction));
     } catch (_) {}
   }
 
   static void _trim(
-      Map<String, int> exposure,
-      Map<String, int> clicks,
-      Map<String, int> fastClicks,
-      Map<String, int> lastInteraction,
-      ) {
+    Map<String, int> exposure,
+    Map<String, int> clicks,
+    Map<String, int> fastClicks,
+    Map<String, int> lastInteraction,
+  ) {
     if (exposure.length > 200) {
-      final keys = exposure.keys.toList()
-        ..sort((a, b) => (exposure[a] ?? 0).compareTo(exposure[b] ?? 0));
+      final keys =
+          exposure.keys.toList()
+            ..sort((a, b) => (exposure[a] ?? 0).compareTo(exposure[b] ?? 0));
 
       for (int i = 0; i < exposure.length - 200; i++) {
         final k = keys[i];
@@ -997,13 +934,12 @@ class _Stats {
     Map<String, int>? clicks,
     Map<String, int>? fastClicks,
     Map<String, int>? lastInteraction,
-  }) =>
-      _Stats(
-        exposure: exposure ?? this.exposure,
-        clicks: clicks ?? this.clicks,
-        fastClicks: fastClicks ?? this.fastClicks,
-        lastInteraction: lastInteraction ?? this.lastInteraction,
-      );
+  }) => _Stats(
+    exposure: exposure ?? this.exposure,
+    clicks: clicks ?? this.clicks,
+    fastClicks: fastClicks ?? this.fastClicks,
+    lastInteraction: lastInteraction ?? this.lastInteraction,
+  );
 }
 
 class _Scored {

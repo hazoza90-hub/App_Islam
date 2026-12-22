@@ -132,6 +132,7 @@ class ChannelBackgroundSyncService {
         final latest = await YoutubeService.getChannelLatestBatch(
           channelUrl: request.channelUrl,
           handle: request.handle,
+          channelId: request.channelId,
           maxResults: request.maxResults,
         );
 
@@ -167,6 +168,7 @@ class ChannelBackgroundSyncService {
         final full = await YoutubeService.getAllChannelVideos(
           channelUrl: request.channelUrl,
           handle: request.handle,
+          channelId: request.channelId,
           maxResults: request.maxResults,
         );
 

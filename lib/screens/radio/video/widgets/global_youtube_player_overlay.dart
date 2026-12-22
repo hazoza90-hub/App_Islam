@@ -43,9 +43,9 @@ class GlobalYouTubePlayerOverlay extends StatelessWidget {
           child: child,
         ),
         if (!isHidden)
-          const Positioned.fill(
-            key: ValueKey('yt_overlay_host'),
-            child: _YtOverlayHost(),
+          Positioned.fill(
+            key: const ValueKey('yt_overlay_host'),
+            child: _YtOverlayHost(navigatorKey: navigatorKey),
           ),
       ],
     );
@@ -55,7 +55,9 @@ class GlobalYouTubePlayerOverlay extends StatelessWidget {
 /// يوفر Overlay مستقلاً لطبقة اليوتيوب حتى تعمل Slider و ChoiceChip
 /// بسلاسة فوق MaterialApp.builder بدون الحاجة لـ Navigator.
 class _YtOverlayHost extends StatefulWidget {
-  const _YtOverlayHost();
+  final GlobalKey<NavigatorState> navigatorKey;
+
+  const _YtOverlayHost({required this.navigatorKey});
 
   @override
   State<_YtOverlayHost> createState() => _YtOverlayHostState();
@@ -68,7 +70,7 @@ class _YtOverlayHostState extends State<_YtOverlayHost> {
   void initState() {
     super.initState();
     _entry = OverlayEntry(
-      builder: (_) => const _YouTubeOverlayContent(),
+      builder: (_) => _YouTubeOverlayContent(navigatorKey: widget.navigatorKey),
     );
   }
 
@@ -81,7 +83,9 @@ class _YtOverlayHostState extends State<_YtOverlayHost> {
 }
 
 class _YouTubeOverlayContent extends StatefulWidget {
-  const _YouTubeOverlayContent();
+  final GlobalKey<NavigatorState> navigatorKey;
+
+  const _YouTubeOverlayContent({required this.navigatorKey});
 
   @override
   State<_YouTubeOverlayContent> createState() =>
@@ -444,14 +448,16 @@ class _YouTubeOverlayContentState extends State<_YouTubeOverlayContent> {
                           session.isMinimized
                               ? BorderRadius.circular(14)
                               : BorderRadius.zero,
-                      child: _buildPersistentVideoViewport(
-                        context,
-                        session,
-                        screenW: screenW,
-                        screenH: screenH,
-                        safeTop: safeTop,
-                        safeBottom: safeBottom,
-                        defaultMiniOffset: defaultMiniOffset,
+                      child: RepaintBoundary(
+                        child: _buildPersistentVideoViewport(
+                          context,
+                          session,
+                          screenW: screenW,
+                          screenH: screenH,
+                          safeTop: safeTop,
+                          safeBottom: safeBottom,
+                          defaultMiniOffset: defaultMiniOffset,
+                        ),
                       ),
                     ),
                   ),
@@ -605,7 +611,7 @@ class _YouTubeOverlayContentState extends State<_YouTubeOverlayContent> {
                     ),
                   ),
 
-                if (!session.hasError)
+                if (!session.hasError && !session.isEndedCountdownActive)
                   IgnorePointer(
                     ignoring: !_showControls,
                     child: AnimatedOpacity(
@@ -614,6 +620,11 @@ class _YouTubeOverlayContentState extends State<_YouTubeOverlayContent> {
                       child: _buildVideoControlsOverlay(context, session),
                     ),
                   ),
+
+                if (!session.hasError &&
+                    session.isEndedCountdownActive &&
+                    session.suggestedNextVideo != null)
+                  _buildAutoplayCountdownOverlay(context, session),
 
                 if (session.hasError) _buildErrorOverlay(context, session),
               ],
@@ -854,7 +865,8 @@ class _YouTubeOverlayContentState extends State<_YouTubeOverlayContent> {
 
           // تفاصيل الفيديو وقائمة "المزيد من الفيديوهات"
           Expanded(
-            child: CustomScrollView(
+            child: RepaintBoundary(
+              child: CustomScrollView(
               physics: const BouncingScrollPhysics(
                 parent: AlwaysScrollableScrollPhysics(),
               ),
@@ -883,6 +895,9 @@ class _YouTubeOverlayContentState extends State<_YouTubeOverlayContent> {
                       channelId: session.channelId,
                       channelTitle: session.subtitle,
                       viewCount: session.viewCount,
+                      channelAvatarUrl: session.channelAvatarUrl,
+                      channelSubscribers: session.channelSubscribers,
+                      navigatorKey: widget.navigatorKey,
                       cardBg: cardBg,
                       textColor: textColor,
                       subColor: subColor,
@@ -952,6 +967,7 @@ class _YouTubeOverlayContentState extends State<_YouTubeOverlayContent> {
                     child: SizedBox(height: safeBottom + 24),
                   ),
               ],
+            ),
             ),
           ),
         ],
@@ -1363,6 +1379,157 @@ class _YouTubeOverlayContentState extends State<_YouTubeOverlayContent> {
             ],
           );
             },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAutoplayCountdownOverlay(
+    BuildContext context,
+    YouTubePlayerSession session,
+  ) {
+    final next = session.suggestedNextVideo!;
+    final thumbUrl =
+        next.thumbnail.isNotEmpty
+            ? next.thumbnail
+            : 'https://i.ytimg.com/vi/${next.id}/mqdefault.jpg';
+
+    return Container(
+      color: Colors.black.withValues(alpha: 0.86),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'سيبدأ الفيديو التالي خلال ${session.endedCountdownSeconds} ثانية',
+                style: GoogleFonts.cairo(
+                  color: Colors.white,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w800,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: SizedBox(
+                      width: 112,
+                      height: 63,
+                      child: CachedImageWidget(
+                        imageUrl: thumbUrl,
+                        width: 112,
+                        height: 63,
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          next.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.cairo(
+                            color: Colors.white,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            height: 1.3,
+                          ),
+                        ),
+                        if (next.channelTitle.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            next.channelTitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.cairo(
+                              color: Colors.white70,
+                              fontSize: 11,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value:
+                      ((YouTubePlayerSession.autoplayCountdownStart -
+                                  session.endedCountdownSeconds) /
+                              YouTubePlayerSession.autoplayCountdownStart)
+                          .clamp(0.0, 1.0),
+                  minHeight: 3,
+                  backgroundColor: Colors.white24,
+                  valueColor: AlwaysStoppedAnimation<Color>(
+                    session.primaryColor,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  OutlinedButton(
+                    onPressed: session.cancelAutoplayCountdown,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: Colors.white38),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 8,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                    ),
+                    child: Text(
+                      'إلغاء',
+                      style: GoogleFonts.cairo(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  ElevatedButton.icon(
+                    onPressed: session.playSuggestedNextNow,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      foregroundColor: Colors.black,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 8,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                    ),
+                    icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                    label: Text(
+                      'تشغيل الآن',
+                      style: GoogleFonts.cairo(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
       ),

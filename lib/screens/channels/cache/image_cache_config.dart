@@ -46,8 +46,8 @@ class ImageCacheConfig {
         height: height,
         fit: fit,
         // ✅ حجم كافٍ للجودة دون إهدار الذاكرة
-        memCacheWidth: 640,
-        memCacheHeight: 360,
+        memCacheWidth: 720,
+        memCacheHeight: 405,
         placeholder: placeholder,
         errorWidget: errorWidget,
       );
@@ -57,8 +57,8 @@ class ImageCacheConfig {
         width: width,
         height: height,
         fit: fit,
-        memCacheWidth: 640,
-        memCacheHeight: 360,
+        memCacheWidth: 720,
+        memCacheHeight: 405,
         placeholder: placeholder,
         errorWidget: errorWidget,
       );
@@ -97,7 +97,7 @@ class ImageCacheConfig {
       height: height,
       fit: fit,
       // ✅ حجم أكبر يناسب نسبة 9:16
-      memCacheWidth: 480,
+      memCacheWidth: 360,
       memCacheHeight: 640,
       placeholder: null,
       errorWidget: null,
@@ -123,8 +123,8 @@ class ImageCacheConfig {
         width: size,
         height: size,
         fit: BoxFit.cover,
-        memCacheWidth: (size * 2).toInt(),
-        memCacheHeight: (size * 2).toInt(),
+        memCacheWidth: 120,
+        memCacheHeight: 120,
         placeholder: placeholder ?? _AvatarPlaceholder(size: size),
         errorWidget: errorWidget ?? _AvatarError(size: size),
         fadeIn: true,
@@ -162,8 +162,8 @@ class ImageCacheConfig {
           ? const Duration(milliseconds: 200)
           : Duration.zero,
       fadeOutDuration: Duration.zero,
-      placeholder: (_, __) => placeholder ?? const _PlaceholderBox(),
-      errorWidget: (_, __, ___) => errorWidget ?? const _ErrorBox(),
+      placeholder: (_, _) => placeholder ?? const _PlaceholderBox(),
+      errorWidget: (_, _, _) => errorWidget ?? const _ErrorBox(),
     );
   }
 

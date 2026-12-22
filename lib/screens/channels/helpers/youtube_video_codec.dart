@@ -24,7 +24,7 @@ class YoutubeVideoCodec {
           .clamp(0, VideoType.values.length - 1);
 
       return YoutubeVideo(
-        id: j.length > 0 ? '${j[0] ?? ''}' : '',
+        id: j.isNotEmpty ? '${j[0] ?? ''}' : '',
         title: j.length > 1 ? '${j[1] ?? ''}' : '',
         description: j.length > 2 ? '${j[2] ?? ''}' : '',
         thumbnail: j.length > 3 ? '${j[3] ?? ''}' : '',

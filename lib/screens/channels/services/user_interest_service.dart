@@ -6,15 +6,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// نظام تتبع اهتمامات المستخدم الذكي
 /// يتعلم من سلوك المستخدم ويتكيف مع تغير اهتماماته
 class UserInterestService {
-  static const String _interestsKey = 'user_interests_v2';
   static const String _topicScoresKey = 'user_topic_scores_v2';
   static const String _channelAffinityKey = 'user_channel_affinity_v2';
   static const String _watchPatternsKey = 'user_watch_patterns_v1';
   static const String _lastDecayKey = 'user_interest_last_decay';
+  static const String _skippedIdsKey = 'user_skipped_video_ids_v1';
+  static const int _maxSkippedIds = 300;
 
   static final Map<String, ChannelAffinity> _channelAffinity = {};
   static final Map<String, double> _topicScores = {};
   static final Map<String, WatchPattern> _watchPatterns = {};
+  static final Set<String> _skippedVideoIds = {};
   static bool _initialized = false;
 
   // ═══════════════════════════════════════════════
@@ -81,6 +83,12 @@ class UserInterestService {
           } catch (_) {}
         }
       }
+
+      // تحميل الفيديوهات المتخطاة ("غير مهتم")
+      final skippedList = prefs.getStringList(_skippedIdsKey) ?? const [];
+      _skippedVideoIds
+        ..clear()
+        ..addAll(skippedList);
 
       // Decay يومي
       await _applyDailyDecay(prefs);
@@ -181,8 +189,9 @@ class UserInterestService {
     await _save();
   }
 
-  /// عند تخطي فيديو (سحب سريع)
+  /// عند تخطي فيديو (سحب سريع أو "غير مهتم")
   static Future<void> trackVideoSkip({
+    String videoId = '',
     required String channelId,
     required String channelTitle,
     required String videoTitle,
@@ -190,13 +199,23 @@ class UserInterestService {
   }) async {
     if (!_initialized) await init();
 
-    final ch = channelId.isNotEmpty ? channelId : channelTitle;
-    if (ch.isEmpty) return;
+    if (videoId.isNotEmpty) {
+      _skippedVideoIds.add(videoId);
+      if (_skippedVideoIds.length > _maxSkippedIds) {
+        final excess = _skippedVideoIds.length - _maxSkippedIds;
+        for (final id in _skippedVideoIds.take(excess).toList()) {
+          _skippedVideoIds.remove(id);
+        }
+      }
+    }
 
-    final current = _channelAffinity[ch] ?? ChannelAffinity.empty();
-    _channelAffinity[ch] = current.copyWith(
-      skips: current.skips + 1,
-    );
+    final ch = channelId.isNotEmpty ? channelId : channelTitle;
+    if (ch.isNotEmpty) {
+      final current = _channelAffinity[ch] ?? ChannelAffinity.empty();
+      _channelAffinity[ch] = current.copyWith(
+        skips: current.skips + 1,
+      );
+    }
 
     // تقليل اهتمام المواضيع المتخطاة
     final topics = _extractTopics(videoTitle, description);
@@ -206,6 +225,32 @@ class UserInterestService {
 
     await _save();
   }
+
+  /// التراجع عن تخطي فيديو ("تراجع" من SnackBar)
+  static Future<void> undoVideoSkip({
+    required String videoId,
+    required String channelId,
+    required String channelTitle,
+  }) async {
+    if (!_initialized) await init();
+
+    if (videoId.isNotEmpty) {
+      _skippedVideoIds.remove(videoId);
+    }
+
+    final ch = channelId.isNotEmpty ? channelId : channelTitle;
+    if (ch.isNotEmpty) {
+      final current = _channelAffinity[ch];
+      if (current != null && current.skips > 0) {
+        _channelAffinity[ch] = current.copyWith(skips: current.skips - 1);
+      }
+    }
+
+    await _save();
+  }
+
+  static bool isVideoSkipped(String videoId) =>
+      videoId.isNotEmpty && _skippedVideoIds.contains(videoId);
 
   /// عند ظهور فيديو في الفيد (exposure)
   static Future<void> trackExposure({
@@ -250,10 +295,9 @@ class UserInterestService {
         ? affinity.completedVideos / affinity.clicks
         : 0.0;
 
-    // Skip Rate (سلبي)
-    final skipRate = affinity.exposures > 0
-        ? affinity.skips / affinity.exposures
-        : 0.0;
+    // Skip Rate (سلبي) - يعمل حتى لو لم يُسجل exposure مسبقاً
+    final skipDenom = max(1, affinity.exposures);
+    final skipRate = affinity.skips / skipDenom;
 
     double score = 0;
 
@@ -478,6 +522,9 @@ class UserInterestService {
         patternsData[entry.key] = entry.value.toJson();
       }
       await prefs.setString(_watchPatternsKey, json.encode(patternsData));
+
+      // حفظ الفيديوهات المتخطاة
+      await prefs.setStringList(_skippedIdsKey, _skippedVideoIds.toList());
     } catch (e) {
       debugPrint('❌ UserInterestService save error: $e');
     }
@@ -487,11 +534,25 @@ class UserInterestService {
     _channelAffinity.clear();
     _topicScores.clear();
     _watchPatterns.clear();
+    _skippedVideoIds.clear();
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_channelAffinityKey);
     await prefs.remove(_topicScoresKey);
     await prefs.remove(_watchPatternsKey);
+    await prefs.remove(_skippedIdsKey);
+  }
+
+  static ChannelAffinity? getChannelAffinity(String channelKey) =>
+      _channelAffinity[channelKey];
+
+  @visibleForTesting
+  static void resetForTesting() {
+    _channelAffinity.clear();
+    _topicScores.clear();
+    _watchPatterns.clear();
+    _skippedVideoIds.clear();
+    _initialized = false;
   }
 }
 

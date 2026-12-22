@@ -3,15 +3,16 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:islamic_app/screens/channels/cache/image_cache_config.dart';
+import 'package:islamic_app/screens/channels/features/favorites_manager.dart';
 import 'package:islamic_app/screens/channels/helpers/time_format_helper.dart';
 import 'package:islamic_app/screens/channels/scholar_profile_tiktok_screen.dart';
 import 'package:islamic_app/screens/channels/scholar_profile_youtube_screen.dart';
 import 'package:islamic_app/screens/channels/services/channel_background_sync_service.dart';
+import 'package:islamic_app/screens/channels/services/channel_metadata_registry.dart';
 import 'package:islamic_app/screens/channels/services/channel_usage_service.dart';
 import 'package:islamic_app/screens/channels/services/channels_feed_recommender_service.dart';
 import 'package:islamic_app/screens/channels/services/feed_cache_service.dart';
@@ -20,24 +21,48 @@ import 'package:islamic_app/screens/channels/services/user_interest_service.dart
 import 'package:islamic_app/screens/channels/services/video_history_service.dart';
 import 'package:islamic_app/screens/channels/services/youtube_service.dart';
 import 'package:islamic_app/screens/channels/shorts_player_screen.dart';
-import 'package:islamic_app/screens/channels/video_player_screen.dart';
 import 'package:islamic_app/screens/channels/widgets/channels_theme.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:islamic_app/screens/radio/video/services/youtube_player_session.dart';
 
 class ChannelsScreen extends StatefulWidget {
   final Color? primaryColor;
+  final bool isVisible;
 
-  const ChannelsScreen({super.key, this.primaryColor});
+  /// Threshold after leaving the tab or backgrounding the app before
+  /// returning triggers a smooth local pool rotation (no network wait).
+  static const Duration feedRotationThreshold = Duration(minutes: 2);
+
+  /// Returns `true` when the user stayed away at least [threshold].
+  @visibleForTesting
+  static bool shouldRotateFeedOnReturn({
+    required DateTime? leftAt,
+    required DateTime now,
+    Duration threshold = feedRotationThreshold,
+  }) {
+    if (leftAt == null) return false;
+    return now.difference(leftAt) >= threshold;
+  }
+
+  const ChannelsScreen({
+    super.key,
+    this.primaryColor,
+    this.isVisible = true,
+  });
 
   @override
   State<ChannelsScreen> createState() => _ChannelsScreenState();
 }
 
 class _ChannelsScreenState extends State<ChannelsScreen>
-    with TickerProviderStateMixin {
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    with TickerProviderStateMixin, WidgetsBindingObserver {
+  static const Duration _staleCacheRefreshThreshold = Duration(minutes: 30);
+  static const int _initialFeedBatchSize = 16;
+  static const int _nextFeedBatchSize = 10;
+  static const int _shortsInterval = 4;
+
+  // ─────────────────────────────────────────────────────────────
   // State
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ─────────────────────────────────────────────────────────────
   List<Map<String, dynamic>> _scholars = [];
   List<YoutubeVideo> _allVideos = [];
   List<YoutubeVideo> _shortsVideos = [];
@@ -46,6 +71,13 @@ class _ChannelsScreenState extends State<ChannelsScreen>
   final List<YoutubeVideo> _videoPool = [];
   final List<YoutubeVideo> _shortsPool = [];
   final Set<String> _loadedVideoIds = {};
+  final Set<String> _sessionHiddenVideoIds = {};
+
+  /// Holds newly discovered videos from silent background refresh until
+  /// the user taps "توجد فيديوهات جديدة ↑" (no sudden jump while scrolling!).
+  List<YoutubeVideo> _pendingRefreshVideos = [];
+  List<YoutubeVideo> _pendingRefreshShorts = [];
+  bool _hasNewVideosBanner = false;
 
   bool _loading = true;
   bool _loadingVideos = true;
@@ -54,7 +86,8 @@ class _ChannelsScreenState extends State<ChannelsScreen>
   bool _showingRecent = true;
 
   int _loadAttempts = 0;
-  int _selectedCategory = 0;
+  int _selectedScholarCategory = 0;
+  String _selectedTopic = ChannelMetadataRegistry.topicForYou;
   int _feedSessionSeed = 0;
 
   String _searchQuery = '';
@@ -64,126 +97,143 @@ class _ChannelsScreenState extends State<ChannelsScreen>
 
   bool _screenInitialized = false;
   bool _refreshInProgress = false;
-  bool _suspendProgressiveUpdates = false;
-
-  List<String> _categories = ['الكل'];
-
-  List<Widget> _cachedFeedItems = [];
-  int _cachedFeedVersion = -1;
-
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  // Controllers
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  late TabController _tabController;
-  final TextEditingController _searchController = TextEditingController();
-  final ScrollController _feedScrollController = ScrollController();
-
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  // Performance helpers
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  final ValueNotifier<int> _feedVersion = ValueNotifier<int>(0);
-  Timer? _feedRebuildDebounce;
-  Timer? _searchDebounce;
-
   bool _progressiveRunning = false;
-
-  List<YoutubeVideo> _lastBuiltVideos = [];
-  List<YoutubeVideo> _lastBuiltShorts = [];
-  bool _lastBuiltShowingRecent = true;
-
   bool _prefetchingNextBatch = false;
 
   List<YoutubeVideo> _prefetchedRegularVideos = [];
   List<YoutubeVideo> _prefetchedShortsVideos = [];
 
-  static const int _initialFeedBatchSize = 12;
-  static const int _nextFeedBatchSize = 8;
+  List<String> _scholarCategories = ['الكل'];
+  final Map<String, String> _scholarCategoryMap = {};
+
+  // ─────────────────────────────────────────────────────────────
+  // Controllers
+  // ─────────────────────────────────────────────────────────────
+  late TabController _tabController;
+  final TextEditingController _searchController = TextEditingController();
+  final ScrollController _feedScrollController = ScrollController();
+
+  Timer? _feedRebuildDebounce;
+  Timer? _searchDebounce;
+  DateTime _lastScrollCheck = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime? _lastHiddenAt;
+  bool _isUserScrolling = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
 
     _feedSessionSeed = DateTime.now().millisecondsSinceEpoch;
 
     _tabController = TabController(length: 3, vsync: this)
-      ..addListener(() {
-        if (mounted) setState(() {});
-      });
+      ..addListener(_onTabChanged);
 
-    // âœ… ظ…ط­ط³ظ‘ظ† - Throttle ظ„ظ…ظ†ط¹ ط§ط³طھط¯ط¹ط§ط،ط§طھ ظƒط«ظٹط±ط©
     _feedScrollController.addListener(_onFeedScrollThrottled);
 
-    // âœ… ط¥ظٹظ‚ط§ظپ ط§ظ„طھط­ط¯ظٹط«ط§طھ ط£ط«ظ†ط§ط، ط§ظ„طھظ…ط±ظٹط±
-    _feedScrollController.addListener(() {
-      if (_feedScrollController.position.isScrollingNotifier.value) {
-        _suspendProgressiveUpdates = true;
-      } else {
-        Future.delayed(const Duration(milliseconds: 300), () {
-          _suspendProgressiveUpdates = false;
-        });
-      }
-    });
-
-    _initAndLoad();
+    unawaited(_initAndLoad());
   }
 
-// âœ… Throttle ظ„ظ„ظ€ scroll listener
-  DateTime _lastScrollCheck = DateTime.now();
+  @override
+  void didUpdateWidget(covariant ChannelsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isVisible && !widget.isVisible) {
+      _lastHiddenAt = DateTime.now();
+    } else if (!oldWidget.isVisible && widget.isVisible) {
+      _maybeRotateOnReturn();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.inactive) {
+      _lastHiddenAt ??= DateTime.now();
+    } else if (state == AppLifecycleState.resumed && widget.isVisible) {
+      _maybeRotateOnReturn();
+    }
+  }
+
+  void _maybeRotateOnReturn() {
+    final leftAt = _lastHiddenAt;
+    _lastHiddenAt = null;
+    if (!ChannelsScreen.shouldRotateFeedOnReturn(
+      leftAt: leftAt,
+      now: DateTime.now(),
+    )) {
+      return;
+    }
+    _rotateFeedFromLocalPool();
+  }
+
+  void _rotateFeedFromLocalPool() {
+    if (!mounted || _loadingVideos || _videoPool.isEmpty) return;
+    if (_isSearching || _searchQuery.trim().isNotEmpty) return;
+
+    _feedSessionSeed = DateTime.now().millisecondsSinceEpoch;
+    unawaited(_applyLocalFeedRotation());
+  }
+
+  Future<void> _applyLocalFeedRotation() async {
+    await _rebuildFeedFromPool(reset: true, deprioritizeShown: true);
+    if (!mounted) return;
+    unawaited(
+      VideoHistoryService.markManyAsShown(
+        _allVideos.take(20).map((v) => v.id).toList(),
+      ),
+    );
+    if (_feedScrollController.hasClients &&
+        _feedScrollController.offset > 0) {
+      unawaited(
+        _feedScrollController.animateTo(
+          0,
+          duration: const Duration(milliseconds: 280),
+          curve: Curves.easeOutCubic,
+        ),
+      );
+    }
+  }
+
+  void _onTabChanged() {
+    if (mounted) setState(() {});
+  }
 
   void _onFeedScrollThrottled() {
     final now = DateTime.now();
-    // طھط­ظ‚ظ‚ ظƒظ„ 200ms ظپظ‚ط·
-    if (now.difference(_lastScrollCheck).inMilliseconds < 200) return;
+    if (now.difference(_lastScrollCheck).inMilliseconds < 180) return;
     _lastScrollCheck = now;
+
+    if (!_feedScrollController.hasClients) return;
+    _isUserScrolling = _feedScrollController.position.isScrollingNotifier.value;
     _onFeedScroll();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _tabController.removeListener(_onTabChanged);
     _tabController.dispose();
     _searchController.dispose();
-    _feedScrollController.removeListener(_onFeedScrollThrottled); // âœ…
+    _feedScrollController.removeListener(_onFeedScrollThrottled);
     _feedScrollController.dispose();
     _searchDebounce?.cancel();
     _feedRebuildDebounce?.cancel();
-    _feedVersion.dispose();
     super.dispose();
   }
 
-  bool _hasBuiltInitialFeed = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-  }
-
-  String? _extractProvidedChannelId(Map<String, dynamic> scholar) {
-    final platforms = scholar['platforms'] as List<dynamic>? ?? [];
-    for (final p in platforms) {
-      final pm = Map<String, dynamic>.from(p);
-      if (pm['icon'] == 'youtube') {
-        final id = pm['channelId']?.toString();
-        if (id != null && id.isNotEmpty && id.startsWith('UC')) {
-          return id;
-        }
-      }
-    }
-    return null;
-  }
-
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ─────────────────────────────────────────────────────────────
   // Init / Load
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ─────────────────────────────────────────────────────────────
   Future<void> _initAndLoad() async {
     if (_screenInitialized) return;
     _screenInitialized = true;
 
-    // âœ… طھظ‡ظٹط¦ط© ظ…طھظˆط§ط²ظٹط©
     await Future.wait([
       VideoHistoryService.init(),
       ChannelUsageService.init(),
       ChannelBackgroundSyncService.init(),
-      UserInterestService.init(),  // âœ… ط¬ط¯ظٹط¯
+      UserInterestService.init(),
     ]);
 
     await _loadData();
@@ -193,20 +243,35 @@ class _ChannelsScreenState extends State<ChannelsScreen>
     try {
       final jsonStr = await rootBundle.loadString('assets/json/channels.json');
       final List<dynamic> data = json.decode(jsonStr);
-      final scholars = data.map((e) => Map<String, dynamic>.from(e)).toList();
+      final scholars =
+          data.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+
+      // Populate global instant 0ms lookup registry
+      ChannelMetadataRegistry.loadFromScholars(scholars);
 
       final cats = <String>{'الكل'};
       final tiktoks = <Map<String, dynamic>>[];
+      _scholarCategoryMap.clear();
 
       for (final s in scholars) {
-        if (s['category'] != null) {
-          cats.add(s['category'].toString());
+        final category = s['category']?.toString().trim() ?? '';
+        if (category.isNotEmpty) {
+          cats.add(category);
+        }
+        final name = s['name']?.toString().trim() ?? '';
+        if (name.isNotEmpty && category.isNotEmpty) {
+          _scholarCategoryMap[name] = category;
         }
 
         final platforms = s['platforms'] as List<dynamic>? ?? [];
         for (final p in platforms) {
-          final pm = Map<String, dynamic>.from(p);
-          if (pm['icon'] == 'tiktok') {
+          final pm = Map<String, dynamic>.from(p as Map);
+          if (pm['icon'] == 'youtube') {
+            final cid = pm['channelId']?.toString().trim() ?? '';
+            if (cid.isNotEmpty && category.isNotEmpty) {
+              _scholarCategoryMap[cid] = category;
+            }
+          } else if (pm['icon'] == 'tiktok') {
             tiktoks.add({
               'scholarName': s['name'],
               'scholarImage': s['image'],
@@ -220,25 +285,24 @@ class _ChannelsScreenState extends State<ChannelsScreen>
       if (!mounted) return;
       setState(() {
         _scholars = scholars;
-        _categories = cats.toList();
+        _scholarCategories = cats.toList();
         _tiktokEntries = tiktoks;
         _loading = false;
       });
 
-      Future.microtask(() => _scheduleBackgroundSyncForScholars(scholars));
+      unawaited(_scheduleBackgroundSyncForScholars(scholars));
 
       final cached = await FeedCacheService.loadFeed();
+      final cacheAge = await FeedCacheService.getCacheAge();
 
       if (cached != null &&
           (cached.videos.isNotEmpty || cached.shorts.isNotEmpty)) {
         _videoPool
           ..clear()
           ..addAll(cached.videos);
-
         _shortsPool
           ..clear()
           ..addAll(cached.shorts);
-
         _loadedVideoIds
           ..clear()
           ..addAll({
@@ -248,54 +312,45 @@ class _ChannelsScreenState extends State<ChannelsScreen>
 
         _feedSessionSeed = DateTime.now().millisecondsSinceEpoch;
 
-        if (!mounted) return;
+        // Build personalized feed fast from cache, deprioritizing previously
+        // shown videos so every new app launch surfaces fresh items at 0ms.
+        await _rebuildFeedFromPool(reset: true, deprioritizeShown: true);
 
+        if (!mounted) return;
         setState(() {
           _loadingVideos = false;
           _showingRecent = cached.showingRecent;
         });
 
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          setState(() {
-            _allVideos = List<YoutubeVideo>.from(cached.videos);
-            _shortsVideos = List<YoutubeVideo>.from(cached.shorts);
-          });
-          _notifyFeedChanged();
-        });
-
-        _lastBuiltVideos = List<YoutubeVideo>.from(cached.videos);
-        _lastBuiltShorts = List<YoutubeVideo>.from(cached.shorts);
-        _lastBuiltShowingRecent = cached.showingRecent;
-        _hasBuiltInitialFeed = true;
-        _notifyFeedChanged();
-
-        await ChannelsFeedRecommenderService.trackTopFeedExposure(
-          _allVideos.take(7).toList(),
+        unawaited(
+          ChannelsFeedRecommenderService.trackTopFeedExposure(
+            _allVideos.take(7).toList(),
+          ),
         );
-
-        await VideoHistoryService.markManyAsShown(
-          _allVideos.take(20).map((v) => v.id).toList(),
+        unawaited(
+          VideoHistoryService.markManyAsShown(
+            _allVideos.take(20).map((v) => v.id).toList(),
+          ),
         );
-
-        unawaited(_precacheInitialFeedImages(
-          videos: _allVideos,
-          shorts: _shortsVideos,
-        ));
-
+        unawaited(
+          _precacheInitialFeedImages(
+            videos: _allVideos,
+            shorts: _shortsVideos,
+          ),
+        );
         unawaited(_prefetchNextBatch());
 
-        Future.delayed(const Duration(milliseconds: 2500), () {
-          if (!mounted) return;
-          _refreshFeed();
-        });
+        // Only trigger a silent background refresh if cache is older than 30 min.
+        if (cacheAge == null || cacheAge >= _staleCacheRefreshThreshold) {
+          unawaited(_refreshFeed(silentBackground: true));
+        }
 
         return;
       }
 
       await _fetchAllVideos(scholars);
     } catch (e) {
-      debugPrint('❌ ChannelsScreen load error: $e');
+      debugPrint('ChannelsScreen load error: $e');
       if (!mounted) return;
       setState(() {
         _loading = false;
@@ -310,16 +365,10 @@ class _ChannelsScreenState extends State<ChannelsScreen>
   }) async {
     if (!mounted) return;
 
-    // âœ… ظپظ‚ط· ط£ظˆظ„ 5 ظپظٹط¯ظٹظˆظ‡ط§طھ ظˆ 2 shorts
-    final items = <YoutubeVideo>[
-      ...videos.take(5),
-      ...shorts.take(2),
-    ];
-
+    final items = <YoutubeVideo>[...videos.take(5), ...shorts.take(2)];
     for (final video in items) {
       if (!mounted) return;
       if (video.thumbnail.trim().isEmpty) continue;
-
       try {
         await precacheImage(
           CachedNetworkImageProvider(
@@ -332,373 +381,160 @@ class _ChannelsScreenState extends State<ChannelsScreen>
     }
   }
 
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  // Background sync
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ─────────────────────────────────────────────────────────────
+  // Lightweight Feed Building (no fake isolate!)
+  // ─────────────────────────────────────────────────────────────
+  Future<void> _rebuildFeedFromPool({
+    bool reset = true,
+    String? topicOverride,
+    bool deprioritizeShown = false,
+  }) async {
+    final topic = topicOverride ?? _selectedTopic;
+    final cleanVideos =
+        _videoPool
+            .where((v) => !_sessionHiddenVideoIds.contains(v.id))
+            .toList();
+    final cleanShorts =
+        _shortsPool
+            .where((v) => !_sessionHiddenVideoIds.contains(v.id))
+            .toList();
 
-  void _setDisplayedFeedFromPool({bool reset = false}) {
-    final sourceVideos = List<YoutubeVideo>.from(_videoPool);
-    final sourceShorts = List<YoutubeVideo>.from(_shortsPool);
+    final built = await ChannelsFeedRecommenderService.buildSmartFeed(
+      pool: cleanVideos,
+      shortsPool: cleanShorts,
+      sessionSeed: _feedSessionSeed,
+      selectedTopic: topic,
+      scholarCategories: _scholarCategoryMap,
+      deprioritizeShown: deprioritizeShown,
+    );
 
-    final targetCount = reset
-        ? min(_initialFeedBatchSize, sourceVideos.length)
-        : min(_allVideos.length + _nextFeedBatchSize, sourceVideos.length);
+    if (!mounted) return;
 
-    // âœ… ط¥ط²ط§ظ„ط© ظ…ظƒط±ط±ط§طھ
-    final seenIds = <String>{};
-    var rawVideos = sourceVideos
-        .where((v) => v.id.isNotEmpty && seenIds.add(v.id))
-        .take(targetCount)
-        .toList();
-
-    // âœ… ظپط±ط¶ ط§ظ„طھظ†ظˆط¹ ظˆط§ظ„طھظˆط²ظٹط¹
-    rawVideos = _enforceChannelDiversityInDisplay(rawVideos);
-
-    // âœ… ظ…ظ†ط¹ ط§ظ„طھطھط§ط¨ط¹ ظ…ظ† ظ†ظپط³ ط§ظ„ظ‚ظ†ط§ط©
-    rawVideos = _preventConsecutiveSameChannel(rawVideos);
-
-    // ط´ظˆط±طھط³
-    final seenShortIds = <String>{};
-    final shortsCount = min(12, sourceShorts.length);
-    var rawShorts = sourceShorts
-        .where((v) => v.id.isNotEmpty && seenShortIds.add(v.id))
-        .take(shortsCount)
-        .toList();
-    rawShorts = _preventConsecutiveSameChannel(rawShorts);
+    final targetCount =
+        reset
+            ? min(_initialFeedBatchSize, built.videos.length)
+            : min(
+              _allVideos.length + _nextFeedBatchSize,
+              built.videos.length,
+            );
 
     setState(() {
-      _allVideos = rawVideos;
-      _shortsVideos = rawShorts;
+      _allVideos =
+          built.videos
+              .take(
+                max(
+                  targetCount,
+                  built.videos.isNotEmpty
+                      ? min(built.videos.length, _initialFeedBatchSize)
+                      : 0,
+                ),
+              )
+              .toList();
+      _shortsVideos = built.shorts.take(24).toList();
+      _showingRecent = built.showingRecent;
     });
 
-    _lastBuiltVideos = List<YoutubeVideo>.from(_allVideos);
-    _lastBuiltShorts = List<YoutubeVideo>.from(_shortsVideos);
-    _notifyFeedChanged();
-
-    // طھط³ط¬ظٹظ„ ط§ظ„ط¸ظ‡ظˆط±
-    for (final v in rawVideos.take(10)) {
-      UserInterestService.trackExposure(
-        channelId: v.channelId,
-        channelTitle: v.channelTitle,
+    for (final v in _allVideos.take(10)) {
+      unawaited(
+        UserInterestService.trackExposure(
+          channelId: v.channelId,
+          channelTitle: v.channelTitle,
+        ),
       );
     }
     unawaited(UserInterestService.saveExposures());
   }
 
-// âœ… ظپط±ط¶ ط§ظ„طھظ†ظˆط¹ ظپظٹ ط§ظ„ط¹ط±ط¶
-  List<YoutubeVideo> _enforceChannelDiversityInDisplay(
-      List<YoutubeVideo> videos) {
-    if (videos.length <= 4) return videos;
-
-    // ط­ط³ط§ط¨ ط­ط¯ ظƒظ„ ظ‚ظ†ط§ط© ط¨ظ†ط§ط،ظ‹ ط¹ظ„ظ‰ ط¹ط¯ط¯ ط§ظ„ظ‚ظ†ظˆط§طھ
-    final channelCount =
-        videos.map((v) => v.channelId.isNotEmpty ? v.channelId : v.channelTitle)
-            .toSet()
-            .length;
-
-    final maxPerChannel = max(2, (videos.length / max(1, channelCount)).ceil());
-    final effectiveMax = min(maxPerChannel, 3); // ظ„ط§ طھطھط¬ط§ظˆط² 3 ظ„ط£ظٹ ظ‚ظ†ط§ط©
-
-    final counts = <String, int>{};
-    final result = <YoutubeVideo>[];
-    final deferred = <YoutubeVideo>[];
-
-    for (final v in videos) {
-      final ch = v.channelId.isNotEmpty ? v.channelId : v.channelTitle;
-      final count = counts[ch] ?? 0;
-
-      if (count < effectiveMax) {
-        result.add(v);
-        counts[ch] = count + 1;
-      } else {
-        deferred.add(v);
-      }
-    }
-
-    // ط£ط¶ظپ ط§ظ„ظ…ط¤ط¬ظ„ط© ظپظٹ ظ†ظ‡ط§ظٹط© ط§ظ„ظ‚ط§ط¦ظ…ط©
-    result.addAll(deferred);
-
-    return result;
-  }
-
-  /// âœ… ظٹظ…ظ†ط¹ ط¸ظ‡ظˆط± ظپظٹط¯ظٹظˆظ‡ظٹظ† ظ…طھطھط§ظ„ظٹظٹظ† ظ…ظ† ظ†ظپط³ ط§ظ„ظ‚ظ†ط§ط©
-  List<YoutubeVideo> _preventConsecutiveSameChannel(List<YoutubeVideo> videos) {
-    if (videos.length <= 2) return videos;
-
-    final result = <YoutubeVideo>[videos.first];
-    final skipped = <YoutubeVideo>[];
-
-    for (int i = 1; i < videos.length; i++) {
-      final prevCh = result.last.channelId.isNotEmpty
-          ? result.last.channelId
-          : result.last.channelTitle;
-      final currCh = videos[i].channelId.isNotEmpty
-          ? videos[i].channelId
-          : videos[i].channelTitle;
-
-      if (currCh == prevCh) {
-        skipped.add(videos[i]);
-      } else {
-        // ظ‚ط¨ظ„ ط§ظ„ط¥ط¶ط§ظپط©طŒ ط­ط§ظˆظ„ ط¥ط¯ط®ط§ظ„ ظˆط§ط­ط¯ ظ…ظ† ط§ظ„ظ…طھط®ط·ظٹظ†
-        if (skipped.isNotEmpty) {
-          final insertable = skipped.indexWhere((s) {
-            final sCh = s.channelId.isNotEmpty ? s.channelId : s.channelTitle;
-            return sCh != currCh && sCh != prevCh;
-          });
-
-          if (insertable >= 0) {
-            result.add(skipped.removeAt(insertable));
-          }
-        }
-        result.add(videos[i]);
-      }
-    }
-
-    // ط£ط¶ظپ ط§ظ„ظ…طھط®ط·ظٹظ† ظپظٹ ط§ظ„ظ†ظ‡ط§ظٹط© ظ…ط¹ طھظˆط²ظٹط¹
-    for (final s in skipped) {
-      // ط§ط¨ط­ط« ط¹ظ† ظ…ظƒط§ظ† ظ…ظ†ط§ط³ط¨
-      bool inserted = false;
-      final sCh = s.channelId.isNotEmpty ? s.channelId : s.channelTitle;
-
-      for (int i = 1; i < result.length; i++) {
-        final prevCh = result[i - 1].channelId.isNotEmpty
-            ? result[i - 1].channelId
-            : result[i - 1].channelTitle;
-        final nextCh = result[i].channelId.isNotEmpty
-            ? result[i].channelId
-            : result[i].channelTitle;
-
-        if (sCh != prevCh && sCh != nextCh) {
-          result.insert(i, s);
-          inserted = true;
-          break;
-        }
-      }
-
-      if (!inserted) {
-        result.add(s);
-      }
-    }
-
-    return result;
-  }
-
-  Future<void> _prefetchNextBatch() async {
-    if (_prefetchingNextBatch || !_hasMoreVideos || _scholars.isEmpty) return;
-    _prefetchingNextBatch = true;
-
-    try {
-      final shuffled = List<Map<String, dynamic>>.from(_scholars)
-        ..shuffle(Random());
-
-      shuffled.sort((a, b) {
-        final aChannel = _extractYoutubeChannelIdentity(a);
-        final bChannel = _extractYoutubeChannelIdentity(b);
-        final aScore = ChannelUsageService.getPriorityScore(aChannel.$1);
-        final bScore = ChannelUsageService.getPriorityScore(bChannel.$1);
-        return bScore.compareTo(aScore);
-      });
-
-      final nextRegular = <YoutubeVideo>[];
-      final nextShorts = <YoutubeVideo>[];
-      final usedChannelsThisRound = <String>{};
-      final existingIds = <String>{
-        ..._loadedVideoIds,
-        ..._allVideos.map((v) => v.id),
-      };
-
-      final terms = [
-        '', 'محاضرة', 'درس', 'خطبة', 'تفسير', 'فتوى',
-        'شرح', 'فقه', 'حديث', 'قرآن', 'دعاء', 'موعظة',
-      ];
-
-      final baseIndex = _loadAttempts % terms.length;
-
-      // âœ… طھط­ظ…ظٹظ„ ظ…طھظˆط§ط²ظٹ ط¨ط¯ظپط¹ط§طھ
-      final candidates = <Map<String, dynamic>>[];
-      for (final scholar in shuffled) {
-        final identity = _extractYoutubeChannelIdentity(scholar);
-        if (identity.$1.isEmpty) continue;
-        if (usedChannelsThisRound.contains(identity.$1)) continue;
-        usedChannelsThisRound.add(identity.$1);
-        candidates.add(scholar);
-        if (candidates.length >= 6) break;
-      }
-
-      await Future.wait(candidates.asMap().entries.map((entry) async {
-        final i = entry.key;
-        final scholar = entry.value;
-        final platforms = scholar['platforms'] as List<dynamic>? ?? [];
-
-        for (final p in platforms) {
-          final pm = Map<String, dynamic>.from(p);
-          if (pm['icon'] == 'youtube') {
-            try {
-              final term = terms[(baseIndex + i) % terms.length];
-
-              final vids = term.isEmpty
-                  ? await YoutubeService.getChannelLatestBatch(
-                channelUrl: pm['url'] ?? '',
-                handle: pm['handle'],
-                channelId: pm['channelId']?.toString(),
-                maxResults: 6,
-              )
-                  : await YoutubeService.searchInChannelByUrl(
-                channelUrl: pm['url'] ?? '',
-                handle: pm['handle'],
-                channelId: pm['channelId']?.toString(),
-                query: term,
-                maxResults: 6,
-              );
-
-              int added = 0;
-              for (final v in vids) {
-                if (v.id.isEmpty || v.title.trim().isEmpty) continue;
-                if (existingIds.contains(v.id)) continue;
-                if (nextRegular.any((e) => e.id == v.id) ||
-                    nextShorts.any((e) => e.id == v.id)) continue;
-
-                if (YoutubeService.isLikelyShortVideo(v)) {
-                  nextShorts.add(v);
-                } else {
-                  nextRegular.add(v);
-                }
-
-                added++;
-                if (added >= 2) break;
-              }
-            } catch (_) {}
-            break;
-          }
-        }
-      }));
-
-      // âœ… طھط±طھظٹط¨ ظ…ط¹ طھظ†ظˆظٹط¹
-      nextRegular.sort((a, b) {
-        final aScore = ChannelUsageService.getPriorityScore(
-          a.channelId.isNotEmpty ? a.channelId : a.channelTitle,
-        );
-        final bScore = ChannelUsageService.getPriorityScore(
-          b.channelId.isNotEmpty ? b.channelId : b.channelTitle,
-        );
-
-        final scoreCompare = bScore.compareTo(aScore);
-        if (scoreCompare != 0) return scoreCompare;
-        return b.publishedAt.compareTo(a.publishedAt);
-      });
-
-      // âœ… ط­ط¯ ظ„ظƒظ„ ظ‚ظ†ط§ط©
-      _prefetchedRegularVideos = _limitPerChannel(
-        nextRegular,
-        maxPerChannel: 2,
+  void _onTopicSelected(String topic) {
+    if (_selectedTopic == topic) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _selectedTopic = topic;
+      _hasNewVideosBanner = false;
+    });
+    unawaited(_rebuildFeedFromPool(reset: true, topicOverride: topic));
+    if (_feedScrollController.hasClients) {
+      unawaited(
+        _feedScrollController.animateTo(
+          0,
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
+        ),
       );
-      _prefetchedShortsVideos = _limitPerChannel(
-        nextShorts,
-        maxPerChannel: 2,
-      );
-    } catch (e) {
-      debugPrint('❌ _prefetchNextBatch error: $e');
-    } finally {
-      _prefetchingNextBatch = false;
     }
   }
 
-  Future<void> _consumePrefetchedBatch() async {
-    if (_loadingMore) return;
-
-    // ط¥ط°ط§ ط§ظ„ظ€ pool ظ„ط¯ظٹظ‡ ط§ظ„ظ…ط²ظٹط¯طŒ ط§ط¹ط±ط¶ظ‡ ط£ظˆظ„ط§ظ‹
-    if (_allVideos.length < _videoPool.length) {
-      _setDisplayedFeedFromPool(reset: false);
-      unawaited(_prefetchNextBatch());
+  void _applyPendingNewVideos() {
+    if (_pendingRefreshVideos.isEmpty && _pendingRefreshShorts.isEmpty) {
+      setState(() => _hasNewVideosBanner = false);
       return;
     }
 
-    // ط¥ط°ط§ ظ„ط§ ظٹظˆط¬ط¯ prefetchedطŒ ط­ظ…ظ‘ظ„
-    if (_prefetchedRegularVideos.isEmpty &&
-        _prefetchedShortsVideos.isEmpty) {
-      await _loadMoreVideos();
-      return;
+    final newVids = List<YoutubeVideo>.from(_pendingRefreshVideos);
+    final newShorts = List<YoutubeVideo>.from(_pendingRefreshShorts);
+
+    _pendingRefreshVideos = [];
+    _pendingRefreshShorts = [];
+
+    final existingV = _videoPool.map((e) => e.id).toSet();
+    final existingS = _shortsPool.map((e) => e.id).toSet();
+
+    for (final v in newVids.reversed) {
+      if (existingV.add(v.id)) {
+        _videoPool.insert(0, v);
+        _loadedVideoIds.add(v.id);
+      }
+    }
+    for (final s in newShorts.reversed) {
+      if (existingS.add(s.id)) {
+        _shortsPool.insert(0, s);
+        _loadedVideoIds.add(s.id);
+      }
     }
 
-    setState(() => _loadingMore = true);
+    setState(() {
+      _hasNewVideosBanner = false;
+      _feedSessionSeed = DateTime.now().millisecondsSinceEpoch;
+    });
 
-    try {
-      final newRegular = List<YoutubeVideo>.from(_prefetchedRegularVideos);
-      final newShorts = List<YoutubeVideo>.from(_prefetchedShortsVideos);
-
-      _prefetchedRegularVideos = [];
-      _prefetchedShortsVideos = [];
-
-      // âœ… ط¥ط²ط§ظ„ط© ظ…ظƒط±ط±ط§طھ ظ…ط¹ ط§ظ„ظ…ظˆط¬ظˆط¯
-      final existingIds = {
-        ..._loadedVideoIds,
-        ..._allVideos.map((v) => v.id),
-        ..._videoPool.map((v) => v.id),
-      };
-
-      final filteredRegular = newRegular
-          .where((v) => !existingIds.contains(v.id))
-          .toList();
-      final filteredShorts = newShorts
-          .where((v) => !existingIds.contains(v.id))
-          .toList();
-
-      if (filteredRegular.isEmpty && filteredShorts.isEmpty) {
-        // ظ„ط§ ظٹظˆط¬ط¯ ط¬ط¯ظٹط¯طŒ ط§ط¬ظ„ط¨ ط§ظ„ظ…ط²ظٹط¯
-        setState(() => _loadingMore = false);
-        await _loadMoreVideos();
-        return;
-      }
-
-      // âœ… طھظ†ظˆظٹط¹ ظ‚ط¨ظ„ ط§ظ„ط¥ط¶ط§ظپط© ظ„ظ„ظ€ pool
-      final diversifiedRegular = _diversifyBeforeAdding(
-        existing: _videoPool,
-        newVideos: filteredRegular,
-      );
-
-      for (final v in diversifiedRegular) {
-        _loadedVideoIds.add(v.id);
-        _videoPool.add(v);
-      }
-
-      for (final v in filteredShorts) {
-        _loadedVideoIds.add(v.id);
-        _shortsPool.add(v);
-      }
-
-      if (mounted) {
-        _setDisplayedFeedFromPool(reset: false);
-      }
-
-      unawaited(FeedCacheService.saveFeed(
+    unawaited(_rebuildFeedFromPool(reset: true));
+    unawaited(
+      FeedCacheService.saveFeed(
         videos: _videoPool,
         shorts: _shortsPool,
         showingRecent: _showingRecent,
-      ));
+      ),
+    );
 
-      unawaited(_prefetchNextBatch());
-    } finally {
-      if (mounted) setState(() => _loadingMore = false);
+    if (_feedScrollController.hasClients) {
+      unawaited(
+        _feedScrollController.animateTo(
+          0,
+          duration: const Duration(milliseconds: 350),
+          curve: Curves.easeOutCubic,
+        ),
+      );
     }
   }
 
+  // ─────────────────────────────────────────────────────────────
+  // Background sync & fetching
+  // ─────────────────────────────────────────────────────────────
   Future<void> _scheduleBackgroundSyncForScholars(
-      List<Map<String, dynamic>> scholars,
-      ) async {
+    List<Map<String, dynamic>> scholars,
+  ) async {
     final requests = <ChannelSyncRequest>[];
 
     for (final scholar in scholars) {
       final platforms = scholar['platforms'] as List<dynamic>? ?? [];
       for (final p in platforms) {
-        final pm = Map<String, dynamic>.from(p);
+        final pm = Map<String, dynamic>.from(p as Map);
         if (pm['icon'] == 'youtube') {
-          final url = pm['url']?.toString() ?? '';
+          final url = ChannelMetadataRegistry.extractYoutubePlatformUrl(pm);
           final handle = pm['handle']?.toString();
-
           if (url.isEmpty) break;
 
           final providedChannelId = pm['channelId']?.toString();
-
           final channelId = await YoutubeService.resolveChannelId(
             providedChannelId: providedChannelId,
             channelUrl: url,
@@ -728,177 +564,624 @@ class _ChannelsScreenState extends State<ChannelsScreen>
       requests,
       prioritizeByUsage: true,
     );
+  }
 
-    final archiveRequests = requests.take(2).map((e) {
-      return ChannelSyncRequest(
-        channelId: e.channelId,
-        channelUrl: e.channelUrl,
-        handle: e.handle,
-        priorityKey: e.priorityKey,
-        maxResults: 120,
-        mode: ChannelSyncMode.archive,
-      );
-    }).toList();
+  Future<void> _fetchFirstPaintVideos(List<Map<String, dynamic>> scholars) async {
+    final allVids = <YoutubeVideo>[];
+    final shorts = <YoutubeVideo>[];
+    final seenIds = <String>{};
 
-    await ChannelBackgroundSyncService.enqueueChannels(
-      archiveRequests,
-      prioritizeByUsage: true,
+    final prioritized = List<Map<String, dynamic>>.from(scholars)
+      ..sort((a, b) {
+        final aScore = ChannelUsageService.getPriorityScore(
+          _extractYoutubeChannelIdentity(a).$1,
+        );
+        final bScore = ChannelUsageService.getPriorityScore(
+          _extractYoutubeChannelIdentity(b).$1,
+        );
+        return bScore.compareTo(aScore);
+      });
+
+    final topFew = prioritized.take(4).toList();
+
+    await Future.wait(
+      topFew.map((scholar) async {
+        final platforms = scholar['platforms'] as List<dynamic>? ?? [];
+        for (final p in platforms) {
+          final pm = Map<String, dynamic>.from(p as Map);
+          if (pm['icon'] == 'youtube') {
+            try {
+              final vids = await YoutubeService.getChannelVideos(
+                channelUrl: ChannelMetadataRegistry.extractYoutubePlatformUrl(pm),
+                handle: pm['handle']?.toString(),
+                channelId: pm['channelId']?.toString(),
+                maxResults: 5,
+              );
+
+              for (final v in vids) {
+                if (v.id.isEmpty || v.title.trim().isEmpty) continue;
+                if (seenIds.add(v.id)) {
+                  if (YoutubeService.isLikelyShortVideo(v)) {
+                    shorts.add(v);
+                  } else {
+                    allVids.add(v);
+                  }
+                }
+              }
+            } catch (_) {}
+            break;
+          }
+        }
+      }),
     );
-  }
 
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  // Helpers
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  bool _sameVideoIds(List<YoutubeVideo> a, List<YoutubeVideo> b) {
-    if (identical(a, b)) return true;
-    if (a.length != b.length) return false;
+    if (allVids.isEmpty && shorts.isEmpty) return;
 
-    for (int i = 0; i < a.length; i++) {
-      if (a[i].id != b[i].id) return false;
-    }
-    return true;
-  }
+    allVids.sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
+    shorts.sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
 
-  void _notifyFeedChanged() {
-    // âœ… ط£ط¨ط·ظ„ ط§ظ„ظ€ cache ط¹ظ†ط¯ ط§ظ„طھط؛ظٹظٹط±
-    _cachedFeedVersion = -1;
-    _feedVersion.value++;
-  }
+    _updatePools(
+      videos: _limitPerChannel(allVids, maxPerChannel: 3),
+      shorts: _limitPerChannel(shorts, maxPerChannel: 2),
+      ids: seenIds,
+    );
 
-  void _scheduleRebuildFeed({bool immediate = false}) {
-    if (_refreshInProgress) return;
-
-    _feedRebuildDebounce?.cancel();
-
-    if (_loadingVideos && _allVideos.isEmpty && _shortsVideos.isEmpty) {
-      return;
-    }
-
-    // âœ… طھط£ط®ظٹط± ط£ط·ظˆظ„ ظ„طھط¬ظ†ط¨ ط§ظ„طھط¹ظ„ظٹظ‚ ط£ط«ظ†ط§ط، ط§ظ„طھظ…ط±ظٹط±
-    final delay = immediate
-        ? const Duration(milliseconds: 100)
-        : const Duration(milliseconds: 800);
-
-    _feedRebuildDebounce = Timer(delay, () {
-      if (!mounted) return;
-      // âœ… طھط­ظ‚ظ‚ ط£ظ† ط§ظ„ظ…ط³طھط®ط¯ظ… ظ„ط§ ظٹطھظ…ط±ط±
-      if (_feedScrollController.hasClients &&
-          _feedScrollController.position.isScrollingNotifier.value) {
-        // ط£ط¬ظ‘ظ„ ط¥ط°ط§ ظƒط§ظ† ظٹطھظ…ط±ط±
-        _scheduleRebuildFeed(immediate: false);
-        return;
-      }
-      _applyBuiltFeed();
-    });
-  }
-
-  Future<void> _applyBuiltFeed() async {
-    if (_videoPool.isEmpty && _shortsPool.isEmpty) return;
-
-    // âœ… ط¨ظ†ط§ط، ط§ظ„ظپظٹط¯ ظپظٹ isolate ظ…ظ†ظپطµظ„ ط¨ط¯ظˆظ† طھط¹ظ„ظٹظ‚
-    final feed = await compute(_buildFeedInBackground, {
-      'videos': _videoPool.map((v) => v.id).toList(),
-      'shorts': _shortsPool.map((v) => v.id).toList(),
-    }).then((_) async {
-      return await ChannelsFeedRecommenderService.buildSmartFeed(
-        pool: List.from(_videoPool),
-        shortsPool: List.from(_shortsPool),
-        sessionSeed: _feedSessionSeed,
-      );
-    });
-
-    final newVideos = feed.videos;
-    final newShorts = feed.shorts;
-    final newShowingRecent = feed.showingRecent;
+    final feed = await ChannelsFeedRecommenderService.buildFastFeed(
+      pool: List.from(_videoPool),
+      shortsPool: List.from(_shortsPool),
+      sessionSeed: _feedSessionSeed,
+    );
 
     if (!mounted) return;
+    setState(() {
+      _allVideos = feed.videos;
+      _shortsVideos = feed.shorts;
+      _showingRecent = feed.showingRecent;
+      _loadingVideos = false;
+    });
 
-    final changed =
-        !_sameVideoIds(_lastBuiltVideos, newVideos) ||
-            !_sameVideoIds(_lastBuiltShorts, newShorts) ||
-            _lastBuiltShowingRecent != newShowingRecent;
+    unawaited(
+      _precacheInitialFeedImages(videos: feed.videos, shorts: feed.shorts),
+    );
+    unawaited(_prefetchNextBatch());
+    unawaited(
+      ChannelsFeedRecommenderService.trackTopFeedExposure(
+        feed.videos.take(7).toList(),
+      ),
+    );
+    unawaited(
+      VideoHistoryService.markManyAsShown(
+        feed.videos.take(12).map((v) => v.id).toList(),
+      ),
+    );
+  }
 
-    if (!changed) return;
+  Future<void> _fetchAllVideos(List<Map<String, dynamic>> scholars) async {
+    await _fetchFirstPaintVideos(scholars);
 
-    final similarMainFeed = _isFeedSimilar(_lastBuiltVideos, newVideos);
-    final similarShortsFeed = _isFeedSimilar(
-      _lastBuiltShorts,
-      newShorts,
-      sample: 6,
-      minSame: 4,
+    Future.delayed(const Duration(milliseconds: 600), () async {
+      if (!mounted) return;
+      await _fetchAllVideosProgressive(scholars);
+    });
+  }
+
+  Future<void> _fetchAllVideosProgressive(
+    List<Map<String, dynamic>> scholars,
+  ) async {
+    if (_progressiveRunning) return;
+    _progressiveRunning = true;
+
+    final allVids = List<YoutubeVideo>.from(_videoPool);
+    final shorts = List<YoutubeVideo>.from(_shortsPool);
+    final seenIds = Set<String>.from(_loadedVideoIds);
+
+    try {
+      final shuffled = List<Map<String, dynamic>>.from(scholars)
+        ..shuffle(Random());
+
+      shuffled.sort((a, b) {
+        final aScore = ChannelUsageService.getPriorityScore(
+          _extractYoutubeChannelIdentity(a).$1,
+        );
+        final bScore = ChannelUsageService.getPriorityScore(
+          _extractYoutubeChannelIdentity(b).$1,
+        );
+        return bScore.compareTo(aScore);
+      });
+
+      for (int i = 0; i < shuffled.length; i += 4) {
+        if (!mounted) return;
+        final batch = shuffled.skip(i).take(4).toList();
+
+        await Future.wait(
+          batch.map((s) async {
+            final platforms = s['platforms'] as List<dynamic>? ?? [];
+            for (final p in platforms) {
+              final pm = Map<String, dynamic>.from(p as Map);
+              if (pm['icon'] == 'youtube') {
+                try {
+                  final vids = await YoutubeService.getChannelLatestBatch(
+                    channelUrl: ChannelMetadataRegistry.extractYoutubePlatformUrl(pm),
+                    handle: pm['handle']?.toString(),
+                    channelId: pm['channelId']?.toString(),
+                    maxResults: 10,
+                  );
+
+                  for (final v in vids) {
+                    if (v.id.isEmpty || v.title.trim().isEmpty) continue;
+                    if (seenIds.add(v.id)) {
+                      if (YoutubeService.isLikelyShortVideo(v)) {
+                        shorts.add(v);
+                      } else {
+                        allVids.add(v);
+                      }
+                    } else if (v.duration.trim().isNotEmpty) {
+                      final idx = allVids.indexWhere((e) => e.id == v.id);
+                      if (idx != -1 && allVids[idx].duration.trim().isEmpty) {
+                        allVids[idx] = YoutubeService.mergeVideoMetadataLists(
+                          primary: [allVids[idx]],
+                          secondary: [v],
+                        ).first;
+                      }
+                    }
+                  }
+                } catch (_) {}
+                break;
+              }
+            }
+          }),
+        );
+
+        if (i > 0 && i % 12 == 0) {
+          allVids.sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
+          shorts.sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
+          _updatePools(
+            videos: _limitPerChannel(allVids, maxPerChannel: 3),
+            shorts: _limitPerChannel(shorts, maxPerChannel: 2),
+            ids: seenIds,
+          );
+          if (!_isUserScrolling) {
+            _scheduleRebuildFeed();
+          }
+        }
+
+        await Future.delayed(const Duration(milliseconds: 50));
+      }
+
+      allVids.sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
+      shorts.sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
+      _updatePools(
+        videos: _limitPerChannel(allVids, maxPerChannel: 3),
+        shorts: _limitPerChannel(shorts, maxPerChannel: 2),
+        ids: seenIds,
+      );
+
+      if ((_videoPool.isNotEmpty || _shortsPool.isNotEmpty) && mounted) {
+        await FeedCacheService.saveFeed(
+          videos: _videoPool,
+          shorts: _shortsPool,
+        );
+        await _rebuildFeedFromPool(reset: _allVideos.isEmpty);
+      }
+    } finally {
+      _progressiveRunning = false;
+      if (mounted) {
+        setState(() => _loadingVideos = false);
+      }
+    }
+  }
+
+  void _scheduleRebuildFeed() {
+    if (_refreshInProgress) return;
+    _feedRebuildDebounce?.cancel();
+    _feedRebuildDebounce = Timer(const Duration(milliseconds: 600), () {
+      if (!mounted) return;
+      if (_isUserScrolling) {
+        _scheduleRebuildFeed();
+        return;
+      }
+      unawaited(_rebuildFeedFromPool(reset: _allVideos.isEmpty));
+    });
+  }
+
+  Future<(List<YoutubeVideo>, List<YoutubeVideo>)> _collectVideosFromScholars({
+    required List<Map<String, dynamic>> scholars,
+    int maxPerChannel = 6,
+  }) async {
+    final allVids = <YoutubeVideo>[];
+    final shorts = <YoutubeVideo>[];
+    final seenIds = <String>{};
+
+    await Future.wait(
+      scholars.map((s) async {
+        final platforms = s['platforms'] as List<dynamic>? ?? [];
+        for (final p in platforms) {
+          final pm = Map<String, dynamic>.from(p as Map);
+          if (pm['icon'] == 'youtube') {
+            try {
+              final vids = await YoutubeService.getChannelVideos(
+                channelUrl: ChannelMetadataRegistry.extractYoutubePlatformUrl(pm),
+                handle: pm['handle']?.toString(),
+                channelId: pm['channelId']?.toString(),
+                maxResults: maxPerChannel,
+              );
+              for (final v in vids) {
+                if (v.id.isEmpty || v.title.trim().isEmpty) continue;
+                if (seenIds.add(v.id)) {
+                  if (YoutubeService.isLikelyShortVideo(v)) {
+                    shorts.add(v);
+                  } else {
+                    allVids.add(v);
+                  }
+                }
+              }
+            } catch (_) {}
+            break;
+          }
+        }
+      }),
     );
 
-    if (similarMainFeed &&
-        similarShortsFeed &&
-        _lastBuiltShowingRecent == newShowingRecent) {
+    allVids.sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
+    shorts.sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
+    return (allVids, shorts);
+  }
+
+  Future<void> _refreshFeed({bool silentBackground = false}) async {
+    if (_refreshInProgress || _scholars.isEmpty) return;
+    _refreshInProgress = true;
+
+    try {
+      final sampled = List<Map<String, dynamic>>.from(_scholars)
+        ..shuffle(Random());
+      final selected = sampled.take(5).toList();
+
+      final (fetchedVideos, fetchedShorts) = await _collectVideosFromScholars(
+        scholars: selected,
+        maxPerChannel: 5,
+      );
+
+      if (fetchedVideos.isEmpty && fetchedShorts.isEmpty) return;
+
+      final currentIds = <String>{
+        ..._videoPool.map((e) => e.id),
+        ..._shortsPool.map((e) => e.id),
+      };
+
+      final brandNewVideos =
+          fetchedVideos
+              .where(
+                (v) =>
+                    !currentIds.contains(v.id) &&
+                    !_sessionHiddenVideoIds.contains(v.id),
+              )
+              .toList();
+      final brandNewShorts =
+          fetchedShorts
+              .where(
+                (v) =>
+                    !currentIds.contains(v.id) &&
+                    !_sessionHiddenVideoIds.contains(v.id),
+              )
+              .toList();
+
+      if (!mounted) return;
+
+      if (silentBackground && _allVideos.isNotEmpty) {
+        // NEVER suddenly jump/replace the feed while the user is browsing!
+        if (brandNewVideos.isNotEmpty || brandNewShorts.isNotEmpty) {
+          _pendingRefreshVideos = brandNewVideos;
+          _pendingRefreshShorts = brandNewShorts;
+          setState(() => _hasNewVideosBanner = true);
+        }
+        return;
+      }
+
+      // User explicitly pulled to refresh: merge & rebuild immediately
+      for (final v in brandNewVideos.reversed) {
+        _videoPool.insert(0, v);
+        _loadedVideoIds.add(v.id);
+      }
+      for (final s in brandNewShorts.reversed) {
+        _shortsPool.insert(0, s);
+        _loadedVideoIds.add(s.id);
+      }
+
+      _feedSessionSeed = DateTime.now().millisecondsSinceEpoch;
+      _pendingRefreshVideos = [];
+      _pendingRefreshShorts = [];
+      setState(() => _hasNewVideosBanner = false);
+
+      await _rebuildFeedFromPool(reset: true);
+
+      unawaited(
+        FeedCacheService.saveFeed(
+          videos: _videoPool,
+          shorts: _shortsPool,
+          showingRecent: _showingRecent,
+        ),
+      );
+    } catch (e) {
+      debugPrint('refreshFeed error: $e');
+    } finally {
+      _refreshInProgress = false;
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // Pagination / Prefetch
+  // ─────────────────────────────────────────────────────────────
+  void _onFeedScroll() {
+    if (_tabController.index != 0) return;
+    if (!_feedScrollController.hasClients) return;
+    if (_loadingVideos || _searchQuery.isNotEmpty) return;
+
+    final pos = _feedScrollController.position;
+    final maxScroll = pos.maxScrollExtent;
+    if (maxScroll <= 0) return;
+
+    final ratio = pos.pixels / maxScroll;
+
+    if (!_prefetchingNextBatch &&
+        _prefetchedRegularVideos.isEmpty &&
+        ratio >= 0.50) {
+      unawaited(_prefetchNextBatch());
+    }
+
+    if (!_loadingMore && _hasMoreVideos && ratio >= 0.78) {
+      unawaited(_autoLoadMore());
+    }
+  }
+
+  Future<void> _autoLoadMore() async {
+    if (_loadingMore || !_hasMoreVideos) return;
+
+    if (_prefetchedRegularVideos.isNotEmpty ||
+        _prefetchedShortsVideos.isNotEmpty) {
+      await _consumePrefetchedBatch();
       return;
     }
 
-    _lastBuiltVideos = List<YoutubeVideo>.from(newVideos);
-    _lastBuiltShorts = List<YoutubeVideo>.from(newShorts);
-    _lastBuiltShowingRecent = newShowingRecent;
-    _hasBuiltInitialFeed = true;
-
-    _videoPool
-      ..clear()
-      ..addAll(newVideos);
-
-    _shortsPool
-      ..clear()
-      ..addAll(newShorts);
-
-    // âœ… طھط­ط¯ظٹط« ظپظٹ ط§ظ„ظ€ next frame ظ„طھط¬ظ†ط¨ ط§ظ„طھط¹ظ„ظٹظ‚
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      setState(() {
-        _showingRecent = newShowingRecent;
-      });
-      _setDisplayedFeedFromPool(reset: true);
-    });
-
-    unawaited(ChannelsFeedRecommenderService.trackTopFeedExposure(
-      _allVideos.take(7).toList(),
-    ));
-
-    unawaited(_precacheInitialFeedImages(
-      videos: newVideos.take(5).toList(),
-      shorts: newShorts.take(2).toList(),
-    ));
+    await _loadMoreVideos();
   }
 
-// âœ… ط¯ط§ظ„ط© ظ…ط³ط§ط¹ط¯ط© ظ„ظ„ظ€ compute (ظٹط¬ط¨ ط£ظ† طھظƒظˆظ† top-level)
-  static Map<String, dynamic> _buildFeedInBackground(
-      Map<String, dynamic> _) {
-    return {};
+  Future<void> _prefetchNextBatch() async {
+    if (_prefetchingNextBatch || !_hasMoreVideos || _scholars.isEmpty) return;
+    _prefetchingNextBatch = true;
+
+    try {
+      final selected = _selectDiverseScholars(count: 6);
+      final nextRegular = <YoutubeVideo>[];
+      final nextShorts = <YoutubeVideo>[];
+      final existingIds = <String>{
+        ..._loadedVideoIds,
+        ..._allVideos.map((v) => v.id),
+      };
+
+      final terms = [
+        '',
+        'محاضرة',
+        'درس',
+        'خطبة',
+        'تفسير',
+        'فتوى',
+        'شرح',
+        'فقه',
+        'حديث',
+        'قرآن',
+        'دعاء',
+        'موعظة',
+      ];
+      final baseIndex = _loadAttempts % terms.length;
+
+      await Future.wait(
+        selected.asMap().entries.map((entry) async {
+          final i = entry.key;
+          final scholar = entry.value;
+          final platforms = scholar['platforms'] as List<dynamic>? ?? [];
+          for (final p in platforms) {
+            final pm = Map<String, dynamic>.from(p as Map);
+            if (pm['icon'] == 'youtube') {
+              try {
+                final term = terms[(baseIndex + i) % terms.length];
+                final vids =
+                    term.isEmpty
+                        ? await YoutubeService.getChannelLatestBatch(
+                          channelUrl:
+                              ChannelMetadataRegistry.extractYoutubePlatformUrl(
+                                pm,
+                              ),
+                          handle: pm['handle']?.toString(),
+                          channelId: pm['channelId']?.toString(),
+                          maxResults: 6,
+                        )
+                        : await YoutubeService.searchInChannelByUrl(
+                          channelUrl:
+                              ChannelMetadataRegistry.extractYoutubePlatformUrl(
+                                pm,
+                              ),
+                          handle: pm['handle']?.toString(),
+                          channelId: pm['channelId']?.toString(),
+                          query: term,
+                          maxResults: 6,
+                        );
+                int added = 0;
+                for (final v in vids) {
+                  if (v.id.isEmpty || v.title.trim().isEmpty) continue;
+                  if (existingIds.contains(v.id)) continue;
+                  if (nextRegular.any((e) => e.id == v.id) ||
+                      nextShorts.any((e) => e.id == v.id)) {
+                    continue;
+                  }
+                  if (YoutubeService.isLikelyShortVideo(v)) {
+                    nextShorts.add(v);
+                  } else {
+                    nextRegular.add(v);
+                  }
+                  added++;
+                  if (added >= 2) break;
+                }
+              } catch (_) {}
+              break;
+            }
+          }
+        }),
+      );
+
+      _prefetchedRegularVideos = _limitPerChannel(
+        nextRegular,
+        maxPerChannel: 2,
+      );
+      _prefetchedShortsVideos = _limitPerChannel(
+        nextShorts,
+        maxPerChannel: 2,
+      );
+    } catch (e) {
+      debugPrint('_prefetchNextBatch error: $e');
+    } finally {
+      _prefetchingNextBatch = false;
+    }
+  }
+
+  Future<void> _consumePrefetchedBatch() async {
+    if (_loadingMore) return;
+
+    final newRegular = List<YoutubeVideo>.from(_prefetchedRegularVideos);
+    final newShorts = List<YoutubeVideo>.from(_prefetchedShortsVideos);
+    _prefetchedRegularVideos = [];
+    _prefetchedShortsVideos = [];
+
+    if (newRegular.isEmpty && newShorts.isEmpty) {
+      await _loadMoreVideos();
+      return;
+    }
+
+    setState(() => _loadingMore = true);
+    try {
+      final existingIds = {
+        ..._loadedVideoIds,
+        ..._videoPool.map((v) => v.id),
+      };
+      final filteredReg =
+          newRegular.where((v) => !existingIds.contains(v.id)).toList();
+      final filteredShorts =
+          newShorts.where((v) => !existingIds.contains(v.id)).toList();
+
+      if (filteredReg.isEmpty && filteredShorts.isEmpty) {
+        if (mounted) setState(() => _loadingMore = false);
+        await _loadMoreVideos();
+        return;
+      }
+
+      for (final v in filteredReg) {
+        _loadedVideoIds.add(v.id);
+        _videoPool.add(v);
+      }
+      for (final s in filteredShorts) {
+        _loadedVideoIds.add(s.id);
+        _shortsPool.add(s);
+      }
+
+      await _rebuildFeedFromPool(reset: false);
+      unawaited(
+        FeedCacheService.saveFeed(
+          videos: _videoPool,
+          shorts: _shortsPool,
+          showingRecent: _showingRecent,
+        ),
+      );
+      unawaited(_prefetchNextBatch());
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
+  Future<void> _loadMoreVideos() async {
+    if (_loadingMore || !_hasMoreVideos || !mounted) return;
+    if (_loadAttempts >= 5) {
+      setState(() => _hasMoreVideos = false);
+      return;
+    }
+
+    setState(() => _loadingMore = true);
+    try {
+      final selectedScholars = _selectDiverseScholars(count: 6);
+      final (rawVideos, rawShorts) = await _collectVideosFromScholars(
+        scholars: selectedScholars,
+        maxPerChannel: 6,
+      );
+
+      final existingIds = <String>{
+        ..._loadedVideoIds,
+        ..._videoPool.map((v) => v.id),
+      };
+      final newRegular =
+          rawVideos.where((v) => !existingIds.contains(v.id)).toList();
+      final newShorts =
+          rawShorts.where((v) => !existingIds.contains(v.id)).toList();
+
+      if (newRegular.isEmpty && newShorts.isEmpty) {
+        _loadAttempts++;
+        if (_loadAttempts >= 5 && mounted) {
+          setState(() => _hasMoreVideos = false);
+        }
+        return;
+      }
+
+      _loadAttempts = 0;
+      for (final v in _limitPerChannel(newRegular, maxPerChannel: 2)) {
+        _loadedVideoIds.add(v.id);
+        _videoPool.add(v);
+      }
+      for (final s in _limitPerChannel(newShorts, maxPerChannel: 2)) {
+        _loadedVideoIds.add(s.id);
+        _shortsPool.add(s);
+      }
+
+      await _rebuildFeedFromPool(reset: false);
+      unawaited(
+        FeedCacheService.saveFeed(
+          videos: _videoPool,
+          shorts: _shortsPool,
+          showingRecent: _showingRecent,
+        ),
+      );
+    } catch (e) {
+      debugPrint('_loadMoreVideos error: $e');
+      _loadAttempts++;
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
+  List<Map<String, dynamic>> _selectDiverseScholars({required int count}) {
+    if (_scholars.isEmpty) return [];
+    final shuffled = List<Map<String, dynamic>>.from(_scholars)
+      ..shuffle(Random());
+    return shuffled.take(count).toList();
   }
 
   List<YoutubeVideo> _limitPerChannel(
-      List<YoutubeVideo> videos, {
-        int maxPerChannel = 2, // âœ… ظƒط§ظ† 3 â†’ 2
-      }) {
+    List<YoutubeVideo> videos, {
+    int maxPerChannel = 3,
+  }) {
     final counts = <String, int>{};
     final seen = <String>{};
     final result = <YoutubeVideo>[];
 
     for (final video in videos) {
-      // âœ… ط¥ط²ط§ظ„ط© ط§ظ„ظ…ظƒط±ط±ط§طھ
-      if (!seen.add(video.id)) continue;
-
+      if (video.id.isEmpty || !seen.add(video.id)) continue;
       final channelKey =
-      video.channelId.isNotEmpty ? video.channelId : video.channelTitle;
-
+          video.channelId.isNotEmpty ? video.channelId : video.channelTitle;
       if (channelKey.isEmpty) {
         result.add(video);
         continue;
       }
-
       final current = counts[channelKey] ?? 0;
       if (current >= maxPerChannel) continue;
-
       counts[channelKey] = current + 1;
       result.add(video);
     }
-
     return result;
   }
 
@@ -910,847 +1193,49 @@ class _ChannelsScreenState extends State<ChannelsScreen>
     _videoPool
       ..clear()
       ..addAll(videos);
-
     _shortsPool
       ..clear()
       ..addAll(shorts);
-
     _loadedVideoIds
       ..clear()
       ..addAll(ids);
   }
 
-  (String, String?) _extractYoutubeChannelIdentity(Map<String, dynamic> scholar) {
+  (String, String?) _extractYoutubeChannelIdentity(
+    Map<String, dynamic> scholar,
+  ) {
     final platforms = scholar['platforms'] as List<dynamic>? ?? [];
     for (final p in platforms) {
-      final pm = Map<String, dynamic>.from(p);
+      final pm = Map<String, dynamic>.from(p as Map);
       if (pm['icon'] == 'youtube') {
-        final key = (pm['url']?.toString().isNotEmpty == true)
-            ? pm['url'].toString()
-            : (pm['handle']?.toString() ?? scholar['name']?.toString() ?? '');
+        final cid = pm['channelId']?.toString() ?? '';
+        final resolvedUrl = ChannelMetadataRegistry.extractYoutubePlatformUrl(pm);
+        final key =
+            cid.isNotEmpty
+                ? cid
+                : (resolvedUrl.isNotEmpty
+                    ? resolvedUrl
+                    : (pm['handle']?.toString() ??
+                        scholar['name']?.toString() ??
+                        ''));
         return (key, pm['handle']?.toString());
       }
     }
     return (scholar['name']?.toString() ?? '', null);
   }
 
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  // Fetch: first paint / progressive / background
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  Future<void> _fetchFirstPaintVideos(List<Map<String, dynamic>> scholars) async {
-    final allVids = <YoutubeVideo>[];
-    final shorts = <YoutubeVideo>[];
-    final seenIds = <String>{};
-
-    // âœ… طھط±طھظٹط¨ ط­ط³ط¨ Usage Score
-    final prioritized = List<Map<String, dynamic>>.from(scholars)
-      ..sort((a, b) {
-        final aChannel = _extractYoutubeChannelIdentity(a);
-        final bChannel = _extractYoutubeChannelIdentity(b);
-        final aScore = ChannelUsageService.getPriorityScore(aChannel.$1);
-        final bScore = ChannelUsageService.getPriorityScore(bChannel.$1);
-        return bScore.compareTo(aScore);
-      });
-
-    // âœ… ط£ط®ط° ط£ط¹ظ„ظ‰ 3 ظ‚ظ†ظˆط§طھ ظپظ‚ط· ظ„ظ„ط³ط±ط¹ط© ط§ظ„ظ‚طµظˆظ‰
-    final topFew = prioritized.take(3).toList();
-
-    // âœ… طھط­ظ…ظٹظ„ ظ…طھظˆط§ط²ظٹ ط¨ط¯ظ„ طھط³ظ„ط³ظ„ظٹ
-    await Future.wait(topFew.map((scholar) async {
-      final platforms = scholar['platforms'] as List<dynamic>? ?? [];
-      for (final p in platforms) {
-        final pm = Map<String, dynamic>.from(p);
-        if (pm['icon'] == 'youtube') {
-          try {
-            final vids = await YoutubeService.getChannelVideos(
-              channelUrl: pm['url'] ?? '',
-              handle: pm['handle'],
-              channelId: pm['channelId']?.toString(),
-              maxResults: 4,
-            );
-
-            for (final v in vids) {
-              if (v.id.isEmpty || v.title.trim().isEmpty) continue;
-              if (seenIds.add(v.id)) {
-                if (YoutubeService.isLikelyShortVideo(v)) {
-                  shorts.add(v);
-                } else {
-                  allVids.add(v);
-                }
-              }
-            }
-          } catch (_) {}
-          break;
-        }
-      }
-    }));
-
-    if (allVids.isEmpty && shorts.isEmpty) return;
-
-    allVids.sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
-    shorts.sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
-
-    // âœ… ط­ط¯ 2 ظپظٹط¯ظٹظˆ ظ„ظƒظ„ ظ‚ظ†ط§ط©
-    final limitedRegular = _limitPerChannel(allVids, maxPerChannel: 2);
-    final limitedShorts = _limitPerChannel(shorts, maxPerChannel: 2);
-
-    _updatePools(videos: limitedRegular, shorts: limitedShorts, ids: seenIds);
-
-    // âœ… ط§ط³طھط®ط¯ظ… buildFastFeed ط¨ط¯ظ„ buildSmartFeed ظ„ظ„ط³ط±ط¹ط©
-    final feed = await ChannelsFeedRecommenderService.buildFastFeed(
-      pool: List.from(_videoPool),
-      shortsPool: List.from(_shortsPool),
-      sessionSeed: _feedSessionSeed,
-    );
-
-    if (!mounted) return;
-
-    _lastBuiltVideos = List<YoutubeVideo>.from(feed.videos);
-    _lastBuiltShorts = List<YoutubeVideo>.from(feed.shorts);
-    _lastBuiltShowingRecent = feed.showingRecent;
-
-    setState(() {
-      _allVideos = feed.videos;
-      _shortsVideos = feed.shorts;
-      _showingRecent = feed.showingRecent;
-      _loadingVideos = false;
-    });
-
-    _notifyFeedChanged();
-
-    // âœ… precache ظپظٹ ط§ظ„ط®ظ„ظپظٹط©
-    unawaited(_precacheInitialFeedImages(
-      videos: feed.videos,
-      shorts: feed.shorts,
-    ));
-
-    unawaited(_prefetchNextBatch());
-
-    // âœ… Track
-    unawaited(ChannelsFeedRecommenderService.trackTopFeedExposure(
-      feed.videos.take(7).toList(),
-    ));
-
-    unawaited(VideoHistoryService.markManyAsShown(
-      feed.videos.take(12).map((v) => v.id).toList(),
-    ));
-  }
-
-  Future<void> _fetchAllVideos(List<Map<String, dynamic>> scholars) async {
-    await _fetchFirstPaintVideos(scholars);
-
-    Future.delayed(const Duration(milliseconds: 700), () async {
-      if (!mounted) return;
-      await _fetchAllVideosProgressive(scholars);
-    });
-  }
-
-  Future<void> _fetchAllVideosProgressive(
-      List<Map<String, dynamic>> scholars,
-      ) async {
-    if (_progressiveRunning) return;
-    _progressiveRunning = true;
-
-    final initialPoolCount = _videoPool.length + _shortsPool.length;
-
-    final allVids = List<YoutubeVideo>.from(_videoPool);
-    final shorts = List<YoutubeVideo>.from(_shortsPool);
-    final seenIds = Set<String>.from(_loadedVideoIds);
-
-    try {
-      final shuffled = List<Map<String, dynamic>>.from(scholars)
-        ..shuffle(Random());
-
-      shuffled.sort((a, b) {
-        final aChannel = _extractYoutubeChannelIdentity(a);
-        final bChannel = _extractYoutubeChannelIdentity(b);
-        final aScore = ChannelUsageService.getPriorityScore(aChannel.$1);
-        final bScore = ChannelUsageService.getPriorityScore(bChannel.$1);
-        return bScore.compareTo(aScore);
-      });
-
-      // âœ… ط¯ظپط¹ط§طھ ط£ظƒط¨ط± = ط·ظ„ط¨ط§طھ ط´ط¨ظƒط© ط£ظ‚ظ„
-      for (int i = 0; i < shuffled.length; i += 4) {
-        final batch = shuffled.skip(i).take(4).toList();
-
-        await Future.wait(batch.map((s) async {
-          final platforms = s['platforms'] as List<dynamic>? ?? [];
-          for (final p in platforms) {
-            final pm = Map<String, dynamic>.from(p);
-            if (pm['icon'] == 'youtube') {
-              try {
-                final vids = await YoutubeService.getChannelLatestBatch(
-                  channelUrl: pm['url'] ?? '',
-                  handle: pm['handle'],
-                  channelId: pm['channelId']?.toString(),
-                  maxResults: 10, // âœ… ظƒط§ظ† 15 â†’ 10
-                );
-
-                for (final v in vids) {
-                  if (v.id.isEmpty || v.title.trim().isEmpty) continue;
-                  if (seenIds.add(v.id)) {
-                    if (YoutubeService.isLikelyShortVideo(v)) {
-                      shorts.add(v);
-                    } else {
-                      allVids.add(v);
-                    }
-                  }
-                }
-              } catch (_) {}
-              break;
-            }
-          }
-        }));
-
-        // âœ… طھط±طھظٹط¨ ظˆطھط­ط¯ظٹط« ظƒظ„ 12 ظ‚ظ†ط§ط© ط¨ط¯ظ„ 9
-        if (i > 0 && i % 12 == 0) {
-          allVids.sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
-          shorts.sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
-
-          final limitedRegular = _limitPerChannel(allVids, maxPerChannel: 2);
-          final limitedShorts = _limitPerChannel(shorts, maxPerChannel: 2);
-
-          _updatePools(
-            videos: limitedRegular,
-            shorts: limitedShorts,
-            ids: seenIds,
-          );
-
-          // âœ… ظ„ط§ طھط­ط¯ظ‘ط« ط¥ط°ط§ ط§ظ„ظ…ط³طھط®ط¯ظ… ظٹطھظ…ط±ط±
-          if (i > 0 && i % 12 == 0 && !_suspendProgressiveUpdates) {
-            _scheduleRebuildFeed();
-          }
-
-        }
-
-        // âœ… طھط£ط®ظٹط± ط£ظ‚ظ„
-        await Future.delayed(const Duration(milliseconds: 50));
-      }
-
-      allVids.sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
-      shorts.sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
-
-      final limitedRegular = _limitPerChannel(allVids, maxPerChannel: 2);
-      final limitedShorts = _limitPerChannel(shorts, maxPerChannel: 2);
-
-      _updatePools(
-        videos: limitedRegular,
-        shorts: limitedShorts,
-        ids: seenIds,
-      );
-
-      if ((_videoPool.isNotEmpty || _shortsPool.isNotEmpty) && mounted) {
-        await FeedCacheService.saveFeed(
-          videos: _videoPool,
-          shorts: _shortsPool,
-        );
-      }
-
-      final finalPoolCount = _videoPool.length + _shortsPool.length;
-      if (finalPoolCount - initialPoolCount >= 4) {
-        await _applyBuiltFeed();
-      }
-    } finally {
-      _progressiveRunning = false;
-      if (mounted) {
-        setState(() {
-          _loadingVideos = false;
-        });
-      }
-    }
-  }
-
-  Future<void> _fetchAllVideosBackground(
-      List<Map<String, dynamic>> scholars,
-      ) async {
-    try {
-      final oldCount = _videoPool.length + _shortsPool.length;
-
-      final result = await _collectVideosFromScholars(
-        scholars: scholars,
-        maxPerChannel: 15,
-      );
-
-      if (result.$1.isEmpty && result.$2.isEmpty) return;
-
-      await FeedCacheService.saveFeed(
-        videos: result.$1,
-        shorts: result.$2,
-      );
-
-      final limitedRegular = _limitPerChannel(result.$1, maxPerChannel: 3);
-      final limitedShorts = _limitPerChannel(result.$2, maxPerChannel: 3);
-
-      _updatePools(
-        videos: limitedRegular,
-        shorts: limitedShorts,
-        ids: result.$3,
-      );
-
-      final newCount = _videoPool.length + _shortsPool.length;
-
-      final oldTopIds = _allVideos.take(8).map((e) => e.id).toSet();
-      final newTopIds = limitedRegular.take(8).map((e) => e.id).toSet();
-
-      bool topChanged = false;
-      for (final id in newTopIds) {
-        if (!oldTopIds.contains(id)) {
-          topChanged = true;
-          break;
-        }
-      }
-
-      if ((newCount - oldCount >= 6) || topChanged) {
-        final fastFeed = await ChannelsFeedRecommenderService.buildFastFeed(
-          pool: List.from(_videoPool),
-          shortsPool: List.from(_shortsPool),
-          sessionSeed: DateTime.now().millisecondsSinceEpoch,
-        );
-
-        if (!mounted) return;
-
-        final similarMainFeed = _isFeedSimilar(_allVideos, fastFeed.videos);
-        final similarShortsFeed = _isFeedSimilar(
-          _shortsVideos,
-          fastFeed.shorts,
-          sample: 6,
-          minSame: 4,
-        );
-
-        if (!(similarMainFeed &&
-            similarShortsFeed &&
-            _showingRecent == fastFeed.showingRecent)) {
-          setState(() {
-            _allVideos = fastFeed.videos;
-            _shortsVideos = fastFeed.shorts;
-            _showingRecent = fastFeed.showingRecent;
-          });
-
-          _lastBuiltVideos = List<YoutubeVideo>.from(fastFeed.videos);
-          _lastBuiltShorts = List<YoutubeVideo>.from(fastFeed.shorts);
-          _lastBuiltShowingRecent = fastFeed.showingRecent;
-          _notifyFeedChanged();
-        }
-      }
-    } catch (e) {
-      debugPrint('❌ Background fetch error: $e');
-    }
-  }
-
-  Future<(List<YoutubeVideo>, List<YoutubeVideo>, Set<String>)>
-  _collectVideosFromScholars({
-    required List<Map<String, dynamic>> scholars,
-    int maxPerChannel = 8,
-  }) async {
-    final allVids = <YoutubeVideo>[];
-    final shorts = <YoutubeVideo>[];
-    final seenIds = <String>{};
-
-    final shuffled = List<Map<String, dynamic>>.from(scholars)..shuffle(Random());
-
-    shuffled.sort((a, b) {
-      final aChannel = _extractYoutubeChannelIdentity(a);
-      final bChannel = _extractYoutubeChannelIdentity(b);
-
-      final aScore = ChannelUsageService.getPriorityScore(aChannel.$1);
-      final bScore = ChannelUsageService.getPriorityScore(bChannel.$1);
-
-      return bScore.compareTo(aScore);
-    });
-
-    for (final s in shuffled.take(3)) {
-      final platforms = s['platforms'] as List<dynamic>? ?? [];
-      for (final p in platforms) {
-        final pm = Map<String, dynamic>.from(p);
-        if (pm['icon'] == 'youtube') {
-          try {
-            final vids = await YoutubeService.getChannelVideos(
-              channelUrl: pm['url'] ?? '',
-              handle: pm['handle'],
-              channelId: pm['channelId']?.toString(),
-              maxResults: maxPerChannel,
-            );
-
-            for (final v in vids) {
-              if (v.id.isEmpty || v.title.trim().isEmpty) continue;
-
-              if (seenIds.add(v.id)) {
-                if (YoutubeService.isLikelyShortVideo(v)) {
-                  shorts.add(v);
-                } else {
-                  allVids.add(v);
-                }
-              }
-            }
-          } catch (_) {}
-          break;
-        }
-      }
-    }
-
-    allVids.sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
-    shorts.sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
-
-    return (allVids, shorts, seenIds);
-  }
-
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  // Refresh / Load more
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  Future<void> _refreshFeed() async {
-    if (_refreshInProgress) return;
-    _refreshInProgress = true;
-
-    try {
-      if (_scholars.isEmpty) return;
-
-      final sampled = List<Map<String, dynamic>>.from(_scholars)
-        ..shuffle(Random());
-      final selected = sampled.take(3).toList();
-
-      final result = await _collectVideosFromScholars(
-        scholars: selected,
-        maxPerChannel: 4,
-      );
-
-      if (result.$1.isEmpty && result.$2.isEmpty) return;
-
-      final currentIds = <String>{
-        ..._videoPool.map((e) => e.id),
-        ..._shortsPool.map((e) => e.id),
-      };
-
-      final mergedVideos = <YoutubeVideo>[
-        ...result.$1.where((v) => !currentIds.contains(v.id)),
-        ..._videoPool,
-      ];
-
-      final mergedShorts = <YoutubeVideo>[
-        ...result.$2.where((v) => !currentIds.contains(v.id)),
-        ..._shortsPool,
-      ];
-
-      mergedVideos.sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
-      mergedShorts.sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
-
-      final built = await ChannelsFeedRecommenderService.buildFastFeed(
-        pool: mergedVideos.take(80).toList(),
-        shortsPool: mergedShorts.take(30).toList(),
-        sessionSeed: DateTime.now().millisecondsSinceEpoch,
-      );
-
-      if (!mounted) return;
-
-      final similarMainFeed = _isFeedSimilar(_allVideos, built.videos);
-      final similarShortsFeed = _isFeedSimilar(
-        _shortsVideos,
-        built.shorts,
-        sample: 6,
-        minSame: 4,
-      );
-
-      // âœ… ظ„ط§ طھط­ط¯ظ‘ط« ط¥ط°ط§ ط§ظ„طھط؛ظٹظٹط± ط·ظپظٹظپ
-      if (similarMainFeed &&
-          similarShortsFeed &&
-          _showingRecent == built.showingRecent) {
-        return;
-      }
-
-      _videoPool
-        ..clear()
-        ..addAll(built.videos);
-
-      _shortsPool
-        ..clear()
-        ..addAll(built.shorts);
-
-      _loadedVideoIds
-        ..clear()
-        ..addAll({
-          ...built.videos.map((e) => e.id),
-          ...built.shorts.map((e) => e.id),
-        });
-
-      // âœ… طھط­ط¯ظٹط« ظپظٹ ط§ظ„ظ€ next frame
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        setState(() {
-          _allVideos = List<YoutubeVideo>.from(built.videos);
-          _shortsVideos = List<YoutubeVideo>.from(built.shorts);
-          _showingRecent = built.showingRecent;
-        });
-
-        _lastBuiltVideos = List<YoutubeVideo>.from(built.videos);
-        _lastBuiltShorts = List<YoutubeVideo>.from(built.shorts);
-        _lastBuiltShowingRecent = built.showingRecent;
-        _notifyFeedChanged();
-      });
-
-      unawaited(ChannelsFeedRecommenderService.trackTopFeedExposure(
-        built.videos.take(7).toList(),
-      ));
-
-      unawaited(_precacheInitialFeedImages(
-        videos: built.videos.take(5).toList(),
-        shorts: built.shorts.take(2).toList(),
-      ));
-
-      unawaited(FeedCacheService.saveFeed(
-        videos: built.videos,
-        shorts: built.shorts,
-        showingRecent: built.showingRecent,
-      ));
-    } catch (e) {
-      debugPrint('❌ refreshFeed error: $e');
-    } finally {
-      _refreshInProgress = false;
-    }
-  }
-
-  void _onFeedScroll() {
-    if (_tabController.index != 0) return;
-    if (!_feedScrollController.hasClients) return;
-    if (_loadingVideos) return;
-
-    final pos = _feedScrollController.position;
-    final max = pos.maxScrollExtent;
-    final cur = pos.pixels;
-
-    if (max <= 0) return;
-
-    final ratio = cur / max;
-
-    // âœ… Prefetch ظ…ط¨ظƒط± ط¬ط¯ط§ظ‹ ط¹ظ†ط¯ 50%
-    if (!_prefetchingNextBatch &&
-        _prefetchedRegularVideos.isEmpty &&
-        ratio >= 0.50) {
-      unawaited(_prefetchNextBatch());
-    }
-
-    // âœ… طھط­ظ…ظٹظ„ طھظ„ظ‚ط§ط¦ظٹ ط¹ظ†ط¯ 75% ط¨ط¯ظˆظ† ط¶ط؛ط·
-    if (!_loadingMore && _hasMoreVideos && ratio >= 0.75) {
-      unawaited(_autoLoadMore());
-    }
-  }
-
-// âœ… طھط­ظ…ظٹظ„ طھظ„ظ‚ط§ط¦ظٹ ط­ظ‚ظٹظ‚ظٹ
-  Future<void> _autoLoadMore() async {
-    if (_loadingMore || !_hasMoreVideos) return;
-
-    // ط£ظˆظ„ط§ظ‹ ط§ط³طھظ‡ظ„ظƒ ظ…ط§ طھظ… ط¬ظ„ط¨ظ‡ ظ…ط³ط¨ظ‚ط§ظ‹
-    if (_prefetchedRegularVideos.isNotEmpty ||
-        _prefetchedShortsVideos.isNotEmpty) {
-      await _consumePrefetchedBatch();
-      return;
-    }
-
-    // ط¥ط°ط§ ظ„ط§ ظٹظˆط¬ط¯ prefetchطŒ ط­ظ…ظ‘ظ„ ظ…ط¨ط§ط´ط±ط©
-    await _loadMoreVideos();
-  }
-
-  Future<void> _loadMoreVideos() async {
-    if (_loadingMore || !_hasMoreVideos || !mounted) return;
-
-    if (_loadAttempts >= 5) {
-      if (mounted) setState(() => _hasMoreVideos = false);
-      return;
-    }
-
-    setState(() => _loadingMore = true);
-
-    try {
-      final newRegular = <YoutubeVideo>[];
-      final newShorts = <YoutubeVideo>[];
-
-      final existingIds = <String>{
-        ..._loadedVideoIds,
-        ..._allVideos.map((v) => v.id),
-      };
-
-      // âœ… ط§ط®طھط§ط± ظ‚ظ†ظˆط§طھ ظ…طھظ†ظˆط¹ط© ط°ظƒظٹط§ظ‹
-      final selectedScholars = _selectDiverseScholars(count: 6);
-
-      // âœ… طھط­ظ…ظٹظ„ ظ…طھظˆط§ط²ظٹ
-      await Future.wait(
-        selectedScholars.asMap().entries.map((entry) async {
-          final i = entry.key;
-          final scholar = entry.value;
-          final platforms = scholar['platforms'] as List<dynamic>? ?? [];
-
-          for (final p in platforms) {
-            final pm = Map<String, dynamic>.from(p);
-            if (pm['icon'] != 'youtube') continue;
-
-            try {
-              final terms = [
-                '', 'محاضرة', 'درس', 'تفسير', 'فتوى',
-                'شرح', 'حديث', 'قرآن', 'موعظة', 'سيرة',
-              ];
-              final term = terms[(_loadAttempts * 2 + i) % terms.length];
-
-              final vids = term.isEmpty
-                  ? await YoutubeService.getChannelLatestBatch(
-                channelUrl: pm['url'] ?? '',
-                handle: pm['handle'],
-                channelId: pm['channelId']?.toString(),
-                maxResults: 8,
-              )
-                  : await YoutubeService.searchInChannelByUrl(
-                channelUrl: pm['url'] ?? '',
-                handle: pm['handle'],
-                channelId: pm['channelId']?.toString(),
-                query: term,
-                maxResults: 6,
-              );
-
-              int added = 0;
-              for (final v in vids) {
-                if (v.id.isEmpty || v.title.trim().isEmpty) continue;
-                if (existingIds.contains(v.id)) continue;
-                existingIds.add(v.id);
-
-                if (YoutubeService.isLikelyShortVideo(v)) {
-                  newShorts.add(v);
-                } else {
-                  newRegular.add(v);
-                }
-
-                added++;
-                if (added >= 3) break;
-              }
-            } catch (_) {}
-            break;
-          }
-        }),
-      );
-
-      if (newRegular.isEmpty && newShorts.isEmpty) {
-        _loadAttempts++;
-        if (_loadAttempts >= 5 && mounted) {
-          setState(() => _hasMoreVideos = false);
-        }
-        return;
-      }
-
-      _loadAttempts = 0;
-
-      // âœ… طھظ†ظˆظٹط¹ ظ‚ط¨ظ„ ط§ظ„ط¥ط¶ط§ظپط©
-      final diversified = _diversifyBeforeAdding(
-        existing: _videoPool,
-        newVideos: newRegular,
-      );
-
-      for (final v in diversified) {
-        _loadedVideoIds.add(v.id);
-        _videoPool.add(v);
-      }
-
-      for (final v in _limitPerChannel(newShorts, maxPerChannel: 2)) {
-        _loadedVideoIds.add(v.id);
-        _shortsPool.add(v);
-      }
-
-      if (mounted) {
-        _setDisplayedFeedFromPool(reset: false);
-      }
-
-      unawaited(FeedCacheService.saveFeed(
-        videos: _videoPool,
-        shorts: _shortsPool,
-        showingRecent: _showingRecent,
-      ));
-    } catch (e) {
-      debugPrint('❌ _loadMoreVideos error: $e');
-      _loadAttempts++;
-    } finally {
-      if (mounted) setState(() => _loadingMore = false);
-    }
-  }
-
-  // âœ… ط§ط®طھظٹط§ط± ظ‚ظ†ظˆط§طھ ظ…طھظ†ظˆط¹ط© ط°ظƒظٹط§ظ‹
-  List<Map<String, dynamic>> _selectDiverseScholars({required int count}) {
-    if (_scholars.isEmpty) return [];
-
-    // طھط±طھظٹط¨ ط¹ط´ظˆط§ط¦ظٹ ظ…ط¹ ط£ظˆظ„ظˆظٹط© ظ„ظ„ط§ط³طھط®ط¯ط§ظ…
-    final shuffled = List<Map<String, dynamic>>.from(_scholars)
-      ..shuffle(Random());
-
-    // ظپطµظ„ ط§ظ„ظ‚ظ†ظˆط§طھ ط­ط³ط¨ ط§ظ„ط§ط³طھط®ط¯ط§ظ…
-    final highUsage = <Map<String, dynamic>>[];
-    final mediumUsage = <Map<String, dynamic>>[];
-    final lowUsage = <Map<String, dynamic>>[];
-
-    for (final scholar in shuffled) {
-      final identity = _extractYoutubeChannelIdentity(scholar);
-      final score = ChannelUsageService.getPriorityScore(identity.$1);
-
-      if (score >= 8) {
-        highUsage.add(scholar);
-      } else if (score >= 3) {
-        mediumUsage.add(scholar);
-      } else {
-        lowUsage.add(scholar);
-      }
-    }
-
-    // âœ… طھظˆط²ظٹط¹: 30% ط¹ط§ظ„ظٹ + 40% ظ…طھظˆط³ط· + 30% ظ…ظ†ط®ظپط¶
-    // ظٹط¶ظ…ظ† ط§ظ„طھظ†ظˆط¹ ظˆظٹظ…ظ†ط¹ ط§ظ„ط³ظٹط·ط±ط©
-    final result = <Map<String, dynamic>>[];
-
-    final highCount = max(1, (count * 0.30).round());
-    final medCount = max(1, (count * 0.40).round());
-    final lowCount = count - highCount - medCount;
-
-    result.addAll(highUsage.take(highCount));
-    result.addAll(mediumUsage.take(medCount));
-    result.addAll(lowUsage.take(max(1, lowCount)));
-
-    // ط£ظƒظ…ظ„ ط¥ط°ط§ ظ„ظ… ظٹظƒطھظ…ظ„ ط§ظ„ط¹ط¯ط¯
-    if (result.length < count) {
-      final remaining = [...highUsage, ...mediumUsage, ...lowUsage]
-          .where((s) => !result.contains(s))
-          .take(count - result.length);
-      result.addAll(remaining);
-    }
-
-    // âœ… ط£ط²ظ„ ط§ظ„ظ‚ظ†ظˆط§طھ ط§ظ„ظ…ط³ظٹط·ط±ط© ظ…ظ† ط¢ط®ط± ط¹ط±ط¶
-    final recentChannels = _allVideos
-        .take(6)
-        .map((v) => v.channelId.isNotEmpty ? v.channelId : v.channelTitle)
-        .toSet();
-
-    result.sort((a, b) {
-      final aId = _extractYoutubeChannelIdentity(a).$1;
-      final bId = _extractYoutubeChannelIdentity(b).$1;
-      final aRecent = recentChannels.contains(aId) ? 1 : 0;
-      final bRecent = recentChannels.contains(bId) ? 1 : 0;
-      return aRecent.compareTo(bRecent); // ط§ظ„ط£ظ‚ظ„ ط¸ظ‡ظˆط±ط§ظ‹ ط£ظˆظ„ط§ظ‹
-    });
-
-    return result.take(count).toList();
-  }
-
-// âœ… طھظ†ظˆظٹط¹ ط§ظ„ظپظٹط¯ظٹظˆظ‡ط§طھ ط§ظ„ط¬ط¯ظٹط¯ط© ظ…ط¹ ط§ظ„ظ…ظˆط¬ظˆط¯ط©
-  List<YoutubeVideo> _diversifyBeforeAdding({
-    required List<YoutubeVideo> existing,
-    required List<YoutubeVideo> newVideos,
-  }) {
-    if (newVideos.isEmpty) return [];
-
-    // ط­ط³ط§ط¨ ط¹ط¯ط¯ ط§ظ„ظپظٹط¯ظٹظˆظ‡ط§طھ ظ„ظƒظ„ ظ‚ظ†ط§ط© ظپظٹ ط§ظ„ظ€ pool ط§ظ„ط­ط§ظ„ظٹ
-    final channelCounts = <String, int>{};
-    for (final v in existing) {
-      final ch = v.channelId.isNotEmpty ? v.channelId : v.channelTitle;
-      channelCounts[ch] = (channelCounts[ch] ?? 0) + 1;
-    }
-
-    // âœ… ط§ظ„ط­ط¯ ط§ظ„ظ…ط³ظ…ظˆط­ ط¨ظ‡ ط­ط³ط¨ ط­ط¬ظ… ط§ظ„ظ€ pool
-    final poolSize = max(1, existing.length);
-    final channelCount = max(1, channelCounts.keys.length);
-    final idealMax = max(3, (poolSize / channelCount).ceil());
-    final hardMax = min(idealMax, 4); // ط­ط¯ ظ…ط·ظ„ظ‚ 4
-
-    // ط£ظˆظ„ظˆظٹط© ظ„ظ„ظ‚ظ†ظˆط§طھ ط§ظ„ط£ظ‚ظ„ طھظ…ط«ظٹظ„ط§ظ‹
-    final sorted = List<YoutubeVideo>.from(newVideos)..sort((a, b) {
-      final aCh = a.channelId.isNotEmpty ? a.channelId : a.channelTitle;
-      final bCh = b.channelId.isNotEmpty ? b.channelId : b.channelTitle;
-      final aCount = channelCounts[aCh] ?? 0;
-      final bCount = channelCounts[bCh] ?? 0;
-      return aCount.compareTo(bCount); // ط§ظ„ط£ظ‚ظ„ ط£ظˆظ„ط§ظ‹
-    });
-
-    final result = <YoutubeVideo>[];
-    final addedCounts = <String, int>{};
-
-    for (final v in sorted) {
-      final ch = v.channelId.isNotEmpty ? v.channelId : v.channelTitle;
-      final existingCount = channelCounts[ch] ?? 0;
-      final addedCount = addedCounts[ch] ?? 0;
-
-      if (existingCount + addedCount < hardMax) {
-        result.add(v);
-        addedCounts[ch] = addedCount + 1;
-      }
-    }
-
-    // ط¥ط°ط§ ظ„ظ… ظٹط¶ظپ ط´ظٹط، (ظƒظ„ ط§ظ„ظ‚ظ†ظˆط§طھ ظپط§ظ‚طھ ط§ظ„ط­ط¯)طŒ ط£ط¶ظپ ط£ظ‚ظ„ظ‡ط§
-    if (result.isEmpty && sorted.isNotEmpty) {
-      result.add(sorted.first);
-    }
-
-    return result;
-  }
-
-  bool _isFeedSimilar(
-      List<YoutubeVideo> oldList,
-      List<YoutubeVideo> newList, {
-        int sample = 10,
-        int minSame = 7,
-      }) {
-    if (oldList.isEmpty || newList.isEmpty) return false;
-
-    final oldIds = oldList.take(sample).map((e) => e.id).toSet();
-    final newIds = newList.take(sample).map((e) => e.id).toSet();
-
-    int same = 0;
-    for (final id in oldIds) {
-      if (newIds.contains(id)) same++;
-    }
-
-    return same >= minSame;
-  }
-
-  Future<List<YoutubeVideo>> _fetchLimitedVideosFromChannel({
-    required Map<String, dynamic> platform,
-    required int maxResults,
-    required int maxAccepted,
-    String query = '',
-  }) async {
-    try {
-      final List<YoutubeVideo> raw;
-
-      if (query.isEmpty) {
-        raw = await YoutubeService.getChannelLatestBatch(
-          channelUrl: platform['url'] ?? '',
-          handle: platform['handle'],
-          channelId: platform['channelId']?.toString(),
-          maxResults: maxResults,
-        );
-      } else {
-        raw = await YoutubeService.searchInChannelByUrl(
-          channelUrl: platform['url'] ?? '',
-          handle: platform['handle'],
-          channelId: platform['channelId']?.toString(),
-          query: query,
-          maxResults: maxResults,
-        );
-      }
-
-      if (raw.isEmpty) return [];
-
-      final out = <YoutubeVideo>[];
-      for (final v in raw) {
-        out.add(v);
-        if (out.length >= maxAccepted) break;
-      }
-      return out;
-    } catch (_) {
-      return [];
-    }
-  }
-
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ─────────────────────────────────────────────────────────────
   // Search
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ─────────────────────────────────────────────────────────────
   void _onSearchChanged(String value) {
     if (!mounted) return;
     setState(() => _searchQuery = value);
 
     _searchDebounce?.cancel();
     _searchDebounce = Timer(const Duration(milliseconds: 400), () {
-      if (value.isNotEmpty && _tabController.index == 0) {
-        _performSearch();
-      } else if (value.isEmpty) {
+      if (value.trim().isNotEmpty && _tabController.index == 0) {
+        unawaited(_performSearch());
+      } else if (value.trim().isEmpty) {
         if (!mounted) return;
         setState(() {
           _searchResults = [];
@@ -1765,14 +1250,15 @@ class _ChannelsScreenState extends State<ChannelsScreen>
     if (!mounted) return;
     setState(() {
       _searchQuery = '';
-      _searchResults.clear();
+      _searchResults = [];
       _isSearching = false;
     });
     HapticFeedback.lightImpact();
   }
 
   Future<void> _performSearch() async {
-    if (_searchQuery.isEmpty) return;
+    final query = _searchQuery.trim();
+    if (query.isEmpty) return;
 
     if (mounted) {
       setState(() => _isSearching = true);
@@ -1780,19 +1266,19 @@ class _ChannelsScreenState extends State<ChannelsScreen>
 
     try {
       final rawResults = await YoutubeService.searchVideos(
-        query: _searchQuery,
+        query: query,
         maxResults: 40,
       );
 
       final ranked = SearchRankingService.rankResults(
-        query: _searchQuery,
+        query: query,
         results: rawResults,
       );
 
       for (final v in ranked.take(10)) {
         final ch = v.channelId.isNotEmpty ? v.channelId : v.channelTitle;
         if (ch.isNotEmpty) {
-          await ChannelUsageService.markSearchHit(ch);
+          unawaited(ChannelUsageService.markSearchHit(ch));
         }
       }
 
@@ -1807,51 +1293,255 @@ class _ChannelsScreenState extends State<ChannelsScreen>
     }
   }
 
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ─────────────────────────────────────────────────────────────
+  // Quick Actions ("غير مهتم", Watch Later, Favorite, Open Channel)
+  // ─────────────────────────────────────────────────────────────
+  void _markNotInterested(YoutubeVideo video) {
+    final originalIndex = _allVideos.indexWhere((v) => v.id == video.id);
+    _sessionHiddenVideoIds.add(video.id);
+
+    unawaited(
+      UserInterestService.trackVideoSkip(
+        videoId: video.id,
+        channelId: video.channelId,
+        channelTitle: video.channelTitle,
+        videoTitle: video.title,
+        description: video.description,
+      ),
+    );
+
+    setState(() {
+      _allVideos = _allVideos.where((v) => v.id != video.id).toList();
+      _pendingRefreshVideos =
+          _pendingRefreshVideos.where((v) => v.id != video.id).toList();
+    });
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            'تم إخفاء الفيديو ولن نُكثر من اقتراحه',
+            style: GoogleFonts.cairo(fontSize: 13),
+          ),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 4),
+          action: SnackBarAction(
+            label: 'تراجع',
+            onPressed: () {
+              _sessionHiddenVideoIds.remove(video.id);
+              unawaited(
+                UserInterestService.undoVideoSkip(
+                  videoId: video.id,
+                  channelId: video.channelId,
+                  channelTitle: video.channelTitle,
+                ),
+              );
+              if (!mounted) return;
+              setState(() {
+                final updated = List<YoutubeVideo>.from(_allVideos);
+                if (!updated.any((v) => v.id == video.id)) {
+                  final insertAt = originalIndex.clamp(0, updated.length);
+                  updated.insert(insertAt, video);
+                }
+                _allVideos = updated;
+              });
+            },
+          ),
+        ),
+      );
+  }
+
+  Future<void> _toggleWatchLater(YoutubeVideo video) async {
+    final fav = await FavoritesManager.getInstance();
+    await fav.toggleWatchLater(video);
+    final added = fav.isInWatchLater(video.id);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          added ? 'تم الحفظ في المشاهدة لاحقاً' : 'تمت الإزالة من المشاهدة لاحقاً',
+          style: GoogleFonts.cairo(fontSize: 13),
+        ),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  Future<void> _toggleFavorite(YoutubeVideo video) async {
+    final fav = await FavoritesManager.getInstance();
+    await fav.toggleVideoFavorite(video);
+    final added = fav.isVideoFavorite(video.id);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          added ? 'تمت الإضافة إلى المفضلة' : 'تمت الإزالة من المفضلة',
+          style: GoogleFonts.cairo(fontSize: 13),
+        ),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  void _openScholarForVideo(YoutubeVideo video) {
+    final meta = ChannelMetadataRegistry.lookup(
+      channelId: video.channelId,
+      channelTitle: video.channelTitle,
+    );
+    final scholarMap =
+        meta?.scholar ??
+        ChannelMetadataRegistry.buildFallbackScholar(
+          channelId: video.channelId,
+          channelTitle: video.channelTitle,
+        );
+    final key = video.channelId.isNotEmpty ? video.channelId : video.channelTitle;
+    if (key.isNotEmpty) {
+      unawaited(ChannelUsageService.markChannelOpened(key));
+    }
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ScholarProfileYoutubeScreen(scholar: scholarMap),
+      ),
+    );
+  }
+
+  void _showVideoMenu(YoutubeVideo video, ChannelsTheme t) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: t.cardBg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetCtx) {
+        return SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 38,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 8),
+                  decoration: BoxDecoration(
+                    color: t.captionColor.withValues(alpha: 0.35),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+                ListTile(
+                  leading: Icon(Icons.watch_later_outlined, color: t.textColor),
+                  title: Text(
+                    'المشاهدة لاحقاً',
+                    style: GoogleFonts.cairo(
+                      color: t.textColor,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  onTap: () {
+                    Navigator.pop(sheetCtx);
+                    unawaited(_toggleWatchLater(video));
+                  },
+                ),
+                ListTile(
+                  leading: Icon(Icons.favorite_border_rounded, color: t.textColor),
+                  title: Text(
+                    'أضف للمفضلة',
+                    style: GoogleFonts.cairo(
+                      color: t.textColor,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  onTap: () {
+                    Navigator.pop(sheetCtx);
+                    unawaited(_toggleFavorite(video));
+                  },
+                ),
+                ListTile(
+                  leading: Icon(Icons.person_outline_rounded, color: t.textColor),
+                  title: Text(
+                    'فتح قناة الشيخ',
+                    style: GoogleFonts.cairo(
+                      color: t.textColor,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  onTap: () {
+                    Navigator.pop(sheetCtx);
+                    _openScholarForVideo(video);
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(
+                    Icons.not_interested_rounded,
+                    color: Colors.redAccent,
+                  ),
+                  title: Text(
+                    'غير مهتم',
+                    style: GoogleFonts.cairo(
+                      color: Colors.redAccent,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  onTap: () {
+                    Navigator.pop(sheetCtx);
+                    _markNotInterested(video);
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  // ─────────────────────────────────────────────────────────────
   // Resume watching
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ─────────────────────────────────────────────────────────────
   List<YoutubeVideo> _buildResumeWatchingVideos() {
     final resumeIds = VideoHistoryService.getResumeVideoIds(limit: 12);
     if (resumeIds.isEmpty) return [];
 
     final map = <String, YoutubeVideo>{};
-
     for (final v in _videoPool) {
       map[v.id] = v;
     }
-    for (final v in _shortsPool) {
-      map[v.id] = v;
-    }
     for (final v in _allVideos) {
-      map[v.id] = v;
-    }
-    for (final v in _shortsVideos) {
       map[v.id] = v;
     }
 
     final items = <YoutubeVideo>[];
     for (final id in resumeIds) {
       final video = map[id];
-      if (video != null && !YoutubeService.isLikelyShortVideo(video)) {
+      if (video != null &&
+          !_sessionHiddenVideoIds.contains(video.id) &&
+          !YoutubeService.isLikelyShortVideo(video)) {
         items.add(video);
       }
     }
-
     return items;
   }
 
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  // Navigation
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  Future<void> _openVideoPlayer(YoutubeVideo video) async {
-    // âœ… طھط³ط¬ظٹظ„ ط§ظ„ط¶ط؛ط· ظپظٹ ظ†ط¸ط§ظ… ط§ظ„ط§ظ‡طھظ…ط§ظ…ط§طھ
-    unawaited(UserInterestService.trackVideoClick(
-      videoId: video.id,
-      channelId: video.channelId,
-      channelTitle: video.channelTitle,
-      videoTitle: video.title,
-      description: video.description,
-    ));
+  // ─────────────────────────────────────────────────────────────
+  // Instant Navigation (NO await analytics, NO dummy route!)
+  // ─────────────────────────────────────────────────────────────
+  void _openVideoPlayer(YoutubeVideo video) {
+    // Fire-and-forget click & exposure tracking (NEVER await before opening!)
+    unawaited(
+      UserInterestService.trackVideoClick(
+        videoId: video.id,
+        channelId: video.channelId,
+        channelTitle: video.channelTitle,
+        videoTitle: video.title,
+        description: video.description,
+      ),
+    );
 
     final topVisibleIds = _allVideos.take(7).map((v) => v.id).toSet();
     if (topVisibleIds.contains(video.id)) {
@@ -1859,61 +1549,71 @@ class _ChannelsScreenState extends State<ChannelsScreen>
     }
 
     final channelKey =
-    video.channelId.isNotEmpty ? video.channelId : video.channelTitle;
-
-    await ChannelUsageService.markVideoStarted(
-      channelId: channelKey,
-      videoId: video.id,
-    );
-
-    final isShort = YoutubeService.isLikelyShortVideo(video);
-
-    if (isShort) {
-      final shortsList = _shortsVideos.isNotEmpty ? _shortsVideos : [video];
-      final index = shortsList.indexWhere((v) => v.id == video.id);
-
-      if (!mounted) return;
-      await Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => ShortsPlayerScreen(
-            shorts: shortsList,
-            initialIndex: index >= 0 ? index : 0,
-          ),
+        video.channelId.isNotEmpty ? video.channelId : video.channelTitle;
+    if (channelKey.isNotEmpty) {
+      unawaited(
+        ChannelUsageService.markVideoStarted(
+          channelId: channelKey,
+          videoId: video.id,
         ),
       );
+    }
 
-      if (mounted && !_loadingVideos) setState(() {});
+    if (YoutubeService.isLikelyShortVideo(video)) {
+      final shortsList = _shortsVideos.isNotEmpty ? _shortsVideos : [video];
+      final index = shortsList.indexWhere((v) => v.id == video.id);
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder:
+              (_) => ShortsPlayerScreen(
+                shorts: shortsList,
+                initialIndex: index >= 0 ? index : 0,
+              ),
+        ),
+      ).then((_) {
+        if (mounted && !_loadingVideos) setState(() {});
+      });
       return;
     }
 
-    if (!mounted) return;
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => VideoPlayerScreen(
-          videoId: video.id,
-          title: video.title,
-          channelTitle: video.channelTitle,
-          channelId: video.channelId,
-          viewCount: YoutubeService.formatViews(video.viewCount),
-          publishedAt: TimeFormatHelper.shortTimeAgoArabic(video.publishedAt),
-        ),
+    // Instant 0ms open via unified YouTubePlayerSession (no dummy route!)
+    final meta = ChannelMetadataRegistry.lookup(
+      channelId: video.channelId,
+      channelTitle: video.channelTitle,
+    );
+    final primary =
+        widget.primaryColor ?? Theme.of(context).colorScheme.primary;
+
+    unawaited(
+      YouTubePlayerSession().open(
+        url:
+            video.url.isNotEmpty
+                ? video.url
+                : 'https://www.youtube.com/watch?v=${video.id}',
+        title: video.title,
+        subtitle: video.channelTitle,
+        primary: primary,
+        publishedAt: video.publishedAt.toIso8601String(),
+        isChannelVideo: true,
+        channelId: video.channelId,
+        viewCount: YoutubeService.formatViews(video.viewCount),
+        channelAvatarUrl: meta?.avatarUrl ?? '',
+        channelSubscribers: meta?.subscribersFormatted ?? '',
+        description: video.description,
       ),
     );
-
-    if (mounted && !_loadingVideos) setState(() {});
   }
 
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ─────────────────────────────────────────────────────────────
   // Build
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ─────────────────────────────────────────────────────────────
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final t = ChannelsTheme(isDark: isDark);
-    final mq = MediaQuery.of(context);
-    final w = mq.size.width;
+    final w = MediaQuery.of(context).size.width;
+    final canPop = Navigator.of(context).canPop();
 
     return Directionality(
       textDirection: TextDirection.rtl,
@@ -1922,60 +1622,132 @@ class _ChannelsScreenState extends State<ChannelsScreen>
         child: Scaffold(
           backgroundColor: t.scaffoldBg,
           body: SafeArea(
-            child: _loading
-                ? _LoadingView(theme: t)
-                : LayoutBuilder(
-              builder: (context, constraints) {
-                return Column(
-                  children: [
-                    _Header(
-                      theme: t,
-                      w: w,
-                      count: _scholars.length,
-                      onBack: () => Navigator.pop(context),
+            child:
+                _loading
+                    ? _LoadingView(theme: t)
+                    : Column(
+                      children: [
+                        _Header(
+                          theme: t,
+                          w: w,
+                          count: _scholars.length,
+                          onBack: canPop ? () => Navigator.pop(context) : null,
+                        ),
+                        _SearchBar(
+                          theme: t,
+                          w: w,
+                          controller: _searchController,
+                          focused: _searchFocused,
+                          query: _searchQuery,
+                          onChanged: _onSearchChanged,
+                          onClear: _clearSearch,
+                          onFocusChanged: (f) {
+                            if (!mounted) return;
+                            setState(() => _searchFocused = f);
+                          },
+                          onSubmit: () => unawaited(_performSearch()),
+                        ),
+                        SizedBox(height: w * 0.015),
+                        _TabBar(theme: t, w: w, controller: _tabController),
+                        SizedBox(height: w * 0.01),
+                        Expanded(
+                          child: TabBarView(
+                            controller: _tabController,
+                            physics: const BouncingScrollPhysics(),
+                            children: [
+                              _buildYoutubeTab(t, w),
+                              _buildTiktokTab(t, w),
+                              _buildScholarsTab(t, w),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
-                    _SearchBar(
-                      theme: t,
-                      w: w,
-                      controller: _searchController,
-                      focused: _searchFocused,
-                      query: _searchQuery,
-                      onChanged: _onSearchChanged,
-                      onClear: _clearSearch,
-                      onFocusChanged: (f) {
-                        if (!mounted) return;
-                        setState(() => _searchFocused = f);
-                      },
-                      onSubmit: _performSearch,
-                    ),
-                    SizedBox(height: w * 0.015),
-                    _TabBar(theme: t, w: w, controller: _tabController),
-                    SizedBox(height: w * 0.01),
-                    Expanded(
-                      child: TabBarView(
-                        controller: _tabController,
-                        physics: const BouncingScrollPhysics(),
-                        children: [
-                          _buildYoutubeTab(t, w),
-                          _buildTiktokTab(t, w),
-                          _buildScholarsTab(t, w),
-                        ],
-                      ),
-                    ),
-                  ],
-                );
-              },
-            ),
           ),
         ),
       ),
     );
   }
 
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ─────────────────────────────────────────────────────────────
   // Tabs
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ─────────────────────────────────────────────────────────────
   Widget _buildYoutubeTab(ChannelsTheme t, double w) {
+    final hasSearch = _searchQuery.trim().isNotEmpty;
+
+    return Stack(
+      children: [
+        Column(
+          children: [
+            if (!hasSearch)
+              _TopicFilterBar(
+                topics: ChannelMetadataRegistry.feedTopics,
+                selectedTopic: _selectedTopic,
+                theme: t,
+                w: w,
+                onSelected: _onTopicSelected,
+              ),
+            Expanded(child: _buildYoutubeFeedBody(t, w, hasSearch: hasSearch)),
+          ],
+        ),
+
+        // Floating pill when silent background refresh found new videos
+        if (_hasNewVideosBanner && !hasSearch)
+          Positioned(
+            top: 48,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  onTap: _applyPendingNewVideos,
+                  borderRadius: BorderRadius.circular(24),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: t.primaryColor,
+                      borderRadius: BorderRadius.circular(24),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.25),
+                          blurRadius: 12,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.arrow_upward_rounded,
+                          color: Colors.white,
+                          size: 16,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          'توجد فيديوهات جديدة',
+                          style: t.bannerTitleStyle,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildYoutubeFeedBody(
+    ChannelsTheme t,
+    double w, {
+    required bool hasSearch,
+  }) {
     if (_loadingVideos && _allVideos.isEmpty && _shortsVideos.isEmpty) {
       return _VideoShimmer(theme: t, w: w);
     }
@@ -1984,22 +1756,39 @@ class _ChannelsScreenState extends State<ChannelsScreen>
       return Center(child: CircularProgressIndicator(color: t.primaryColor));
     }
 
-    final videos = _searchQuery.isNotEmpty && _searchResults.isNotEmpty
-        ? _searchResults
-        : _allVideos;
-
-    final resumeWatching =
-    _searchQuery.isEmpty ? _buildResumeWatchingVideos() : <YoutubeVideo>[];
-
-    if (videos.isEmpty && _shortsVideos.isEmpty) {
-      return _EmptyView(theme: t, w: w, title: 'لا توجد فيديوهات');
+    // Proper empty search state (NEVER fall back to _allVideos!)
+    if (hasSearch && _searchResults.isEmpty) {
+      return _EmptyView(
+        theme: t,
+        w: w,
+        title: 'لا توجد نتائج لـ "${_searchQuery.trim()}"',
+      );
     }
 
-    // âœ… ط¨ظ†ط§ط، ظ‚ط§ط¦ظ…ط© ظ…ط³ط·ط­ط© ظ…ط±ط© ظˆط§ط­ط¯ط©
-    final flatItems = _buildFlatFeedList(videos, t, w);
+    final videos = hasSearch ? _searchResults : _allVideos;
+    final shorts = hasSearch ? const <YoutubeVideo>[] : _shortsVideos;
+    final resumeWatching =
+        (!hasSearch && _selectedTopic == ChannelMetadataRegistry.topicForYou)
+            ? _buildResumeWatchingVideos()
+            : const <YoutubeVideo>[];
+
+    if (videos.isEmpty && shorts.isEmpty) {
+      return _EmptyView(
+        theme: t,
+        w: w,
+        title:
+            _selectedTopic == ChannelMetadataRegistry.topicForYou ||
+                    _selectedTopic == ChannelMetadataRegistry.topicAll
+                ? 'لا توجد فيديوهات'
+                : 'لا توجد فيديوهات في تصنيف "$_selectedTopic"',
+      );
+    }
+
+    // Build flat feed descriptors on-demand (zero cached Widget trees!)
+    final feedEntries = _buildFeedEntries(videos, shorts);
 
     return RefreshIndicator(
-      onRefresh: _refreshFeed,
+      onRefresh: () => _refreshFeed(silentBackground: false),
       color: t.primaryColor,
       strokeWidth: 2,
       displacement: 28,
@@ -2010,52 +1799,67 @@ class _ChannelsScreenState extends State<ChannelsScreen>
         ),
         cacheExtent: 800,
         slivers: [
-
-          // â•گâ•گâ•گ Header â•گâ•گâ•گ
-          SliverToBoxAdapter(
-            child: _FeedHeader(
-              theme: t,
-              w: w,
-              isLoading: _loadingVideos && !_refreshInProgress,
-              showingRecent: _showingRecent,
-              watchedCount: VideoHistoryService.watchedCount,
-              resumeWatching: resumeWatching,
-              onVideoTap: _openVideoPlayer,
+          if (resumeWatching.isNotEmpty)
+            SliverToBoxAdapter(
+              child: _ResumeWatchingSection(
+                theme: t,
+                w: w,
+                videos: resumeWatching,
+                onTap: _openVideoPlayer,
+              ),
             ),
-          ),
 
-          // â•گâ•گâ•گ Feed Items â•گâ•گâ•گ
           SliverList(
             delegate: SliverChildBuilderDelegate(
-                  (context, index) {
-                if (index >= flatItems.length) return null;
-                return flatItems[index];
+              (context, index) {
+                final entry = feedEntries[index];
+                if (entry.isShorts) {
+                  return RepaintBoundary(
+                    child: _ShortsSection(
+                      key: ValueKey('shorts_${entry.shortsChunkIndex}'),
+                      shorts: entry.shortsSlice!,
+                      theme: t,
+                      w: w,
+                      onVideoTap: _openVideoPlayer,
+                    ),
+                  );
+                }
+                final video = entry.video!;
+                final meta = ChannelMetadataRegistry.lookup(
+                  channelId: video.channelId,
+                  channelTitle: video.channelTitle,
+                );
+                return RepaintBoundary(
+                  child: _YTVideoCard(
+                    key: ValueKey('v_${video.id}'),
+                    video: video,
+                    channelAvatarUrl: meta?.avatarUrl ?? '',
+                    theme: t,
+                    w: w,
+                    onTap: () => _openVideoPlayer(video),
+                    onMoreTap: () => _showVideoMenu(video, t),
+                    onChannelTap: () => _openScholarForVideo(video),
+                    timeAgo: TimeFormatHelper.timeAgoArabic,
+                  ),
+                );
               },
-              childCount: flatItems.length,
-              // âœ… طھظ‚ط¯ظٹط± ط§ظ„ط§ط±طھظپط§ط¹ ظ„طھط¬ظ†ط¨ ط§ظ„ط­ط³ط§ط¨ط§طھ
+              childCount: feedEntries.length,
               addAutomaticKeepAlives: false,
               addRepaintBoundaries: true,
               addSemanticIndexes: false,
             ),
           ),
 
-          // â•گâ•گâ•گ Footer â•گâ•گâ•گ
-          SliverToBoxAdapter(
-            child: _FeedFooter(
-              isLoading: _loadingMore,
-              hasMore: _hasMoreVideos,
-              theme: t,
-              w: w,
-              onRefresh: _refreshFeed,
-              onLoadMore: () {
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (mounted && !_loadingMore && _hasMoreVideos) {
-                    unawaited(_autoLoadMore());
-                  }
-                });
-              },
+          if (!hasSearch)
+            SliverToBoxAdapter(
+              child: _FeedFooter(
+                isLoading: _loadingMore,
+                hasMore: _hasMoreVideos,
+                theme: t,
+                w: w,
+                onRefresh: () => unawaited(_refreshFeed(silentBackground: false)),
+              ),
             ),
-          ),
 
           SliverPadding(padding: EdgeInsets.only(bottom: w * 0.08)),
         ],
@@ -2063,113 +1867,48 @@ class _ChannelsScreenState extends State<ChannelsScreen>
     );
   }
 
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-// âœ… ط¨ظ†ط§ط، ظ‚ط§ط¦ظ…ط© ظ…ط³ط·ط­ط© - ط¨ط¯ظˆظ† ظ†ط³طھط¯ ظˆط¯ظˆظ† ط¥ط¹ط§ط¯ط© ط¨ظ†ط§ط،
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-  List<Widget> _buildFlatFeedList(
-      List<YoutubeVideo> videos,
-      ChannelsTheme t,
-      double w,
-      ) {
-    // âœ… ط§ط³طھط®ط¯ظ… ط§ظ„ظ€ cache ط¥ط°ط§ ظ„ظ… ظٹطھط؛ظٹط± ط§ظ„ظپظٹط¯
-    if (_cachedFeedVersion == _feedVersion.value &&
-        _cachedFeedItems.isNotEmpty) {
-      return _cachedFeedItems;
-    }
+  /// Interleaves a 2×2 Shorts grid every [_shortsInterval] (4) regular videos.
+  List<_FeedEntry> _buildFeedEntries(
+    List<YoutubeVideo> videos,
+    List<YoutubeVideo> shorts,
+  ) {
+    final entries = <_FeedEntry>[];
+    int shortsCursor = 0;
+    int chunkIndex = 0;
 
-    // ط¥ط²ط§ظ„ط© ط§ظ„ظ…ظƒط±ط±ط§طھ
-    final seenIds = <String>{};
-    final uniqueVideos = <YoutubeVideo>[];
-    for (final v in videos) {
-      if (v.id.isNotEmpty && seenIds.add(v.id)) {
-        uniqueVideos.add(v);
-      }
-    }
+    for (int i = 0; i < videos.length; i++) {
+      entries.add(_FeedEntry.video(videos[i]));
 
-    final seenShortIds = <String>{};
-    final uniqueShorts = <YoutubeVideo>[];
-    for (final v in _shortsVideos) {
-      if (v.id.isNotEmpty && seenShortIds.add(v.id)) {
-        uniqueShorts.add(v);
-      }
-    }
-
-    final items = <Widget>[];
-    int shortsIndex = 0;
-    bool firstShortsShown = false;
-
-    for (int i = 0; i < uniqueVideos.length; i++) {
-      final video = uniqueVideos[i];
-
-      items.add(
-        RepaintBoundary(
-          child: _YTVideoCard(
-            key: ValueKey('v_${video.id}'),
-            video: video,
-            theme: t,
-            w: w,
-            onTap: () => _openVideoPlayer(video),
-            timeAgo: TimeFormatHelper.timeAgoArabic,
-          ),
-        ),
-      );
-
-      if ((i + 1) % 5 == 0 && shortsIndex < uniqueShorts.length) {
-        if (!firstShortsShown) {
-          firstShortsShown = true;
-          final take = min(4, uniqueShorts.length - shortsIndex);
-          if (take > 0) {
-            items.add(
-              RepaintBoundary(
-                child: _ShortsSection(
-                  key: ValueKey('sg_$i'),
-                  shorts: uniqueShorts.skip(shortsIndex).take(take).toList(),
-                  isGrid: true,
-                  theme: t,
-                  w: w,
-                  onVideoTap: _openVideoPlayer,
-                ),
-              ),
-            );
-            shortsIndex += take;
-          }
-        } else {
-          final take = min(2, uniqueShorts.length - shortsIndex);
-          if (take > 0) {
-            items.add(
-              RepaintBoundary(
-                child: _ShortsSection(
-                  key: ValueKey('sg_$i'),
-                  shorts: uniqueShorts.skip(shortsIndex).take(take).toList(),
-                  isGrid: true,
-                  theme: t,
-                  w: w,
-                  onVideoTap: _openVideoPlayer,
-                ),
-              ),
-            );
-            shortsIndex += take;
-          }
+      if ((i + 1) % _shortsInterval == 0 && shortsCursor < shorts.length) {
+        final take = min(4, shorts.length - shortsCursor);
+        if (take > 0) {
+          entries.add(
+            _FeedEntry.shorts(
+              shorts.sublist(shortsCursor, shortsCursor + take),
+              chunkIndex++,
+            ),
+          );
+          shortsCursor += take;
         }
       }
     }
 
-    // âœ… ط§ط­ظپط¸ ظپظٹ ط§ظ„ظ€ cache
-    _cachedFeedItems = items;
-    _cachedFeedVersion = _feedVersion.value;
-
-    return items;
+    return entries;
   }
 
   Widget _buildTiktokTab(ChannelsTheme t, double w) {
-    final list = _searchQuery.isEmpty
-        ? _tiktokEntries
-        : _tiktokEntries
-        .where((e) => (e['scholarName'] ?? '')
-        .toString()
-        .toLowerCase()
-        .contains(_searchQuery.toLowerCase()))
-        .toList();
+    final query = _searchQuery.trim().toLowerCase();
+    final list =
+        query.isEmpty
+            ? _tiktokEntries
+            : _tiktokEntries
+                .where(
+                  (e) => (e['scholarName'] ?? '')
+                      .toString()
+                      .toLowerCase()
+                      .contains(query),
+                )
+                .toList();
 
     if (list.isEmpty) {
       return _EmptyView(theme: t, w: w, title: 'لا توجد حسابات');
@@ -2181,37 +1920,44 @@ class _ChannelsScreenState extends State<ChannelsScreen>
         parent: AlwaysScrollableScrollPhysics(),
       ),
       itemCount: list.length,
-      separatorBuilder: (_, __) => SizedBox(height: w * 0.025),
-      itemBuilder: (_, i) => _TiktokCard(
-        data: list[i],
-        theme: t,
-        w: w,
-        onTap: () => Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => ScholarProfileTiktokScreen(tiktokData: list[i]),
+      separatorBuilder: (_, _) => SizedBox(height: w * 0.025),
+      itemBuilder:
+          (_, i) => _TiktokCard(
+            data: list[i],
+            theme: t,
+            w: w,
+            onTap:
+                () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder:
+                        (_) => ScholarProfileTiktokScreen(tiktokData: list[i]),
+                  ),
+                ),
           ),
-        ),
-      ),
     );
   }
 
   Widget _buildScholarsTab(ChannelsTheme t, double w) {
     var list = _scholars;
 
-    if (_selectedCategory > 0 && _selectedCategory < _categories.length) {
-      list = list
-          .where((s) => s['category'] == _categories[_selectedCategory])
-          .toList();
+    if (_selectedScholarCategory > 0 &&
+        _selectedScholarCategory < _scholarCategories.length) {
+      final selectedCat = _scholarCategories[_selectedScholarCategory];
+      list = list.where((s) => s['category'] == selectedCat).toList();
     }
 
-    if (_searchQuery.isNotEmpty) {
-      list = list
-          .where((s) => (s['name'] ?? '')
-          .toString()
-          .toLowerCase()
-          .contains(_searchQuery.toLowerCase()))
-          .toList();
+    final query = _searchQuery.trim().toLowerCase();
+    if (query.isNotEmpty) {
+      list =
+          list
+              .where(
+                (s) => (s['name'] ?? '')
+                    .toString()
+                    .toLowerCase()
+                    .contains(query),
+              )
+              .toList();
     }
 
     return Column(
@@ -2222,17 +1968,17 @@ class _ChannelsScreenState extends State<ChannelsScreen>
             scrollDirection: Axis.horizontal,
             padding: EdgeInsets.symmetric(horizontal: w * 0.04),
             physics: const BouncingScrollPhysics(),
-            itemCount: _categories.length,
-            separatorBuilder: (_, __) => SizedBox(width: w * 0.02),
+            itemCount: _scholarCategories.length,
+            separatorBuilder: (_, _) => SizedBox(width: w * 0.02),
             itemBuilder: (_, i) {
-              final sel = i == _selectedCategory;
+              final sel = i == _selectedScholarCategory;
               return GestureDetector(
                 onTap: () {
                   if (!mounted) return;
-                  setState(() => _selectedCategory = i);
+                  setState(() => _selectedScholarCategory = i);
                 },
                 child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 250),
+                  duration: const Duration(milliseconds: 220),
                   padding: EdgeInsets.symmetric(horizontal: w * 0.035),
                   decoration: BoxDecoration(
                     color: sel ? t.primaryColor : t.chipBg,
@@ -2243,7 +1989,7 @@ class _ChannelsScreenState extends State<ChannelsScreen>
                   ),
                   child: Center(
                     child: Text(
-                      _categories[i],
+                      _scholarCategories[i],
                       style: GoogleFonts.cairo(
                         fontSize: (w * 0.03).clamp(11.0, 14.0),
                         fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
@@ -2258,274 +2004,287 @@ class _ChannelsScreenState extends State<ChannelsScreen>
         ),
         SizedBox(height: w * 0.015),
         Expanded(
-          child: list.isEmpty
-              ? _EmptyView(theme: t, w: w, title: 'لا توجد نتائج')
-              : ListView.separated(
-            padding: EdgeInsets.symmetric(
-              horizontal: w * 0.04,
-              vertical: w * 0.01,
-            ),
-            physics: const BouncingScrollPhysics(
-              parent: AlwaysScrollableScrollPhysics(),
-            ),
-            itemCount: list.length,
-            separatorBuilder: (_, __) => SizedBox(height: w * 0.025),
-            itemBuilder: (_, i) => _ScholarCard(
-              scholar: list[i],
-              theme: t,
-              w: w,
-              onTap: () async {
-                final platforms = list[i]['platforms'] as List<dynamic>? ?? [];
-                final hasYT = platforms.any(
-                      (p) => Map<String, dynamic>.from(p)['icon'] == 'youtube',
-                );
-
-                if (hasYT) {
-                  final channelIdentity = _extractYoutubeChannelIdentity(list[i]);
-                  if (channelIdentity.$1.isNotEmpty) {
-                    await ChannelUsageService.markChannelOpened(channelIdentity.$1);
-                  }
-
-                  if (!mounted) return;
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) =>
-                          ScholarProfileYoutubeScreen(scholar: list[i]),
+          child:
+              list.isEmpty
+                  ? _EmptyView(theme: t, w: w, title: 'لا توجد نتائج')
+                  : ListView.separated(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: w * 0.04,
+                      vertical: w * 0.01,
                     ),
-                  );
-                }
-              },
-            ),
-          ),
+                    physics: const BouncingScrollPhysics(
+                      parent: AlwaysScrollableScrollPhysics(),
+                    ),
+                    itemCount: list.length,
+                    separatorBuilder: (_, _) => SizedBox(height: w * 0.025),
+                    itemBuilder:
+                        (_, i) => _ScholarCard(
+                          scholar: list[i],
+                          theme: t,
+                          w: w,
+                          onTap: () async {
+                            final platforms =
+                                list[i]['platforms'] as List<dynamic>? ?? [];
+                            final hasYT = platforms.any(
+                              (p) =>
+                                  Map<String, dynamic>.from(p as Map)['icon'] ==
+                                  'youtube',
+                            );
+
+                            if (hasYT) {
+                              final channelIdentity =
+                                  _extractYoutubeChannelIdentity(list[i]);
+                              if (channelIdentity.$1.isNotEmpty) {
+                                unawaited(
+                                  ChannelUsageService.markChannelOpened(
+                                    channelIdentity.$1,
+                                  ),
+                                );
+                              }
+
+                              if (!mounted) return;
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder:
+                                      (_) => ScholarProfileYoutubeScreen(
+                                        scholar: list[i],
+                                      ),
+                                ),
+                              );
+                            }
+                          },
+                        ),
+                  ),
         ),
       ],
     );
   }
-
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  // Feed items
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  List<Widget> _buildFeedItems(
-      List<YoutubeVideo> videos,
-      ChannelsTheme t,
-      double w,
-      ) {
-    final items = <Widget>[];
-    int shortsIndex = 0;
-    bool firstShortsShown = false;
-
-    // âœ… ط¥ط²ط§ظ„ط© ظƒظ„ ط§ظ„ظ…ظƒط±ط±ط§طھ ظˆط¶ظ…ط§ظ† ط¹ط¯ظ… ط§ظ„طھطھط§ط¨ط¹
-    final seenIds = <String>{};
-    final cleanVideos = <YoutubeVideo>[];
-    String lastChannelKey = '';
-
-    for (final v in videos) {
-      if (v.id.isEmpty || !seenIds.add(v.id)) continue;
-
-      final ch = v.channelId.isNotEmpty ? v.channelId : v.channelTitle;
-
-      // âœ… ط¥ط°ط§ ظ†ظپط³ ط§ظ„ظ‚ظ†ط§ط© ط§ظ„ط³ط§ط¨ظ‚ط©طŒ ط£ط¬ظ‘ظ„
-      if (ch == lastChannelKey && cleanVideos.length > 1) {
-        // ط§ط¨ط­ط« ط¹ظ† ظ…ظƒط§ظ† ظ„ط§ط­ظ‚
-        continue; // ط³ظٹطھظ… ط¥ط¶ط§ظپطھظ‡ ظ„ط§ط­ظ‚ط§ظ‹ ط¹ط¨ط± _preventConsecutiveSameChannel
-      }
-
-      cleanVideos.add(v);
-      lastChannelKey = ch;
-    }
-
-    // âœ… ط´ظˆط±طھط³ ظ†ط¸ظٹظپط©
-    final seenShortIds = <String>{};
-    final cleanShorts = <YoutubeVideo>[];
-    for (final v in _shortsVideos) {
-      if (v.id.isNotEmpty && seenShortIds.add(v.id)) {
-        cleanShorts.add(v);
-      }
-    }
-
-    for (int i = 0; i < cleanVideos.length; i++) {
-      items.add(
-        RepaintBoundary(
-          child: _YTVideoCard(
-            key: ValueKey('vid_${cleanVideos[i].id}'),
-            video: cleanVideos[i],
-            theme: t,
-            w: w,
-            onTap: () => _openVideoPlayer(cleanVideos[i]),
-            timeAgo: TimeFormatHelper.timeAgoArabic,
-          ),
-        ),
-      );
-
-      if ((i + 1) % 4 == 0 && shortsIndex < cleanShorts.length) {
-        if (!firstShortsShown) {
-          firstShortsShown = true;
-          final take = min(4, cleanShorts.length - shortsIndex);
-          if (take > 0) {
-            items.add(
-              RepaintBoundary(
-                child: _ShortsSection(
-                  key: ValueKey('shorts_grid_$i'),
-                  shorts: cleanShorts.skip(shortsIndex).take(take).toList(),
-                  isGrid: true,
-                  theme: t,
-                  w: w,
-                  onVideoTap: _openVideoPlayer,
-                ),
-              ),
-            );
-            shortsIndex += take;
-          }
-        } else {
-          final take = min(2, cleanShorts.length - shortsIndex);
-          if (take > 0) {
-            items.add(
-              RepaintBoundary(
-                child: _ShortsSection(
-                  key: ValueKey('shorts_single_$i'),
-                  shorts: cleanShorts.skip(shortsIndex).take(take).toList(),
-                  isGrid: false,
-                  theme: t,
-                  w: w,
-                  onVideoTap: _openVideoPlayer,
-                ),
-              ),
-            );
-            shortsIndex += take;
-          }
-        }
-      }
-    }
-
-    return items;
-  }
-
 }
 
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-// Widgets
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+class _FeedEntry {
+  final YoutubeVideo? video;
+  final List<YoutubeVideo>? shortsSlice;
+  final int shortsChunkIndex;
 
+  bool get isShorts => shortsSlice != null;
+
+  const _FeedEntry.video(this.video)
+    : shortsSlice = null,
+      shortsChunkIndex = -1;
+
+  const _FeedEntry.shorts(this.shortsSlice, this.shortsChunkIndex)
+    : video = null;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Topic Filter Chips Bar (YouTube-style; NO "حديثة" chip)
+// ─────────────────────────────────────────────────────────────────────────────
+class _TopicFilterBar extends StatelessWidget {
+  final List<String> topics;
+  final String selectedTopic;
+  final ChannelsTheme theme;
+  final double w;
+  final ValueChanged<String> onSelected;
+
+  const _TopicFilterBar({
+    required this.topics,
+    required this.selectedTopic,
+    required this.theme,
+    required this.w,
+    required this.onSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 44,
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.symmetric(horizontal: w * 0.035),
+        physics: const BouncingScrollPhysics(),
+        itemCount: topics.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
+        itemBuilder: (_, i) {
+          final topic = topics[i];
+          final selected = topic == selectedTopic;
+          final bgColor =
+              selected
+                  ? (theme.isDark ? Colors.white : const Color(0xFF0F172A))
+                  : theme.chipBg;
+
+          return GestureDetector(
+            onTap: () => onSelected(topic),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              decoration: BoxDecoration(
+                color: bgColor,
+                borderRadius: BorderRadius.circular(10),
+                border:
+                    selected ? null : Border.all(color: theme.chipBorder),
+              ),
+              child: Center(
+                child: Text(
+                  topic,
+                  style: selected ? theme.chipSelectedTextStyle : theme.chipTextStyle,
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// YouTube-Style Video Card (16:9 + red progress bar + circular logo + menu)
+// ─────────────────────────────────────────────────────────────────────────────
 class _YTVideoCard extends StatelessWidget {
   final YoutubeVideo video;
+  final String channelAvatarUrl;
   final ChannelsTheme theme;
   final double w;
   final VoidCallback onTap;
+  final VoidCallback onMoreTap;
+  final VoidCallback onChannelTap;
   final String Function(DateTime) timeAgo;
 
   const _YTVideoCard({
     super.key,
     required this.video,
+    required this.channelAvatarUrl,
     required this.theme,
     required this.w,
     required this.onTap,
+    required this.onMoreTap,
+    required this.onChannelTap,
     required this.timeAgo,
   });
 
   @override
   Widget build(BuildContext context) {
-    final thumbH = w * 9 / 16;
+    final progress = VideoHistoryService.getProgress(video.id);
+    final showProgressBar = progress > 0.02 && progress < 0.98;
+    final dividerColor =
+        theme.isDark ? const Color(0xFF1F2630) : const Color(0xFFE5E7EB);
 
-    return RepaintBoundary(
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          // âœ… ط¨ط¯ظˆظ† splash ظ„ط£ظ†ظ‡ ظٹط³ط¨ط¨ ط¥ط¹ط§ط¯ط© ط±ط³ظ…
-          splashColor: Colors.transparent,
-          highlightColor: theme.isDark
-              ? Colors.white.withValues(alpha: 0.04)
-              : Colors.black.withValues(alpha: 0.03),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // â•گâ•گâ•گ Thumbnail â•گâ•گâ•گ
-              SizedBox(
-                width: double.infinity,
-                height: thumbH,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    // âœ… Thumbnail ظ…ط­ط³ظ‘ظ†
-                    _VideoThumbnail(
-                      url: video.thumbnail,
-                      videoId: video.id,
-                      theme: theme,
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        splashColor: Colors.transparent,
+        highlightColor:
+            theme.isDark
+                ? Colors.white.withValues(alpha: 0.04)
+                : Colors.black.withValues(alpha: 0.03),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // True YouTube-style full-bleed edge-to-edge 16:9 thumbnail
+            AspectRatio(
+              aspectRatio: 16 / 9,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  _VideoThumbnail(
+                    url: video.thumbnail,
+                    videoId: video.id,
+                    theme: theme,
+                  ),
+
+                  if (video.duration.isNotEmpty)
+                    Positioned(
+                      bottom: showProgressBar ? 10 : 8,
+                      right: 8,
+                      child: _DurationBadge(
+                        duration: video.duration,
+                        theme: theme,
+                      ),
                     ),
 
-                    // âœ… ظ…ط¯ط© ط§ظ„ظپظٹط¯ظٹظˆ
-                    if (video.duration.isNotEmpty)
-                      Positioned(
-                        bottom: 8,
-                        right: 8,
-                        child: _DurationBadge(duration: video.duration, w: w),
+                  // Red YouTube-style watch progress bar
+                  if (showProgressBar)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: LinearProgressIndicator(
+                        value: progress.clamp(0.0, 1.0),
+                        minHeight: 3.5,
+                        backgroundColor: Colors.white.withValues(alpha: 0.35),
+                        valueColor: const AlwaysStoppedAnimation<Color>(
+                          Color(0xFFFF0000),
+                        ),
                       ),
-                  ],
-                ),
+                    ),
+                ],
               ),
+            ),
 
-              // â•گâ•گâ•گ Info â•گâ•گâ•گ
-              Padding(
-                padding: EdgeInsets.fromLTRB(
-                  w * 0.03, w * 0.025, w * 0.025, w * 0.03,
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Avatar
-                    _ChannelAvatar(
+            // Metadata row (12px horizontal / 10px vertical)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  GestureDetector(
+                    onTap: onChannelTap,
+                    child: _ChannelAvatar(
                       channelTitle: video.channelTitle,
+                      avatarUrl: channelAvatarUrl,
                       theme: theme,
-                      w: w,
+                      size: 36,
                     ),
+                  ),
 
-                    SizedBox(width: w * 0.025),
+                  const SizedBox(width: 10),
 
-                    // Title + subtitle
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            video.title,
-                            style: GoogleFonts.cairo(
-                              fontSize: (w * 0.038).clamp(13.0, 15.0),
-                              fontWeight: FontWeight.w600,
-                              color: theme.textColor,
-                              height: 1.3,
-                            ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            _buildSubtitle(),
-                            style: GoogleFonts.cairo(
-                              fontSize: (w * 0.029).clamp(10.0, 12.0),
-                              color: theme.captionColor,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          video.title,
+                          style: theme.videoTitleStyle,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          _buildSubtitle(),
+                          style: theme.videoMetaStyle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
                     ),
+                  ),
 
-                    SizedBox(width: w * 0.01),
-
-                    Icon(
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 32,
+                      minHeight: 32,
+                    ),
+                    onPressed: onMoreTap,
+                    icon: Icon(
                       Icons.more_vert_rounded,
                       color: theme.captionColor,
-                      size: (w * 0.05).clamp(18.0, 22.0),
+                      size: 20,
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+
+            Divider(height: 1, thickness: 0.6, color: dividerColor),
+          ],
         ),
       ),
     );
@@ -2539,19 +2298,11 @@ class _YTVideoCard extends StatelessWidget {
       parts.add('${YoutubeService.formatViews(video.viewCount)} مشاهدة');
     }
 
-    final progress = VideoHistoryService.getProgress(video.id);
-    if (progress > 0 && progress < 0.9) {
-      parts.add('${(progress * 100).round()}%');
-    }
-
     parts.add(timeAgo(video.publishedAt));
-    return parts.join(' آ· ');
+    return parts.join(' • ');
   }
 }
 
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-// âœ… Thumbnail ظ…ظ†ظپطµظ„ - ظٹظڈط¹ط§ط¯ ط§ط³طھط®ط¯ط§ظ…ظ‡
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
 class _VideoThumbnail extends StatelessWidget {
   final String url;
   final String videoId;
@@ -2566,28 +2317,22 @@ class _VideoThumbnail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = theme.isDark;
-
     return ImageCacheConfig.videoThumbnail(
-      url: url.isNotEmpty
-          ? url
-          : 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg',
+      url:
+          url.isNotEmpty
+              ? url
+              : 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg',
       fit: BoxFit.cover,
       placeholder: ColoredBox(
-        color: isDark
-            ? const Color(0xFF1E2530)
-            : const Color(0xFFE2E8F0),
+        color: isDark ? const Color(0xFF1E2530) : const Color(0xFFE2E8F0),
       ),
       errorWidget: ColoredBox(
-        color: isDark
-            ? const Color(0xFF1E2530)
-            : const Color(0xFFE2E8F0),
+        color: isDark ? const Color(0xFF1E2530) : const Color(0xFFE2E8F0),
         child: Center(
           child: Icon(
             Icons.play_circle_outline_rounded,
             size: 36,
-            color: isDark
-                ? const Color(0xFF475569)
-                : const Color(0xFF94A3B8),
+            color: isDark ? const Color(0xFF475569) : const Color(0xFF94A3B8),
           ),
         ),
       ),
@@ -2595,65 +2340,69 @@ class _VideoThumbnail extends StatelessWidget {
   }
 }
 
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-// âœ… Duration Badge - const
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
 class _DurationBadge extends StatelessWidget {
   final String duration;
-  final double w;
+  final ChannelsTheme theme;
 
-  const _DurationBadge({required this.duration, required this.w});
+  const _DurationBadge({required this.duration, required this.theme});
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
         color: Colors.black.withValues(alpha: 0.85),
         borderRadius: BorderRadius.circular(4),
       ),
       child: Text(
         duration,
-        style: TextStyle(
-          fontSize: (w * 0.028).clamp(9.0, 11.0),
-          color: Colors.white,
-          fontWeight: FontWeight.w700,
-        ),
+        style: theme.durationBadgeStyle,
       ),
     );
   }
 }
 
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-// âœ… Channel Avatar - const
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
 class _ChannelAvatar extends StatelessWidget {
   final String channelTitle;
+  final String avatarUrl;
   final ChannelsTheme theme;
-  final double w;
+  final double size;
 
   const _ChannelAvatar({
     required this.channelTitle,
+    required this.avatarUrl,
     required this.theme,
-    required this.w,
+    this.size = 36,
   });
 
   @override
   Widget build(BuildContext context) {
-    final size = (w * 0.09).clamp(32.0, 40.0);
+    return ClipOval(
+      child: SizedBox(
+        width: size,
+        height: size,
+        child:
+            avatarUrl.isNotEmpty
+                ? ImageCacheConfig.channelAvatar(
+                  url: avatarUrl,
+                  size: size,
+                  errorWidget: _fallback(size),
+                )
+                : _fallback(size),
+      ),
+    );
+  }
+
+  Widget _fallback(double size) {
     return Container(
       width: size,
       height: size,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: theme.primaryLight,
-      ),
+      color: theme.primaryLight,
       child: Center(
         child: Text(
-          channelTitle.isNotEmpty ? channelTitle[0] : 'طں',
-          style: GoogleFonts.cairo(
-            fontSize: (w * 0.038).clamp(13.0, 16.0),
-            fontWeight: FontWeight.w700,
+          channelTitle.isNotEmpty ? channelTitle[0] : '؟',
+          style: theme.cairoW700.copyWith(
+            fontSize: 14,
             color: theme.primaryColor,
           ),
         ),
@@ -2662,90 +2411,12 @@ class _ChannelAvatar extends StatelessWidget {
   }
 }
 
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-// âœ… Feed Header - widget ظ…ظ†ظپطµظ„
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-class _FeedHeader extends StatelessWidget {
-  final ChannelsTheme theme;
-  final double w;
-  final bool isLoading;
-  final bool showingRecent;
-  final int watchedCount;
-  final List<YoutubeVideo> resumeWatching;
-  final Function(YoutubeVideo) onVideoTap;
-
-  const _FeedHeader({
-    required this.theme,
-    required this.w,
-    required this.isLoading,
-    required this.showingRecent,
-    required this.watchedCount,
-    required this.resumeWatching,
-    required this.onVideoTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (isLoading)
-          Padding(
-            padding: EdgeInsets.symmetric(
-              vertical: w * 0.015,
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                SizedBox(
-                  width: 13,
-                  height: 13,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 1.5,
-                    color: theme.primaryColor,
-                  ),
-                ),
-                SizedBox(width: w * 0.02),
-                Text(
-                  'جاري تحديث الفيديوهات...',
-                  style: GoogleFonts.cairo(
-                    fontSize: (w * 0.028).clamp(10.0, 11.0),
-                    color: theme.captionColor,
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-        _FeedModeBanner(
-          theme: theme,
-          w: w,
-          isRecent: showingRecent,
-          watchedCount: watchedCount,
-        ),
-
-        if (resumeWatching.isNotEmpty)
-          _ResumeWatchingSection(
-            theme: theme,
-            w: w,
-            videos: resumeWatching,
-            onTap: onVideoTap,
-          ),
-      ],
-    );
-  }
-}
-
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-// âœ… Feed Footer - widget ظ…ظ†ظپطµظ„
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
 class _FeedFooter extends StatelessWidget {
   final bool isLoading;
   final bool hasMore;
   final ChannelsTheme theme;
   final double w;
   final VoidCallback onRefresh;
-  final VoidCallback onLoadMore;
 
   const _FeedFooter({
     required this.isLoading,
@@ -2753,7 +2424,6 @@ class _FeedFooter extends StatelessWidget {
     required this.theme,
     required this.w,
     required this.onRefresh,
-    required this.onLoadMore,
   });
 
   @override
@@ -2761,26 +2431,20 @@ class _FeedFooter extends StatelessWidget {
     if (isLoading) {
       return _LoadMoreIndicator(theme: theme, w: w);
     }
-
     if (!hasMore) {
       return _EndOfFeed(theme: theme, w: w, onRefresh: onRefresh);
     }
-
-    // âœ… Trigger ط§ظ„طھط­ظ…ظٹظ„ ط§ظ„طھظ„ظ‚ط§ط¦ظٹ
-    onLoadMore();
-
-    return _LoadMoreIndicator(theme: theme, w: w);
+    return const SizedBox(height: 24);
   }
 }
 
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-// _ShortsSection - ظ…ط­ط³ظ‘ظ† ط¨ط§ظ„ظƒط§ظ…ظ„
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
+// ─────────────────────────────────────────────────────────────────────────────
+// YouTube-Style Shorts Section (2×2 grid of tall 9:16 cards)
+// ─────────────────────────────────────────────────────────────────────────────
 class _ShortsSection extends StatelessWidget {
   final List<YoutubeVideo> shorts;
   final ChannelsTheme theme;
   final double w;
-  final bool isGrid;
   final Function(YoutubeVideo) onVideoTap;
 
   const _ShortsSection({
@@ -2788,24 +2452,20 @@ class _ShortsSection extends StatelessWidget {
     required this.shorts,
     required this.theme,
     required this.w,
-    required this.isGrid,
     required this.onVideoTap,
   });
 
-  // âœ… Gradient ط«ط§ط¨طھ - ظٹظڈط­ط³ط¨ ظ…ط±ط© ظˆط§ط­ط¯ط© ظپظ‚ط·
-  static const _gradient = LinearGradient(
-    begin: Alignment.topCenter,
-    end: Alignment.bottomCenter,
-    colors: [
-      Colors.transparent,
-      Colors.transparent,
-      Color(0xD9000000),
-    ],
-    stops: [0.0, 0.45, 1.0],
-  );
-
   static const _gradientDecoration = BoxDecoration(
-    gradient: _gradient,
+    gradient: LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [
+        Colors.transparent,
+        Colors.transparent,
+        Color(0xDD000000),
+      ],
+      stops: [0.0, 0.45, 1.0],
+    ),
   );
 
   @override
@@ -2813,182 +2473,126 @@ class _ShortsSection extends StatelessWidget {
     if (shorts.isEmpty) return const SizedBox.shrink();
 
     final hPad = w * 0.035;
-    final gapW = w * 0.02;
-
-    // âœ… ط­ط³ط§ط¨ ط§ظ„ط§ط±طھظپط§ط¹ ظ…ط±ط© ظˆط§ط­ط¯ط© ط¨ط¯ظˆظ† AspectRatio
-    final cardW = (w - hPad * 2 - gapW) / 2;
-    final cardH = cardW * 16 / 9;
-
-    final dividerColor = theme.isDark
-        ? const Color(0xFF3A3A3A)
-        : const Color(0xFFDDDDDD);
-
-    return RepaintBoundary(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Divider(height: 1, thickness: 0.5, color: dividerColor),
-          SizedBox(height: w * 0.04),
-
-          // â•گâ•گâ•گ Header â•گâ•گâ•گ
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: hPad),
-            child: _ShortsSectionHeader(theme: theme, w: w),
-          ),
-
-          SizedBox(height: w * 0.035),
-
-          // â•گâ•گâ•گ Cards â•گâ•گâ•گ
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: hPad),
-            child: isGrid
-                ? _buildGrid(cardW, cardH, gapW)
-                : _buildSingle(cardW, cardH, gapW),
-          ),
-
-          SizedBox(height: w * 0.04),
-          Divider(height: 1, thickness: 0.5, color: dividerColor),
-          SizedBox(height: w * 0.02),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildGrid(double cardW, double cardH, double gapW) {
+    const gap = 8.0;
     final items = shorts.take(4).toList();
-    if (items.isEmpty) return const SizedBox.shrink();
+    final dividerColor =
+        theme.isDark ? const Color(0xFF2B2F36) : const Color(0xFFE5E7EB);
 
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        _buildRow(
-          left: items[0],
-          right: items.length > 1 ? items[1] : null,
-          cardW: cardW,
-          cardH: cardH,
-          gapW: gapW,
+        Divider(height: 1, thickness: 0.6, color: dividerColor),
+        SizedBox(height: w * 0.035),
+
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: hPad),
+          child: _ShortsSectionHeader(theme: theme, w: w),
         ),
-        if (items.length > 2) ...[
-          SizedBox(height: gapW),
-          _buildRow(
-            left: items.length > 2 ? items[2] : null,
-            right: items.length > 3 ? items[3] : null,
-            cardW: cardW,
-            cardH: cardH,
-            gapW: gapW,
+
+        SizedBox(height: w * 0.03),
+
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: hPad),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: _ShortCard(
+                      video: items[0],
+                      theme: theme,
+                      gradient: _gradientDecoration,
+                      onTap: () => onVideoTap(items[0]),
+                    ),
+                  ),
+                  const SizedBox(width: gap),
+                  Expanded(
+                    child:
+                        items.length > 1
+                            ? _ShortCard(
+                              video: items[1],
+                              theme: theme,
+                              gradient: _gradientDecoration,
+                              onTap: () => onVideoTap(items[1]),
+                            )
+                            : const SizedBox.shrink(),
+                  ),
+                ],
+              ),
+              if (items.length > 2) ...[
+                const SizedBox(height: gap),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _ShortCard(
+                        video: items[2],
+                        theme: theme,
+                        gradient: _gradientDecoration,
+                        onTap: () => onVideoTap(items[2]),
+                      ),
+                    ),
+                    const SizedBox(width: gap),
+                    Expanded(
+                      child:
+                          items.length > 3
+                              ? _ShortCard(
+                                video: items[3],
+                                theme: theme,
+                                gradient: _gradientDecoration,
+                                onTap: () => onVideoTap(items[3]),
+                              )
+                              : const SizedBox.shrink(),
+                    ),
+                  ],
+                ),
+              ],
+            ],
           ),
-        ],
-      ],
-    );
-  }
-
-  Widget _buildSingle(double cardW, double cardH, double gapW) {
-    return _buildRow(
-      left: shorts[0],
-      right: shorts.length > 1 ? shorts[1] : null,
-      cardW: cardW,
-      cardH: cardH,
-      gapW: gapW,
-    );
-  }
-
-  Widget _buildRow({
-    required YoutubeVideo? left,
-    required YoutubeVideo? right,
-    required double cardW,
-    required double cardH,
-    required double gapW,
-  }) {
-    return Row(
-      children: [
-        SizedBox(
-          width: cardW,
-          height: cardH,
-          child: left != null
-              ? _ShortCard(
-            video: left,
-            theme: theme,
-            gradient: _gradientDecoration,
-            onTap: () => onVideoTap(left),
-          )
-              : const SizedBox.shrink(),
         ),
-        SizedBox(width: gapW),
-        SizedBox(
-          width: cardW,
-          height: cardH,
-          child: right != null
-              ? _ShortCard(
-            video: right,
-            theme: theme,
-            gradient: _gradientDecoration,
-            onTap: () => onVideoTap(right),
-          )
-              : const SizedBox.shrink(),
-        ),
+
+        SizedBox(height: w * 0.035),
+        Divider(height: 1, thickness: 0.6, color: dividerColor),
+        SizedBox(height: w * 0.02),
       ],
     );
   }
 }
 
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-// Header ظ…ظ†ظپطµظ„ - ظٹظڈط¹ط§ط¯ ط§ط³طھط®ط¯ط§ظ…ظ‡
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
 class _ShortsSectionHeader extends StatelessWidget {
   final ChannelsTheme theme;
   final double w;
 
-  const _ShortsSectionHeader({
-    required this.theme,
-    required this.w,
-  });
+  const _ShortsSectionHeader({required this.theme, required this.w});
 
   @override
   Widget build(BuildContext context) {
-    final iconSize = (w * 0.075).clamp(26.0, 32.0);
-
     return Row(
       children: [
-        SizedBox(
-          width: iconSize,
-          height: iconSize,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: const Color(0xFFFF0000),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Icon(
-              Icons.play_arrow_rounded,
-              color: Colors.white,
-              size: (w * 0.055).clamp(18.0, 24.0),
-            ),
+        Container(
+          width: 26,
+          height: 26,
+          decoration: BoxDecoration(
+            color: const Color(0xFFFF0000),
+            borderRadius: BorderRadius.circular(7),
+          ),
+          child: const Icon(
+            Icons.bolt_rounded,
+            color: Colors.white,
+            size: 18,
           ),
         ),
-        SizedBox(width: w * 0.025),
+        const SizedBox(width: 8),
         Text(
           'Shorts',
-          style: TextStyle(
-            fontFamily: 'Roboto',
-            fontSize: (w * 0.055).clamp(18.0, 26.0),
-            fontWeight: FontWeight.w800,
-            color: theme.textColor,
-          ),
-        ),
-        const Spacer(),
-        Icon(
-          Icons.more_vert_rounded,
-          color: theme.captionColor,
-          size: (w * 0.055).clamp(18.0, 22.0),
+          style: theme.shortsHeaderStyle,
         ),
       ],
     );
   }
 }
 
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-// _ShortCard - ظ…ط­ط³ظ‘ظ† ط¨ط§ظ„ظƒط§ظ…ظ„
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
 class _ShortCard extends StatelessWidget {
   final YoutubeVideo video;
   final ChannelsTheme theme;
@@ -3004,11 +2608,11 @@ class _ShortCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // âœ… ط¨ط¯ظˆظ† LayoutBuilder - ط§ظ„ط­ط¬ظ… ظ…ط­ط³ظˆط¨ ظ…ظ† ط§ظ„ط£ط¨
-    return RepaintBoundary(
+    return AspectRatio(
+      aspectRatio: 9 / 16,
       child: GestureDetector(
         onTap: () {
-          HapticFeedback.selectionClick(); // âœ… ط£ط®ظپ ظ…ظ† lightImpact
+          HapticFeedback.selectionClick();
           onTap();
         },
         child: ClipRRect(
@@ -3016,37 +2620,26 @@ class _ShortCard extends StatelessWidget {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              // â•گâ•گâ•گ Thumbnail â•گâ•گâ•گ
-              _ShortThumbnail(url: video.thumbnail, theme: theme),
-
-              // â•گâ•گâ•گ Gradient - ط«ط§ط¨طھ ظ…ظ† ط§ظ„ط£ط¨ â•گâ•گâ•گ
+              ImageCacheConfig.shortThumbnail(
+                url: video.thumbnail,
+                width: double.infinity,
+                height: double.infinity,
+                fit: BoxFit.cover,
+              ),
               DecoratedBox(decoration: gradient),
 
-              // â•گâ•گâ•گ New Badge â•گâ•گâ•گ
-              if (_isNew())
-                const Positioned(
-                  top: 8,
-                  left: 8,
-                  child: _NewBadge(),
-                ),
-
-              // â•گâ•گâ•گ Menu Icon â•گâ•گâ•گ
-              Positioned(
-                top: 6,
-                right: 6,
-                child: Icon(
-                  Icons.more_vert_rounded,
-                  color: Colors.white.withValues(alpha: 0.9),
-                  size: 20,
-                ),
+              // Red Shorts badge at top-start
+              const PositionedDirectional(
+                top: 8,
+                start: 8,
+                child: _ShortsBadge(),
               ),
 
-              // â•گâ•گâ•گ Info â•گâ•گâ•گ
               Positioned(
                 left: 8,
                 right: 8,
                 bottom: 10,
-                child: _ShortCardInfo(video: video),
+                child: _ShortCardInfo(video: video, theme: theme),
               ),
             ],
           ),
@@ -3054,102 +2647,62 @@ class _ShortCard extends StatelessWidget {
       ),
     );
   }
-
-  bool _isNew() =>
-      DateTime.now().difference(video.publishedAt).inDays < 3;
 }
 
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-// Thumbnail ظ…ظ†ظپطµظ„
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-class _ShortThumbnail extends StatelessWidget {
-  final String url;
-  final ChannelsTheme theme;
-
-  const _ShortThumbnail({
-    required this.url,
-    required this.theme,
-  });
+class _ShortsBadge extends StatelessWidget {
+  const _ShortsBadge();
 
   @override
   Widget build(BuildContext context) {
-    // âœ… shortThumbnail ط§ظ„ظ…ط®طµطµ ط¨ط­ط¬ظ… ط«ط§ط¨طھ
-    return ImageCacheConfig.shortThumbnail(
-      url: url,
-      width: double.infinity,
-      height: double.infinity,
-      fit: BoxFit.cover,
-    );
-  }
-}
-
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-// New Badge - const
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-class _NewBadge extends StatelessWidget {
-  const _NewBadge();
-
-  @override
-  Widget build(BuildContext context) {
-    return const DecoratedBox(
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.all(Radius.circular(4)),
+        color: const Color(0xFFFF0000),
+        borderRadius: BorderRadius.circular(6),
       ),
-      child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-        child: Text(
-          'New',
-          style: TextStyle(
-            fontSize: 10,
-            fontWeight: FontWeight.w800,
-            color: Colors.black,
+      child: const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.bolt_rounded, color: Colors.white, size: 12),
+          SizedBox(width: 2),
+          Text(
+            'Shorts',
+            style: TextStyle(
+              fontSize: 9.5,
+              fontWeight: FontWeight.w800,
+              color: Colors.white,
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
 }
 
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
-// Short Card Info - ظ…ظ†ظپطµظ„
-// â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
 class _ShortCardInfo extends StatelessWidget {
   final YoutubeVideo video;
+  final ChannelsTheme theme;
 
-  const _ShortCardInfo({required this.video});
+  const _ShortCardInfo({required this.video, required this.theme});
 
   @override
   Widget build(BuildContext context) {
-    final hasViews =
-        video.viewCount.isNotEmpty && video.viewCount != '0';
-
+    final hasViews = video.viewCount.isNotEmpty && video.viewCount != '0';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
           video.title,
-          style: const TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-            color: Colors.white,
-            height: 1.25,
-            fontFamily: 'Cairo',
-          ),
-          maxLines: 3,
+          style: theme.shortTitleStyle,
+          maxLines: 2,
           overflow: TextOverflow.ellipsis,
         ),
         if (hasViews) ...[
-          const SizedBox(height: 3),
+          const SizedBox(height: 2),
           Text(
             '${YoutubeService.formatViews(video.viewCount)} مشاهدة',
-            style: const TextStyle(
-              fontSize: 10,
-              color: Color(0xCCFFFFFF),
-              fontWeight: FontWeight.w500,
-              fontFamily: 'Cairo',
-            ),
+            style: theme.shortMetaStyle,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
@@ -3163,13 +2716,13 @@ class _Header extends StatelessWidget {
   final ChannelsTheme theme;
   final double w;
   final int count;
-  final VoidCallback onBack;
+  final VoidCallback? onBack;
 
   const _Header({
     required this.theme,
     required this.w,
     required this.count,
-    required this.onBack,
+    this.onBack,
   });
 
   @override
@@ -3178,23 +2731,25 @@ class _Header extends StatelessWidget {
       padding: EdgeInsets.fromLTRB(w * 0.04, w * 0.02, w * 0.04, w * 0.01),
       child: Row(
         children: [
-          GestureDetector(
-            onTap: onBack,
-            child: Container(
-              padding: EdgeInsets.all(w * 0.025),
-              decoration: BoxDecoration(
-                color: theme.headerIconBg,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: theme.cardBorder),
-              ),
-              child: Icon(
-                Icons.arrow_back_ios_new_rounded,
-                size: (w * 0.045).clamp(16.0, 20.0),
-                color: theme.textColor,
+          if (onBack != null) ...[
+            GestureDetector(
+              onTap: onBack,
+              child: Container(
+                padding: EdgeInsets.all(w * 0.025),
+                decoration: BoxDecoration(
+                  color: theme.headerIconBg,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: theme.cardBorder),
+                ),
+                child: Icon(
+                  Icons.arrow_back_ios_new_rounded,
+                  size: (w * 0.045).clamp(16.0, 20.0),
+                  color: theme.textColor,
+                ),
               ),
             ),
-          ),
-          SizedBox(width: w * 0.03),
+            SizedBox(width: w * 0.03),
+          ],
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -3202,20 +2757,13 @@ class _Header extends StatelessWidget {
               children: [
                 Text(
                   'القنوات العلمية',
-                  style: GoogleFonts.cairo(
-                    fontSize: (w * 0.05).clamp(18.0, 26.0),
-                    fontWeight: FontWeight.w800,
-                    color: theme.textColor,
-                  ),
+                  style: theme.headerTitleStyle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
                 Text(
                   '$count من العلماء والدعاة',
-                  style: GoogleFonts.cairo(
-                    fontSize: (w * 0.028).clamp(10.0, 13.0),
-                    color: theme.subtitleColor,
-                  ),
+                  style: theme.headerSubtitleStyle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -3226,8 +2774,9 @@ class _Header extends StatelessWidget {
           Container(
             padding: EdgeInsets.all(w * 0.025),
             decoration: BoxDecoration(
-              gradient:
-              LinearGradient(colors: theme.avatarRingGradient.take(2).toList()),
+              gradient: LinearGradient(
+                colors: theme.avatarRingGradient.take(2).toList(),
+              ),
               borderRadius: BorderRadius.circular(14),
             ),
             child: Icon(
@@ -3367,45 +2916,51 @@ class _TabBar extends StatelessWidget {
             color: theme.cardBg,
             borderRadius: BorderRadius.circular(11),
             boxShadow: [
-              BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 6),
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.05),
+                blurRadius: 6,
+              ),
             ],
           ),
           indicatorSize: TabBarIndicatorSize.tab,
           dividerColor: Colors.transparent,
           labelPadding: EdgeInsets.zero,
-          tabs: tabs.asMap().entries.map((e) {
-            final sel = controller.index == e.key;
-            final t = e.value;
-            return Tab(
-              child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: w * 0.01),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      t.$1,
-                      size: (w * 0.04).clamp(14.0, 18.0),
-                      color: sel ? t.$3 : theme.inactiveTabText,
-                    ),
-                    SizedBox(width: w * 0.01),
-                    Flexible(
-                      child: Text(
-                        t.$2,
-                        style: GoogleFonts.cairo(
-                          fontSize: (w * 0.028).clamp(10.0, 14.0),
-                          fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
-                          color: sel ? theme.textColor : theme.inactiveTabText,
+          tabs:
+              tabs.asMap().entries.map((e) {
+                final sel = controller.index == e.key;
+                final tab = e.value;
+                return Tab(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: w * 0.01),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          tab.$1,
+                          size: (w * 0.04).clamp(14.0, 18.0),
+                          color: sel ? tab.$3 : theme.inactiveTabText,
                         ),
-                        overflow: TextOverflow.ellipsis,
-                        maxLines: 1,
-                      ),
+                        SizedBox(width: w * 0.01),
+                        Flexible(
+                          child: Text(
+                            tab.$2,
+                            style: GoogleFonts.cairo(
+                              fontSize: (w * 0.028).clamp(10.0, 14.0),
+                              fontWeight:
+                                  sel ? FontWeight.w700 : FontWeight.w500,
+                              color:
+                                  sel ? theme.textColor : theme.inactiveTabText,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                            maxLines: 1,
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-              ),
-            );
-          }).toList(),
+                  ),
+                );
+              }).toList(),
         ),
       ),
     );
@@ -3439,47 +2994,47 @@ class _VideoShimmer extends StatelessWidget {
     return ListView.builder(
       physics: const NeverScrollableScrollPhysics(),
       itemCount: 3,
-      itemBuilder: (_, __) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: double.infinity,
-            height: w * 9 / 16,
-            color: theme.chipBg,
-          ),
-          Padding(
-            padding: EdgeInsets.all(w * 0.03),
-            child: Row(
-              children: [
-                Container(
-                  width: (w * 0.09).clamp(32.0, 40.0),
-                  height: (w * 0.09).clamp(32.0, 40.0),
-                  decoration: BoxDecoration(
-                    color: theme.chipBg,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                SizedBox(width: w * 0.025),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Container(height: 14, color: theme.chipBg),
-                      SizedBox(height: w * 0.015),
-                      FractionallySizedBox(
-                        widthFactor: 0.6,
-                        alignment: AlignmentDirectional.centerStart,
-                        child: Container(height: 12, color: theme.chipBg),
+      itemBuilder:
+          (_, _) => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AspectRatio(
+                aspectRatio: 16 / 9,
+                child: ColoredBox(color: theme.chipBg),
+              ),
+              Padding(
+                padding: EdgeInsets.all(w * 0.03),
+                child: Row(
+                  children: [
+                    Container(
+                      width: (w * 0.095).clamp(36.0, 42.0),
+                      height: (w * 0.095).clamp(36.0, 42.0),
+                      decoration: BoxDecoration(
+                        color: theme.chipBg,
+                        shape: BoxShape.circle,
                       ),
-                    ],
-                  ),
+                    ),
+                    SizedBox(width: w * 0.025),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(height: 14, color: theme.chipBg),
+                          SizedBox(height: w * 0.015),
+                          FractionallySizedBox(
+                            widthFactor: 0.6,
+                            alignment: AlignmentDirectional.centerStart,
+                            child: Container(height: 12, color: theme.chipBg),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+              SizedBox(height: w * 0.02),
+            ],
           ),
-          SizedBox(height: w * 0.02),
-        ],
-      ),
     );
   }
 }
@@ -3506,7 +3061,7 @@ class _EmptyView extends StatelessWidget {
             Icon(
               Icons.search_off_rounded,
               size: (w * 0.12).clamp(40.0, 55.0),
-              color: theme.captionColor.withValues(alpha: 0.3),
+              color: theme.captionColor.withValues(alpha: 0.35),
             ),
             SizedBox(height: w * 0.03),
             Text(
@@ -3615,10 +3170,10 @@ class _TiktokCard extends StatelessWidget {
     final name = data['scholarName']?.toString() ?? '';
     final handle = data['handle']?.toString() ?? '';
     final subs = data['subscribers']?.toString() ?? '';
-    final img = data['channel_image']?.toString() ??
+    final img =
+        data['channel_image']?.toString() ??
         data['scholarImage']?.toString() ??
         '';
-
     final avatarSize = (w * 0.13).clamp(44.0, 60.0);
 
     return GestureDetector(
@@ -3655,13 +3210,14 @@ class _TiktokCard extends StatelessWidget {
                   child: SizedBox(
                     width: avatarSize,
                     height: avatarSize,
-                    child: img.isNotEmpty
-                        ? ImageCacheConfig.channelAvatar(
-                      url: img,
-                      size: avatarSize,
-                      errorWidget: _fb(name, theme, w),
-                    )
-                        : _fb(name, theme, w),
+                    child:
+                        img.isNotEmpty
+                            ? ImageCacheConfig.channelAvatar(
+                              url: img,
+                              size: avatarSize,
+                              errorWidget: _fb(name, theme, w),
+                            )
+                            : _fb(name, theme, w),
                   ),
                 ),
               ),
@@ -3719,36 +3275,33 @@ class _TiktokCard extends StatelessWidget {
               ),
             ),
             SizedBox(width: w * 0.015),
-            Flexible(
-              flex: 0,
-              child: Container(
-                padding: EdgeInsets.symmetric(
-                  horizontal: w * 0.025,
-                  vertical: w * 0.018,
-                ),
-                decoration: BoxDecoration(
-                  color: theme.tiktokBg,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.music_note_rounded,
-                      size: (w * 0.035).clamp(12.0, 16.0),
+            Container(
+              padding: EdgeInsets.symmetric(
+                horizontal: w * 0.025,
+                vertical: w * 0.018,
+              ),
+              decoration: BoxDecoration(
+                color: theme.tiktokBg,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.music_note_rounded,
+                    size: (w * 0.035).clamp(12.0, 16.0),
+                    color: theme.tiktokText,
+                  ),
+                  SizedBox(width: w * 0.008),
+                  Text(
+                    'فتح',
+                    style: GoogleFonts.cairo(
+                      fontSize: (w * 0.026).clamp(9.0, 12.0),
+                      fontWeight: FontWeight.w700,
                       color: theme.tiktokText,
                     ),
-                    SizedBox(width: w * 0.008),
-                    Text(
-                      'فتح',
-                      style: GoogleFonts.cairo(
-                        fontSize: (w * 0.026).clamp(9.0, 12.0),
-                        fontWeight: FontWeight.w700,
-                        color: theme.tiktokText,
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ],
@@ -3761,7 +3314,7 @@ class _TiktokCard extends StatelessWidget {
     color: theme.chipBg,
     child: Center(
       child: Text(
-        name.isNotEmpty ? name[0] : 'طں',
+        name.isNotEmpty ? name[0] : '؟',
         style: GoogleFonts.cairo(
           fontSize: (w * 0.055).clamp(18.0, 24.0),
           fontWeight: FontWeight.w700,
@@ -3772,6 +3325,9 @@ class _TiktokCard extends StatelessWidget {
   );
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// YouTube-Style Scholar / Channel Card (logo + name + formatted subscribers)
+// ─────────────────────────────────────────────────────────────────────────────
 class _ScholarCard extends StatelessWidget {
   final Map<String, dynamic> scholar;
   final ChannelsTheme theme;
@@ -3792,18 +3348,20 @@ class _ScholarCard extends StatelessWidget {
     final category = scholar['category']?.toString() ?? '';
     final country = scholar['country']?.toString() ?? '';
     final flag = scholar['flag']?.toString() ?? '';
-    final image = scholar['image']?.toString() ?? '';
-    final platforms = (scholar['platforms'] as List<dynamic>?)
-        ?.map((e) => Map<String, dynamic>.from(e))
-        .toList() ??
+    final avatarUrl = ChannelMetadataRegistry.extractScholarAvatar(scholar);
+    final subsLabel = ChannelMetadataRegistry.extractScholarSubscribers(scholar);
+    final platforms =
+        (scholar['platforms'] as List<dynamic>?)
+            ?.map((e) => Map<String, dynamic>.from(e as Map))
+            .toList() ??
         [];
 
-    final avatarSize = (w * 0.14).clamp(46.0, 64.0);
+    final avatarSize = (w * 0.145).clamp(48.0, 64.0);
 
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: EdgeInsets.all(w * 0.04),
+        padding: EdgeInsets.all(w * 0.036),
         decoration: BoxDecoration(
           color: theme.cardBg,
           borderRadius: BorderRadius.circular(18),
@@ -3811,10 +3369,10 @@ class _ScholarCard extends StatelessWidget {
           boxShadow: theme.cardShadow,
         ),
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Container(
-              padding: const EdgeInsets.all(3),
+              padding: const EdgeInsets.all(2.5),
               decoration: BoxDecoration(
                 gradient: SweepGradient(colors: [...theme.avatarRingGradient]),
                 shape: BoxShape.circle,
@@ -3829,13 +3387,14 @@ class _ScholarCard extends StatelessWidget {
                   child: SizedBox(
                     width: avatarSize,
                     height: avatarSize,
-                    child: image.isNotEmpty
-                        ? ImageCacheConfig.channelAvatar(
-                      url: image,
-                      size: avatarSize,
-                      errorWidget: _avatarFb(name, theme, w),
-                    )
-                        : _avatarFb(name, theme, w),
+                    child:
+                        avatarUrl.isNotEmpty
+                            ? ImageCacheConfig.channelAvatar(
+                              url: avatarUrl,
+                              size: avatarSize,
+                              errorWidget: _avatarFb(name, theme, w),
+                            )
+                            : _avatarFb(name, theme, w),
                   ),
                 ),
               ),
@@ -3848,29 +3407,32 @@ class _ScholarCard extends StatelessWidget {
                 children: [
                   Text(
                     name,
-                    style: GoogleFonts.cairo(
-                      fontSize: (w * 0.038).clamp(14.0, 17.0),
-                      fontWeight: FontWeight.w700,
-                      color: theme.textColor,
-                    ),
+                    style: theme.scholarNameStyle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  if (title.isNotEmpty)
+                  if (subsLabel.isNotEmpty || title.isNotEmpty)
                     Text(
-                      title,
-                      style: GoogleFonts.cairo(
-                        fontSize: (w * 0.028).clamp(10.0, 13.0),
-                        color: theme.subtitleColor,
-                      ),
-                      maxLines: 2,
+                      subsLabel.isNotEmpty ? subsLabel : title,
+                      style:
+                          subsLabel.isNotEmpty
+                              ? theme.scholarSubsStyle
+                              : theme.scholarTitleStyle,
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                   SizedBox(height: w * 0.01),
                   Wrap(
-                    spacing: w * 0.01,
-                    runSpacing: w * 0.008,
+                    spacing: 6,
+                    runSpacing: 5,
                     children: [
+                      if (category.isNotEmpty)
+                        _chip(
+                          category,
+                          theme.primaryLight,
+                          theme.primaryColor,
+                          w,
+                        ),
                       if (flag.isNotEmpty && country.isNotEmpty)
                         _chip(
                           '$flag $country',
@@ -3878,65 +3440,51 @@ class _ScholarCard extends StatelessWidget {
                           theme.captionColor,
                           w,
                         ),
-                      if (category.isNotEmpty)
-                        _chip(category, theme.primaryLight, theme.primaryColor, w),
-                    ],
-                  ),
-                  SizedBox(height: w * 0.012),
-                  Wrap(
-                    spacing: w * 0.01,
-                    runSpacing: w * 0.008,
-                    children: platforms.map((p) {
-                      final icon = p['icon']?.toString() ?? '';
-                      final isYT = icon == 'youtube';
-                      final isTT = icon == 'tiktok';
-                      return Container(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: w * 0.018,
-                          vertical: w * 0.008,
-                        ),
-                        decoration: BoxDecoration(
-                          color: (isYT
-                              ? Colors.red
-                              : isTT
-                              ? const Color(0xFFEE1D52)
-                              : theme.primaryColor)
-                              .withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              isYT
-                                  ? Icons.play_circle_fill_rounded
-                                  : isTT
-                                  ? Icons.music_note_rounded
-                                  : Icons.link_rounded,
-                              size: (w * 0.03).clamp(11.0, 14.0),
-                              color: isYT
-                                  ? Colors.red
-                                  : isTT
-                                  ? const Color(0xFFEE1D52)
-                                  : theme.primaryColor,
-                            ),
-                            SizedBox(width: w * 0.008),
-                            Flexible(
-                              child: Text(
+                      ...platforms.map((p) {
+                        final icon = p['icon']?.toString() ?? '';
+                        final isYT = icon == 'youtube';
+                        final isTT = icon == 'tiktok';
+                        final color =
+                            isYT
+                                ? const Color(0xFFFF0000)
+                                : isTT
+                                ? const Color(0xFFEE1D52)
+                                : theme.primaryColor;
+                        return Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: color.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                isYT
+                                    ? Icons.play_circle_fill_rounded
+                                    : isTT
+                                    ? Icons.music_note_rounded
+                                    : Icons.link_rounded,
+                                size: 12,
+                                color: color,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
                                 p['name']?.toString() ?? '',
                                 style: GoogleFonts.cairo(
-                                  fontSize: (w * 0.024).clamp(8.0, 11.0),
+                                  fontSize: 10,
                                   fontWeight: FontWeight.w600,
                                   color: theme.textColor,
                                 ),
-                                overflow: TextOverflow.ellipsis,
-                                maxLines: 1,
                               ),
-                            ),
-                          ],
-                        ),
-                      );
-                    }).toList(),
+                            ],
+                          ),
+                        );
+                      }),
+                    ],
                   ),
                 ],
               ),
@@ -3953,7 +3501,7 @@ class _ScholarCard extends StatelessWidget {
   }
 
   Widget _chip(String text, Color bg, Color textColor, double w) => Container(
-    padding: EdgeInsets.symmetric(horizontal: w * 0.015, vertical: 2),
+    padding: EdgeInsets.symmetric(horizontal: w * 0.016, vertical: 2),
     decoration: BoxDecoration(
       color: bg,
       borderRadius: BorderRadius.circular(6),
@@ -3961,9 +3509,9 @@ class _ScholarCard extends StatelessWidget {
     child: Text(
       text,
       style: GoogleFonts.cairo(
-        fontSize: (w * 0.024).clamp(8.0, 11.0),
+        fontSize: (w * 0.024).clamp(9.5, 11.5),
         color: textColor,
-        fontWeight: FontWeight.w500,
+        fontWeight: FontWeight.w600,
       ),
     ),
   );
@@ -3976,7 +3524,7 @@ class _ScholarCard extends StatelessWidget {
     ),
     child: Center(
       child: Text(
-        name.isNotEmpty ? name[0] : 'طں',
+        name.isNotEmpty ? name[0] : '؟',
         style: GoogleFonts.cairo(
           fontSize: (w * 0.055).clamp(18.0, 24.0),
           fontWeight: FontWeight.w700,
@@ -3985,85 +3533,6 @@ class _ScholarCard extends StatelessWidget {
       ),
     ),
   );
-}
-
-class _FeedModeBanner extends StatelessWidget {
-  final ChannelsTheme theme;
-  final double w;
-  final bool isRecent;
-  final int watchedCount;
-
-  const _FeedModeBanner({
-    required this.theme,
-    required this.w,
-    required this.isRecent,
-    required this.watchedCount,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.fromLTRB(w * 0.04, w * 0.02, w * 0.04, w * 0.01),
-      child: Row(
-        children: [
-          Flexible(
-            child: Container(
-              padding: EdgeInsets.symmetric(
-                horizontal: w * 0.03,
-                vertical: w * 0.015,
-              ),
-              decoration: BoxDecoration(
-                color: isRecent
-                    ? Colors.green.withValues(alpha: 0.1)
-                    : Colors.orange.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: isRecent
-                      ? Colors.green.withValues(alpha: 0.3)
-                      : Colors.orange.withValues(alpha: 0.3),
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    isRecent
-                        ? Icons.fiber_new_rounded
-                        : Icons.local_fire_department_rounded,
-                    size: (w * 0.04).clamp(14.0, 18.0),
-                    color: isRecent ? Colors.green : Colors.orange,
-                  ),
-                  SizedBox(width: w * 0.015),
-                  Flexible(
-                    child: Text(
-                      isRecent ? 'فيديوهات حديثة' : 'الأكثر مشاهدة',
-                      style: GoogleFonts.cairo(
-                        fontSize: (w * 0.03).clamp(11.0, 13.0),
-                        fontWeight: FontWeight.w600,
-                        color: isRecent ? Colors.green : Colors.orange,
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                      maxLines: 1,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          if (watchedCount > 0) ...[
-            SizedBox(width: w * 0.02),
-            Text(
-              'شاهدت $watchedCount',
-              style: GoogleFonts.cairo(
-                fontSize: (w * 0.028).clamp(10.0, 12.0),
-                color: theme.captionColor,
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
 }
 
 class _ResumeWatchingSection extends StatelessWidget {
@@ -4084,10 +3553,10 @@ class _ResumeWatchingSection extends StatelessWidget {
     if (videos.isEmpty) return const SizedBox.shrink();
 
     final cardWidth = (w * 0.62).clamp(200.0, 280.0);
-    final thumbHeight = (cardWidth * 0.5).clamp(90.0, 140.0);
+    final thumbHeight = (cardWidth * 0.56).clamp(100.0, 150.0);
 
     return Padding(
-      padding: EdgeInsets.fromLTRB(w * 0.04, 0, w * 0.04, w * 0.03),
+      padding: EdgeInsets.fromLTRB(w * 0.035, w * 0.015, w * 0.035, w * 0.03),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -4100,14 +3569,14 @@ class _ResumeWatchingSection extends StatelessWidget {
               color: theme.textColor,
             ),
           ),
-          SizedBox(height: w * 0.025),
+          SizedBox(height: w * 0.02),
           SizedBox(
-            height: thumbHeight + (w * 0.18).clamp(60.0, 80.0),
+            height: thumbHeight + (w * 0.17).clamp(58.0, 76.0),
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               physics: const BouncingScrollPhysics(),
               itemCount: videos.length,
-              separatorBuilder: (_, __) => SizedBox(width: w * 0.025),
+              separatorBuilder: (_, _) => SizedBox(width: w * 0.025),
               itemBuilder: (_, i) {
                 final video = videos[i];
                 final progress = VideoHistoryService.getProgress(video.id);
@@ -4124,12 +3593,15 @@ class _ResumeWatchingSection extends StatelessWidget {
                           borderRadius: BorderRadius.circular(12),
                           child: Stack(
                             children: [
-                              CachedNetworkImage(
-                                imageUrl: video.thumbnail,
+                              ImageCacheConfig.videoThumbnail(
+                                url:
+                                    video.thumbnail.isNotEmpty
+                                        ? video.thumbnail
+                                        : 'https://i.ytimg.com/vi/${video.id}/hqdefault.jpg',
                                 width: double.infinity,
                                 height: thumbHeight,
                                 fit: BoxFit.cover,
-                                errorWidget: (_, __, ___) => Container(
+                                errorWidget: Container(
                                   height: thumbHeight,
                                   color: theme.chipBg,
                                   child: Icon(
@@ -4140,7 +3612,7 @@ class _ResumeWatchingSection extends StatelessWidget {
                               ),
                               if (video.duration.isNotEmpty)
                                 Positioned(
-                                  bottom: 6,
+                                  bottom: 8,
                                   right: 6,
                                   child: Container(
                                     padding: const EdgeInsets.symmetric(
@@ -4167,9 +3639,11 @@ class _ResumeWatchingSection extends StatelessWidget {
                                 right: 0,
                                 child: LinearProgressIndicator(
                                   value: progress.clamp(0.0, 1.0),
-                                  minHeight: 4,
+                                  minHeight: 3.5,
                                   backgroundColor: Colors.white24,
-                                  color: theme.primaryColor,
+                                  valueColor: const AlwaysStoppedAnimation<Color>(
+                                    Color(0xFFFF0000),
+                                  ),
                                 ),
                               ),
                             ],
@@ -4191,7 +3665,7 @@ class _ResumeWatchingSection extends StatelessWidget {
                         ),
                         SizedBox(height: w * 0.005),
                         Text(
-                          '${(progress * 100).round()}% آ· ${video.channelTitle}',
+                          '${(progress * 100).round()}% • ${video.channelTitle}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: GoogleFonts.cairo(

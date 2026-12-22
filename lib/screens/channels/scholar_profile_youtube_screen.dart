@@ -3,21 +3,22 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:islamic_app/screens/channels/services/channel_background_sync_service.dart';
 import 'package:islamic_app/screens/channels/services/channel_memory_cache_service.dart';
+import 'package:islamic_app/screens/channels/services/channel_metadata_registry.dart';
 import 'package:islamic_app/screens/channels/services/channel_usage_service.dart';
 import 'package:islamic_app/screens/channels/services/channel_videos_cache_service.dart';
+import 'package:islamic_app/screens/channels/services/user_interest_service.dart';
 import 'package:islamic_app/screens/channels/services/video_history_service.dart';
 import 'package:islamic_app/screens/channels/services/youtube_service.dart';
 import 'package:islamic_app/screens/channels/shorts_player_screen.dart';
 import 'package:islamic_app/screens/channels/widgets/channels_theme.dart';
+import 'package:islamic_app/screens/radio/video/services/youtube_player_session.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'cache/image_cache_config.dart';
 import 'helpers/time_format_helper.dart';
 import 'helpers/video_sort_helper.dart';
-import 'video_player_screen.dart';
 import 'scholar_profile_tiktok_screen.dart';
 
 class ScholarProfileYoutubeScreen extends StatefulWidget {
@@ -62,7 +63,6 @@ class _ScholarProfileYoutubeScreenState
   final ValueNotifier<int> _contentVersion = ValueNotifier<int>(0);
 
   Timer? _rebuildDebounce;
-  bool _syncInProgress = false;
 
   List<YoutubeVideo> _lastRegularBuilt = [];
   List<YoutubeVideo> _lastShortsBuilt = [];
@@ -84,7 +84,27 @@ class _ScholarProfileYoutubeScreenState
     _tabController = TabController(length: 5, vsync: this);
     _tabController.addListener(_handleTabChange);
     _scrollController.addListener(_onScroll);
+    _hydrateScholarPlatformFields();
     _initAndLoad();
+  }
+
+  /// Synchronously populates YouTube platform metadata (URL, handle, channelId)
+  /// from [widget.scholar] so the header renders immediately (0ms).
+  void _hydrateScholarPlatformFields() {
+    final platforms = widget.scholar['platforms'] as List<dynamic>? ?? [];
+    for (final p in platforms) {
+      if (p is! Map) continue;
+      final pm = Map<String, dynamic>.from(p);
+      if (pm['icon'] == 'youtube') {
+        final cid = pm['channelId']?.toString().trim();
+        final handle = pm['handle']?.toString().trim();
+        final resolvedUrl = ChannelMetadataRegistry.extractYoutubePlatformUrl(pm);
+        if (cid != null && cid.isNotEmpty) _youtubeChannelId = cid;
+        if (handle != null && handle.isNotEmpty) _youtubeHandle = handle;
+        if (resolvedUrl.isNotEmpty) _youtubeChannelUrl = resolvedUrl;
+        break;
+      }
+    }
   }
 
   Future<void> _initAndLoad() async {
@@ -284,44 +304,45 @@ class _ScholarProfileYoutubeScreenState
     try {
       final platforms = widget.scholar['platforms'] as List<dynamic>? ?? [];
 
-      String? url;
+      String url = '';
       String? handle;
+      String? providedChannelId;
 
       for (final p in platforms) {
+        if (p is! Map) continue;
         final pm = Map<String, dynamic>.from(p);
         if (pm['icon'] == 'youtube') {
-          url = pm['url']?.toString();
-          handle = pm['handle']?.toString();
+          handle = pm['handle']?.toString().trim();
+          providedChannelId = pm['channelId']?.toString().trim();
+          url = ChannelMetadataRegistry.extractYoutubePlatformUrl(pm);
           break;
         }
       }
 
-      if (url == null || url.isEmpty) {
+      if (url.isEmpty &&
+          (providedChannelId == null || providedChannelId.isEmpty) &&
+          (handle == null || handle.isEmpty)) {
         if (mounted) setState(() => _loadingVideos = false);
         return;
+      }
+
+      if (url.isEmpty) {
+        if (providedChannelId != null && providedChannelId.isNotEmpty) {
+          url = 'https://www.youtube.com/channel/$providedChannelId';
+        } else if (handle != null && handle.isNotEmpty) {
+          final normalized = handle.startsWith('@') ? handle : '@$handle';
+          url = 'https://www.youtube.com/$normalized';
+        }
       }
 
       _youtubeChannelUrl = url;
       _youtubeHandle = handle;
 
-      String? providedChannelId;
-
-      for (final p in platforms) {
-        final pm = Map<String, dynamic>.from(p);
-        if (pm['icon'] == 'youtube') {
-          url = pm['url']?.toString();
-          handle = pm['handle']?.toString();
-          providedChannelId = pm['channelId']?.toString();
-          break;
-        }
-      }
-
-
-    _youtubeChannelId = await YoutubeService.resolveChannelId(
-    providedChannelId: providedChannelId,
-    channelUrl: url!,
-    handle: handle,
-    );
+      _youtubeChannelId = await YoutubeService.resolveChannelId(
+        providedChannelId: providedChannelId,
+        channelUrl: url,
+        handle: handle,
+      );
 
       if (_youtubeChannelId == null) {
         if (mounted) setState(() => _loadingVideos = false);
@@ -1005,10 +1026,21 @@ class _ScholarProfileYoutubeScreenState
     } catch (_) {}
   }
 
-  Future<void> _openVideoPlayer(YoutubeVideo video) async {
-    await ChannelUsageService.markVideoStarted(
-      channelId: _usageChannelKey,
-      videoId: video.id,
+  void _openVideoPlayer(YoutubeVideo video) {
+    unawaited(
+      UserInterestService.trackVideoClick(
+        videoId: video.id,
+        channelId: video.channelId.isNotEmpty ? video.channelId : _usageChannelKey,
+        channelTitle: video.channelTitle,
+        videoTitle: video.title,
+        description: video.description,
+      ),
+    );
+    unawaited(
+      ChannelUsageService.markVideoStarted(
+        channelId: _usageChannelKey,
+        videoId: video.id,
+      ),
     );
 
     final isShort = YoutubeService.isLikelyShortVideo(video);
@@ -1017,7 +1049,6 @@ class _ScholarProfileYoutubeScreenState
       final shortsList = _shortsVideos.isNotEmpty ? _shortsVideos : [video];
       final index = shortsList.indexWhere((v) => v.id == video.id);
 
-      if (!mounted) return;
       Navigator.push(
         context,
         MaterialPageRoute(
@@ -1035,27 +1066,38 @@ class _ScholarProfileYoutubeScreenState
       return;
     }
 
-    if (!mounted) return;
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder:
-            (_) => VideoPlayerScreen(
-              videoId: video.id,
-              title: video.title,
-              channelTitle: video.channelTitle,
-              channelId: video.channelId,
-              viewCount: YoutubeService.formatViews(video.viewCount),
-              publishedAt: TimeFormatHelper.shortTimeAgoArabic(
-                video.publishedAt,
-              ),
-            ),
+    final avatarUrl =
+        _channelInfo?.thumbnail.isNotEmpty == true
+            ? _channelInfo!.thumbnail
+            : ChannelMetadataRegistry.extractScholarAvatar(widget.scholar);
+    final subsLabel =
+        _channelInfo?.subscriberCount.isNotEmpty == true
+            ? ChannelMetadataRegistry.formatSubscribers(
+              _channelInfo!.subscriberCount,
+            )
+            : ChannelMetadataRegistry.extractScholarSubscribers(widget.scholar);
+
+    unawaited(
+      YouTubePlayerSession().open(
+        url:
+            video.url.isNotEmpty
+                ? video.url
+                : 'https://www.youtube.com/watch?v=${video.id}',
+        title: video.title,
+        subtitle: video.channelTitle,
+        primary: Theme.of(context).colorScheme.primary,
+        publishedAt: video.publishedAt.toIso8601String(),
+        isChannelVideo: true,
+        channelId:
+            video.channelId.isNotEmpty
+                ? video.channelId
+                : (_youtubeChannelId ?? ''),
+        viewCount: YoutubeService.formatViews(video.viewCount),
+        channelAvatarUrl: avatarUrl,
+        channelSubscribers: subsLabel,
+        description: video.description,
       ),
-    ).then((_) {
-      if (mounted) {
-        _scheduleLightRebuild(immediate: true);
-      }
-    });
+    );
   }
 
   Widget _withRefresh({
@@ -1077,7 +1119,18 @@ class _ScholarProfileYoutubeScreenState
     final w = mq.size.width;
 
     final name = widget.scholar['name']?.toString() ?? '';
-    final image = widget.scholar['image']?.toString() ?? '';
+    final registryMeta = ChannelMetadataRegistry.lookup(
+      channelId: _youtubeChannelId ?? '',
+      handle: _youtubeHandle ?? '',
+      channelTitle: name,
+    );
+    final hydratedAvatar =
+        _channelInfo?.thumbnail.isNotEmpty == true
+            ? _channelInfo!.thumbnail
+            : (registryMeta?.avatarUrl.isNotEmpty == true
+                ? registryMeta!.avatarUrl
+                : ChannelMetadataRegistry.extractScholarAvatar(widget.scholar));
+    final image = hydratedAvatar;
 
     return Directionality(
       textDirection: TextDirection.rtl,
@@ -1203,7 +1256,7 @@ class _ScholarProfileYoutubeScreenState
                     ? _buildLoading(theme, w)
                     : ValueListenableBuilder<int>(
                       valueListenable: _contentVersion,
-                      builder: (context, _, __) {
+                      builder: (context, _, _) {
                         return TabBarView(
                           controller: _tabController,
                           children: [
@@ -1262,6 +1315,35 @@ class _ScholarProfileYoutubeScreenState
     // ط­ط³ط§ط¨ ظ…ط§ ط¥ط°ط§ ظƒط§ظ† ط§ظ„ظ‡ظٹط¯ط± ط¶ظٹظ‚ط§ظ‹
     final isCompact = headerH < 260;
 
+    final handleText =
+        (_youtubeHandle != null && _youtubeHandle!.isNotEmpty)
+            ? (_youtubeHandle!.startsWith('@')
+                ? _youtubeHandle!
+                : '@$_youtubeHandle')
+            : (_channelInfo?.title.isNotEmpty == true
+                ? '@${_channelInfo!.title}'
+                : '');
+    final networkSubs = _channelInfo?.subscriberCount.trim() ?? '';
+    final formattedNetworkSubs =
+        (networkSubs.isNotEmpty && networkSubs != '0')
+            ? ChannelMetadataRegistry.formatSubscribers(networkSubs)
+            : '';
+    final hydratedSubs =
+        formattedNetworkSubs.isNotEmpty
+            ? formattedNetworkSubs
+            : (ChannelMetadataRegistry.extractScholarSubscribers(
+                  widget.scholar,
+                ).isNotEmpty
+                ? ChannelMetadataRegistry.extractScholarSubscribers(
+                  widget.scholar,
+                )
+                : (ChannelMetadataRegistry.lookup(
+                      channelId: _youtubeChannelId ?? '',
+                      handle: _youtubeHandle ?? '',
+                      channelTitle: name,
+                    )?.subscribersFormatted ??
+                    ''));
+
     return Container(
       decoration: BoxDecoration(
         gradient: LinearGradient(
@@ -1316,9 +1398,9 @@ class _ScholarProfileYoutubeScreenState
                 overflow: TextOverflow.ellipsis,
               ),
               if (!isCompact) SizedBox(height: w * 0.005),
-              if (_channelInfo != null)
+              if (handleText.isNotEmpty)
                 Text(
-                  '@${_channelInfo!.title}',
+                  handleText,
                   style: GoogleFonts.cairo(
                     fontSize: (w * 0.028).clamp(10.0, 13.0),
                     color: theme.subtitleColor,
@@ -1327,33 +1409,36 @@ class _ScholarProfileYoutubeScreenState
                   overflow: TextOverflow.ellipsis,
                 ),
               SizedBox(height: isCompact ? w * 0.008 : w * 0.015),
-              if (_channelInfo != null)
+              if (hydratedSubs.isNotEmpty || _allVideos.isNotEmpty)
                 Wrap(
                   alignment: WrapAlignment.center,
                   spacing: w * 0.015,
                   runSpacing: w * 0.005,
                   children: [
-                    Text(
-                      '${YoutubeService.formatCount(_channelInfo!.subscriberCount)} مشترك',
-                      style: GoogleFonts.cairo(
-                        fontSize: (w * 0.026).clamp(9.0, 13.0),
-                        color: theme.captionColor,
+                    if (hydratedSubs.isNotEmpty)
+                      Text(
+                        hydratedSubs,
+                        style: GoogleFonts.cairo(
+                          fontSize: (w * 0.026).clamp(9.0, 13.0),
+                          color: theme.captionColor,
+                        ),
                       ),
-                    ),
-                    Text(
-                      '•',
-                      style: GoogleFonts.cairo(
-                        color: theme.captionColor,
-                        fontSize: (w * 0.026).clamp(9.0, 13.0),
+                    if (hydratedSubs.isNotEmpty && _allVideos.isNotEmpty)
+                      Text(
+                        '•',
+                        style: GoogleFonts.cairo(
+                          color: theme.captionColor,
+                          fontSize: (w * 0.026).clamp(9.0, 13.0),
+                        ),
                       ),
-                    ),
-                    Text(
-                      '${_allVideos.length} فيديو',
-                      style: GoogleFonts.cairo(
-                        fontSize: (w * 0.026).clamp(9.0, 13.0),
-                        color: theme.captionColor,
+                    if (_allVideos.isNotEmpty)
+                      Text(
+                        '${_allVideos.length} فيديو',
+                        style: GoogleFonts.cairo(
+                          fontSize: (w * 0.026).clamp(9.0, 13.0),
+                          color: theme.captionColor,
+                        ),
                       ),
-                    ),
                   ],
                 ),
               SizedBox(height: isCompact ? w * 0.012 : w * 0.025),
@@ -1485,7 +1570,7 @@ class _ScholarProfileYoutubeScreenState
               scrollDirection: Axis.horizontal,
               physics: const BouncingScrollPhysics(),
               itemCount: min(_shortsVideos.length, 10),
-              separatorBuilder: (_, __) => SizedBox(width: w * 0.02),
+              separatorBuilder: (_, _) => SizedBox(width: w * 0.02),
               itemBuilder:
                   (_, i) => RepaintBoundary(
                     child: _ShortsCard(
@@ -1540,7 +1625,7 @@ class _ScholarProfileYoutubeScreenState
       ),
       padding: EdgeInsets.all(w * 0.04),
       itemCount: videos.length + 1,
-      separatorBuilder: (_, __) => SizedBox(height: w * 0.025),
+      separatorBuilder: (_, _) => SizedBox(height: w * 0.025),
       itemBuilder: (_, i) {
         if (i == videos.length) {
           return _BottomLoadMoreSection(
@@ -1652,7 +1737,7 @@ class _ScholarProfileYoutubeScreenState
       ),
       padding: EdgeInsets.all(w * 0.04),
       itemCount: liveVideos.length + 1,
-      separatorBuilder: (_, __) => SizedBox(height: w * 0.025),
+      separatorBuilder: (_, _) => SizedBox(height: w * 0.025),
       itemBuilder: (_, i) {
         if (i == liveVideos.length) {
           return _BottomLoadMoreSection(
@@ -1721,15 +1806,29 @@ class _ScholarProfileYoutubeScreenState
         if (category.isNotEmpty) _buildInfoRow('التصنيف', category, theme, w),
         if (country.isNotEmpty)
           _buildInfoRow('البلد', '$flag $country', theme, w),
-        if (_channelInfo != null) ...[
+        if (_channelInfo != null &&
+                _channelInfo!.subscriberCount.trim().isNotEmpty &&
+                _channelInfo!.subscriberCount.trim() != '0') ...[
           _buildInfoRow(
             'المشتركين',
             YoutubeService.formatCount(_channelInfo!.subscriberCount),
             theme,
             w,
           ),
-          _buildInfoRow('عدد الفيديوهات', _channelInfo!.videoCount, theme, w),
+        ] else if (ChannelMetadataRegistry.extractScholarSubscribers(
+          widget.scholar,
+        ).isNotEmpty) ...[
+          _buildInfoRow(
+            'المشتركين',
+            ChannelMetadataRegistry.extractScholarSubscribers(widget.scholar),
+            theme,
+            w,
+          ),
         ],
+        if (_channelInfo != null &&
+            _channelInfo!.videoCount.trim().isNotEmpty &&
+            _channelInfo!.videoCount.trim() != '0')
+          _buildInfoRow('عدد الفيديوهات', _channelInfo!.videoCount, theme, w),
         _buildInfoRow('إجمالي المحمّل', '${_allVideos.length}', theme, w),
         SizedBox(height: w * 0.08),
       ],

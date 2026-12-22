@@ -33,7 +33,9 @@ class _ScholarProfileTiktokScreenState
       widget.tiktokData['handle']?.toString() ?? '';
 
   String get _url {
-    final direct = widget.tiktokData['url']?.toString() ?? '';
+    final direct =
+        (widget.tiktokData['url'] ?? widget.tiktokData['link'])?.toString().trim() ??
+        '';
     if (direct.isNotEmpty) return direct;
 
     final clean = _handle.startsWith('@') ? _handle.substring(1) : _handle;
@@ -220,8 +222,16 @@ class _ScholarProfileTiktokScreenState
         value: SystemUiOverlayStyle.light.copyWith(
           statusBarColor: Colors.transparent,
         ),
-        child: WillPopScope(
-          onWillPop: _handleBack,
+        child: PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, _) async {
+            if (didPop) return;
+            final navigator = Navigator.of(context);
+            final shouldPop = await _handleBack();
+            if (shouldPop && mounted) {
+              navigator.pop();
+            }
+          },
           child: Scaffold(
             backgroundColor: bgColor,
             body: SafeArea(
@@ -242,10 +252,11 @@ class _ScholarProfileTiktokScreenState
                       children: [
                         IconButton(
                           onPressed: () async {
+                            final navigator = Navigator.of(context);
                             if (await _controller.canGoBack()) {
                               await _controller.goBack();
-                            } else {
-                              if (mounted) Navigator.pop(context);
+                            } else if (mounted) {
+                              navigator.pop();
                             }
                           },
                           icon: const Icon(
