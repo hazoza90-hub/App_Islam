@@ -70,7 +70,7 @@ class NativeExoVideoPlugin(
         private var sharedDiskCache: SimpleCache? = null
 
         @Synchronized
-        private fun getOrCreateDiskCache(context: Context): SimpleCache? {
+        internal fun getOrCreateDiskCache(context: Context): SimpleCache? {
             sharedDiskCache?.let { return it }
             return try {
                 val appCtx = context.applicationContext

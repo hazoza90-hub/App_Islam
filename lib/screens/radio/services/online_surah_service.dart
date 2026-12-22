@@ -10,7 +10,9 @@ import '../data/quran_data.dart';
 import '../data/recitation_categories_data.dart';
 import '../video/services/video_size_service.dart';
 import '../widgets_recitations_screen/services/duration_cache_service.dart';
+import 'audio_cache_proxy_service.dart';
 import 'audio_player_factory.dart';
+import 'redirect_url_cache.dart';
 
 class OnlineSurahService extends ChangeNotifier {
   static final OnlineSurahService _instance = OnlineSurahService._internal();
@@ -209,16 +211,33 @@ class OnlineSurahService extends ChangeNotifier {
       Object? lastError;
       for (int attempt = 0; attempt < 2; attempt++) {
         if (requestId != _playRequestId) return;
+        final cachedRedirect = RedirectUrlCache().getCached(url);
+        final useCached =
+            attempt == 0 &&
+            cachedRedirect != null &&
+            RedirectUrlCache.isCacheableRedirectSource(url);
+        final requestUrl = useCached ? cachedRedirect : url;
+        final proxyUrl =
+            attempt == 0
+                ? await AudioCacheProxyService().getProxyUrl(
+                  url,
+                  effectiveUrl: requestUrl,
+                  isLive: false,
+                )
+                : null;
+        final playUri = proxyUrl ?? requestUrl;
         try {
-          // Omit custom headers so just_audio streams HTTPS directly via ExoPlayer
-          // without routing through its local 127.0.0.1 Dart proxy.
-          final source = AudioSource.uri(Uri.parse(url));
+          // Omit custom headers so just_audio never spins up its own proxy.
+          final source = AudioSource.uri(Uri.parse(playUri));
           await _player!
               .setAudioSource(source, preload: false)
               .timeout(const Duration(seconds: 22));
           loaded = true;
           break;
         } catch (e) {
+          if (useCached) {
+            RedirectUrlCache().invalidateIfMatches(url, requestUrl);
+          }
           lastError = e;
           if (attempt == 0) {
             try {

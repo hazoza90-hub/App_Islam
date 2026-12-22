@@ -27,6 +27,7 @@ class MainActivity : AudioServiceActivity() {
         val speechChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "native_speech")
         speechPlugin = NativeSpeechPlugin(this, speechChannel)
         nativeExoVideoPlugin = NativeExoVideoPlugin(this, flutterEngine)
+        NativeAudioCacheProxy.attach(this, flutterEngine)
 
         createAllNotificationChannels()
         DailyRescheduleManager.scheduleDailyReschedule(this)
@@ -407,6 +408,7 @@ class MainActivity : AudioServiceActivity() {
         speechPlugin?.dispose()
         nativeExoVideoPlugin?.disposeAll()
         nativeExoVideoPlugin = null
+        NativeAudioCacheProxy.detach()
         super.onDestroy()
     }
 }

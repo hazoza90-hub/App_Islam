@@ -11,6 +11,7 @@ import '../data/recitation_categories_data.dart';
 import '../models/radio_station.dart';
 import '../video/services/video_size_service.dart';
 import '../widgets_recitations_screen/services/duration_cache_service.dart';
+import 'audio_cache_proxy_service.dart';
 import 'audio_player_factory.dart';
 import 'redirect_url_cache.dart';
 
@@ -324,10 +325,22 @@ class RadioIntillegence extends ChangeNotifier {
               cachedRedirect != null &&
               RedirectUrlCache.isCacheableRedirectSource(targetUrl);
           final requestUrl = useCached ? cachedRedirect : targetUrl;
+          // On attempt 0 for non-live recitations, stream through our loopback
+          // proxy backed by the shared 128 MB SimpleCache (zero double-load,
+          // instant reopen, captures 302 into RedirectUrlCache). Attempt 1
+          // falls back directly to HTTPS without proxy for 100% reliability.
+          final proxyUrl =
+              (!isLive && attempt == 0)
+                  ? await AudioCacheProxyService().getProxyUrl(
+                    targetUrl,
+                    effectiveUrl: requestUrl,
+                    isLive: isLive,
+                  )
+                  : null;
+          final playUri = proxyUrl ?? requestUrl;
           try {
-            // Omit custom headers so just_audio streams HTTPS directly via ExoPlayer
-            // without routing through its local 127.0.0.1 Dart proxy.
-            final source = AudioSource.uri(Uri.parse(requestUrl));
+            // Omit custom headers so just_audio never spins up its own proxy.
+            final source = AudioSource.uri(Uri.parse(playUri));
             await _player
                 .setAudioSource(
                   source,

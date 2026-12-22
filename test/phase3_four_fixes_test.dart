@@ -22,8 +22,8 @@ void main() {
       late SmartVideoController activeController;
 
       manager.configureForTest(
-        networkStallTimeout: const Duration(milliseconds: 120),
-        networkMaxTimeout: const Duration(milliseconds: 600),
+        networkStallTimeout: const Duration(milliseconds: 250),
+        networkMaxTimeout: const Duration(milliseconds: 1500),
         stallPollInterval: const Duration(milliseconds: 30),
         retryDelay: const Duration(milliseconds: 20),
         controllerFactory: (url, isNet) {
@@ -33,8 +33,8 @@ void main() {
             source: url,
             isNetwork: isNet,
             onInitialize: () async {
-              // Simulate steady 4.04 MB moov progress spanning 220ms (> 120ms stallTimeout).
-              for (int i = 1; i <= 5; i++) {
+              // Simulate steady 4.04 MB moov progress spanning ~450ms (> 250ms stallTimeout).
+              for (int i = 1; i <= 10; i++) {
                 await Future<void>.delayed(const Duration(milliseconds: 45));
                 activeController.applyNativeEventForTest({
                   'playerId': 1,
@@ -46,7 +46,7 @@ void main() {
                 'playerId': 1,
                 'isInitialized': true,
                 'durationMs': 10000,
-                'bytesReceived': 600000,
+                'bytesReceived': 1100000,
               });
               readyCompleter.complete();
             },
@@ -60,7 +60,7 @@ void main() {
       );
       expect(attempts, 1);
       expect(controller.value.isInitialized, isTrue);
-      expect(controller.bytesReceived, 600000);
+      expect(controller.bytesReceived, 1100000);
     });
 
     test('stalls without retry from byte 0 once bytes already flowed', () async {
