@@ -95,7 +95,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     if (!YouTubePlayerSession().isHidden) {
       unawaited(YouTubePlayerSession().close());
     }
-    unawaited(WakelockPlus.enable());
+    unawaited(WakelockPlus.enable().catchError((_) {}));
 
     final adopted = widget.initialController;
     if (adopted != null && !adopted.isDisposed) {
@@ -157,10 +157,10 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       try {
         unawaited(_controller?.pause() ?? Future<void>.value());
       } catch (_) {}
-      unawaited(WakelockPlus.disable());
+      unawaited(WakelockPlus.disable().catchError((_) {}));
     } else if (state == AppLifecycleState.resumed) {
       if (_controller?.value.isPlaying == true) {
-        unawaited(WakelockPlus.enable());
+        unawaited(WakelockPlus.enable().catchError((_) {}));
       }
     }
   }
@@ -418,7 +418,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       VideoSizeService().resumeAfterMedia();
     }
 
-    unawaited(WakelockPlus.disable());
+    unawaited(WakelockPlus.disable().catchError((_) {}));
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     unawaited(
       SystemChrome.setPreferredOrientations(const [DeviceOrientation.portraitUp]),

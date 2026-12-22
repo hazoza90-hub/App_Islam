@@ -132,35 +132,47 @@ class RecCategorySection extends StatelessWidget {
                             color: Colors.white.withValues(alpha: 0.18),
                             borderRadius: BorderRadius.circular(8),
                           ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (category.items.isEmpty &&
-                                  RecitationCategoriesData.hasPendingRemoteFiles(
-                                    category.id,
-                                  )) ...[
-                                Icon(
-                                  Icons.cloud_download_outlined,
-                                  size: badgeSize + 2,
-                                  color: Colors.white.withValues(alpha: 0.9),
-                                ),
-                                const SizedBox(width: 4),
-                              ],
-                              Text(
-                                category.items.isEmpty &&
-                                        RecitationCategoriesData
-                                            .hasPendingRemoteFiles(category.id)
-                                    ? 'تحميل عند الفتح'
-                                    : context.tr.radioItemsCount(
-                                      category.items.length,
+                          child: Builder(
+                            builder: (_) {
+                              final displayCount =
+                                  category.items.isNotEmpty
+                                      ? category.items.length
+                                      : RecitationCategoriesData
+                                          .cachedItemCount(category.id);
+                              final showRemoteBadge =
+                                  displayCount == null &&
+                                  RecitationCategoriesData
+                                      .hasPendingRemoteFiles(category.id);
+                              return Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (showRemoteBadge) ...[
+                                    Icon(
+                                      Icons.cloud_download_outlined,
+                                      size: badgeSize + 2,
+                                      color: Colors.white.withValues(
+                                        alpha: 0.9,
+                                      ),
                                     ),
-                                style: GoogleFonts.cairo(
-                                  fontSize: badgeSize,
-                                  fontWeight: FontWeight.w700,
-                                  color: Colors.white.withValues(alpha: 0.9),
-                                ),
-                              ),
-                            ],
+                                    const SizedBox(width: 4),
+                                  ],
+                                  Text(
+                                    showRemoteBadge
+                                        ? 'تحميل عند الفتح'
+                                        : context.tr.radioItemsCount(
+                                          displayCount ?? 0,
+                                        ),
+                                    style: GoogleFonts.cairo(
+                                      fontSize: badgeSize,
+                                      fontWeight: FontWeight.w700,
+                                      color: Colors.white.withValues(
+                                        alpha: 0.9,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              );
+                            },
                           ),
                         ),
                       ],
@@ -201,7 +213,7 @@ class RecCategorySection extends StatelessWidget {
         if (thumbnail?.isNotEmpty ?? false) return thumbnail;
       }
     }
-    return null;
+    return RecitationCategoriesData.cachedThumbnailUrl(category.id);
   }
 }
 

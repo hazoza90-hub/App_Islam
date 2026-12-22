@@ -10,11 +10,46 @@ import 'package:webview_flutter/webview_flutter.dart';
 // ignore: depend_on_referenced_packages
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
-import '../../models/recitation_models.dart';
+import '../../../channels/services/channels_prefetch_service.dart';
+import '../../../channels/services/feed_cache_service.dart';
+import '../../../channels/services/youtube_service.dart';
+import '../../data/recitation_categories_data.dart';
 import '../../services/audio_coordinator.dart';
+import '../../widgets_recitations_screen/services/duration_cache_service.dart';
 import 'direct_video_player_session.dart';
+import 'playback_position_service.dart';
+import 'video_size_service.dart';
 
 enum YouTubePlayerViewMode { hidden, expanded, fullscreen, minimized }
+
+enum YouTubeErrorKind { none, embedBlocked, notFound, invalidId, networkOrTimeout }
+
+@immutable
+class YouTubePlaybackTick {
+  final double currentSeconds;
+  final double durationSeconds;
+  final double bufferedFraction;
+
+  const YouTubePlaybackTick({
+    this.currentSeconds = 0,
+    this.durationSeconds = 0,
+    this.bufferedFraction = 0,
+  });
+
+  double get bufferedSeconds =>
+      (durationSeconds * bufferedFraction).clamp(0.0, durationSeconds);
+
+  @override
+  bool operator ==(Object other) =>
+      other is YouTubePlaybackTick &&
+      other.currentSeconds == currentSeconds &&
+      other.durationSeconds == durationSeconds &&
+      other.bufferedFraction == bufferedFraction;
+
+  @override
+  int get hashCode =>
+      Object.hash(currentSeconds, durationSeconds, bufferedFraction);
+}
 
 /// جلسة مشغل يوتيوب موحدة ودائمة طوال حياة التطبيق.
 /// تحتفظ بـ WebViewController و GlobalKey ثابتين لتجنب إعادة تحميل الفيديو
@@ -40,8 +75,13 @@ class YouTubePlayerSession extends ChangeNotifier {
   String _subtitle = '';
   String? _publishedAt;
   Color _primaryColor = const Color(0xFF123C33);
+  bool _isChannelVideo = false;
+  String _channelId = '';
+  String _viewCount = '';
 
   static const String _qualityPrefKey = 'yt_selected_quality';
+  static const String _captionsPrefKey = 'yt_captions_enabled';
+  static const Duration readyTimeoutDuration = Duration(seconds: 18);
   static const List<String> availableQualities = [
     'auto',
     'hd1080',
@@ -55,18 +95,27 @@ class YouTubePlayerSession extends ChangeNotifier {
   bool _isPageLoading = false;
   bool _isReady = false;
   bool _hasError = false;
+  YouTubeErrorKind _errorKind = YouTubeErrorKind.none;
+  int? _errorCode;
   bool _isSpeedMenuOpen = false;
   bool _isQualityMenuOpen = false;
   bool _isJsSwitchPending = false;
   bool _qualityLoaded = false;
   String _selectedQuality = 'auto';
+  bool _captionsEnabled = false;
   int _loadGeneration = 0;
   int _ytState = -1; // -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued
   double _currentSeconds = 0;
   double _durationSeconds = 0;
   double _bufferedFraction = 0.0;
+  int _lastSavedSecond = -1;
   double _playbackRate = 1.0;
   bool _isMuted = false;
+
+  /// Emits high-frequency 500ms playback progress ticks separately so the
+  /// overlay shell, WebView wrapper, and playlist do NOT rebuild twice/sec.
+  final ValueNotifier<YouTubePlaybackTick> tickNotifier =
+      ValueNotifier<YouTubePlaybackTick>(const YouTubePlaybackTick());
 
   Timer? _readyTimeoutTimer;
   Timer? _resizeTimer120;
@@ -97,13 +146,19 @@ class YouTubePlayerSession extends ChangeNotifier {
   String get subtitle => _subtitle;
   String? get publishedAt => _publishedAt;
   Color get primaryColor => _primaryColor;
+  bool get isChannelVideo => _isChannelVideo;
+  String get channelId => _channelId;
+  String get viewCount => _viewCount;
 
   bool get isPageLoading => _isPageLoading;
   bool get isReady => _isReady;
   bool get hasError => _hasError;
+  YouTubeErrorKind get errorKind => _errorKind;
+  int? get errorCode => _errorCode;
   bool get isSpeedMenuOpen => _isSpeedMenuOpen;
   bool get isQualityMenuOpen => _isQualityMenuOpen;
   String get selectedQuality => _selectedQuality;
+  bool get captionsEnabled => _captionsEnabled;
   bool get isPlaying => _ytState == 1;
   bool get isBuffering => _isPageLoading || _ytState == 3;
   double get currentSeconds => _currentSeconds;
@@ -205,18 +260,95 @@ class YouTubePlayerSession extends ChangeNotifier {
     _hasError = false;
     _ytState = 1;
     _durationSeconds = duration;
+    _emitTick();
     _cancelReadyTimeout();
     notifyListeners();
   }
 
+  void _emitTick() {
+    final next = YouTubePlaybackTick(
+      currentSeconds: _currentSeconds,
+      durationSeconds: _durationSeconds,
+      bufferedFraction: _bufferedFraction,
+    );
+    if (tickNotifier.value != next) {
+      tickNotifier.value = next;
+    }
+  }
+
+  static YouTubeErrorKind classifyErrorCode(int? code) {
+    switch (code) {
+      case 101:
+      case 150:
+        return YouTubeErrorKind.embedBlocked;
+      case 100:
+        return YouTubeErrorKind.notFound;
+      case 2:
+        return YouTubeErrorKind.invalidId;
+      default:
+        return YouTubeErrorKind.networkOrTimeout;
+    }
+  }
+
+  void _pauseBackgroundServices() {
+    if (_testMode) return;
+    DurationCacheService().cancelBackgroundProbes();
+    RecitationCategoriesData.pauseBackgroundSync();
+    ChannelsPrefetchService.pauseForActiveMedia();
+    VideoSizeService().pauseForActiveMedia();
+    YoutubeService.pauseBackgroundSync();
+  }
+
+  void _resumeBackgroundServicesIfIdle() {
+    if (_testMode) return;
+    if (!AudioCoordinator().hasActivePlayer &&
+        !DirectVideoPlayerSession().isActive) {
+      DurationCacheService().resumeBackgroundProbes();
+      RecitationCategoriesData.resumeBackgroundSync();
+      ChannelsPrefetchService.resumeAfterMedia();
+      VideoSizeService().resumeAfterMedia();
+      YoutubeService.resumeBackgroundSync();
+    }
+  }
+
+  void _saveCurrentPositionNow() {
+    if (_testMode) return;
+    final id = _videoId;
+    if (id == null || id.isEmpty) return;
+    final sec = _currentSeconds.floor();
+    if (sec <= 3) return;
+    if (_durationSeconds > 0 && _currentSeconds >= _durationSeconds * 0.95) {
+      unawaited(PlaybackPositionService().clearPosition('yt_$id'));
+      _lastSavedSecond = -1;
+      return;
+    }
+    _lastSavedSecond = sec;
+    unawaited(
+      PlaybackPositionService().savePosition(
+        'yt_$id',
+        Duration(seconds: sec),
+      ),
+    );
+  }
+
+  Future<int> _loadStartSeconds(String videoId) async {
+    if (_testMode) return 0;
+    final saved = await PlaybackPositionService().getPositionAsync(
+      'yt_$videoId',
+    );
+    return saved.inSeconds > 3 ? saved.inSeconds : 0;
+  }
+
   @visibleForTesting
-  void simulateErrorForTest() {
+  void simulateErrorForTest({int code = 150}) {
     _cancelReadyTimeout();
     _isIframeApiLoaded = false;
     _isReady = false;
     _isJsSwitchPending = false;
     _isPageLoading = false;
     _hasError = true;
+    _errorCode = code;
+    _errorKind = classifyErrorCode(code);
     _ytState = -1;
     notifyListeners();
   }
@@ -247,23 +379,32 @@ class YouTubePlayerSession extends ChangeNotifier {
     _title = '';
     _subtitle = '';
     _publishedAt = null;
+    _isChannelVideo = false;
+    _channelId = '';
+    _viewCount = '';
     _isIframeApiLoaded = false;
     _isPageLoading = false;
     _isReady = false;
     _hasError = false;
+    _errorKind = YouTubeErrorKind.none;
+    _errorCode = null;
     _isSpeedMenuOpen = false;
     _isQualityMenuOpen = false;
     _isJsSwitchPending = false;
     _qualityLoaded = false;
     _selectedQuality = 'auto';
+    _captionsEnabled = false;
     _ytState = -1;
     _currentSeconds = 0;
     _durationSeconds = 0;
+    _bufferedFraction = 0.0;
+    _lastSavedSecond = -1;
     _playbackRate = 1.0;
     _isMuted = false;
     _webViewFullLoadCountForTest = 0;
     _loadVideoByIdCountForTest = 0;
     _testMode = false;
+    tickNotifier.value = const YouTubePlaybackTick();
     notifyListeners();
   }
 
@@ -278,9 +419,14 @@ class YouTubePlayerSession extends ChangeNotifier {
     String? publishedAt,
     List<RecitationSubItem>? playlist,
     int initialIndex = 0,
+    bool isChannelVideo = false,
+    String channelId = '',
+    String viewCount = '',
   }) async {
+    _saveCurrentPositionNow();
     if (!_testMode) {
       await _ensureQualityLoaded();
+      _pauseBackgroundServices();
       DirectVideoPlayerSession().closeIfActive(
         clearPairedAudio: true,
         resumeProbes: false,
@@ -323,12 +469,17 @@ class YouTubePlayerSession extends ChangeNotifier {
     _title = activeItem.title.isNotEmpty ? activeItem.title : title;
     _subtitle = activeItem.subtitle.isNotEmpty ? activeItem.subtitle : subtitle;
     _publishedAt = activeItem.publishedAt ?? publishedAt;
+    _isChannelVideo = isChannelVideo;
+    _channelId = channelId;
+    _viewCount = viewCount;
 
     if (newId == null || newId.isEmpty) {
       _cancelReadyTimeout();
       _loadGeneration++;
       _videoId = null;
       _hasError = true;
+      _errorKind = YouTubeErrorKind.invalidId;
+      _errorCode = 2;
       _isPageLoading = false;
       _isReady = false;
       _isSpeedMenuOpen = false;
@@ -360,21 +511,28 @@ class YouTubePlayerSession extends ChangeNotifier {
 
     _videoId = newId;
     _hasError = false;
+    _errorKind = YouTubeErrorKind.none;
+    _errorCode = null;
     _isSpeedMenuOpen = false;
     _isQualityMenuOpen = false;
     _currentSeconds = 0;
     _durationSeconds = 0;
     _bufferedFraction = 0.0;
+    _lastSavedSecond = -1;
+    _emitTick();
     _viewMode = YouTubePlayerViewMode.expanded;
     _enableWakelock();
 
+    final startSeconds = await _loadStartSeconds(newId);
+    if (_videoId != newId || _viewMode == YouTubePlayerViewMode.hidden) return;
+
     // إذا كان YT.Player محمّلاً وجاهزاً: بدّل الفيديو فوراً بـ ytLoadVideo مع مهلة أمان وfallback تلقائي
     if (_isIframeApiLoaded && (_controller != null || _testMode)) {
-      _switchVideoViaJs(newId);
+      _switchVideoViaJs(newId, startSeconds: startSeconds);
       return;
     }
 
-    await _loadPlayerHtml(newId);
+    await _loadPlayerHtml(newId, startSeconds: startSeconds);
   }
 
   void setSpeedMenuOpen(bool open) {
@@ -404,8 +562,26 @@ class YouTubePlayerSession extends ChangeNotifier {
       if (saved != null && availableQualities.contains(saved)) {
         _selectedQuality = saved;
       }
+      _captionsEnabled = prefs.getBool(_captionsPrefKey) ?? false;
     } catch (_) {}
   }
+
+  Future<void> setCaptionsEnabled(bool enabled) async {
+    if (_captionsEnabled == enabled) return;
+    _captionsEnabled = enabled;
+    notifyListeners();
+    _runJs(
+      'window.ytSetCaptions && window.ytSetCaptions(${enabled ? 'true' : 'false'});',
+    );
+    if (!_testMode) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool(_captionsPrefKey, enabled);
+      } catch (_) {}
+    }
+  }
+
+  Future<void> toggleCaptions() => setCaptionsEnabled(!_captionsEnabled);
 
   Future<void> setQuality(String quality) async {
     if (!availableQualities.contains(quality)) return;
@@ -489,6 +665,7 @@ class YouTubePlayerSession extends ChangeNotifier {
 
   Future<void> close() async {
     if (_viewMode == YouTubePlayerViewMode.hidden && _videoId == null) return;
+    _saveCurrentPositionNow();
     _cancelReadyTimeout();
     _cancelResizeTimers();
     _loadGeneration++;
@@ -506,19 +683,27 @@ class YouTubePlayerSession extends ChangeNotifier {
     _isPageLoading = false;
     _isReady = false;
     _hasError = false;
+    _errorKind = YouTubeErrorKind.none;
+    _errorCode = null;
     _isSpeedMenuOpen = false;
     _isQualityMenuOpen = false;
     _isJsSwitchPending = false;
+    _isChannelVideo = false;
+    _channelId = '';
+    _viewCount = '';
     _ytState = -1;
     _currentSeconds = 0;
     _durationSeconds = 0;
     _bufferedFraction = 0.0;
+    _lastSavedSecond = -1;
     _videoId = null;
     _url = '';
     _viewMode = YouTubePlayerViewMode.hidden;
+    _emitTick();
 
     _restorePortraitMode();
     _disableWakelock();
+    _resumeBackgroundServicesIfIdle();
     notifyListeners();
   }
 
@@ -559,10 +744,12 @@ class YouTubePlayerSession extends ChangeNotifier {
       return;
     }
     if (isPlaying) {
+      _saveCurrentPositionNow();
       _runJs('window.ytPause && window.ytPause();');
       _ytState = 2;
       _disableWakelock();
     } else {
+      _pauseBackgroundServices();
       _runJs('window.ytPlay && window.ytPlay();');
       _ytState = 1;
       _enableWakelock();
@@ -582,7 +769,8 @@ class YouTubePlayerSession extends ChangeNotifier {
     final target = (_currentSeconds + deltaSeconds).clamp(0.0, maxVal);
     _runJs('window.ytSeekTo && window.ytSeekTo($target);');
     _currentSeconds = target;
-    notifyListeners();
+    _emitTick();
+    _saveCurrentPositionNow();
   }
 
   void seekTo(double seconds) {
@@ -590,7 +778,8 @@ class YouTubePlayerSession extends ChangeNotifier {
     final target = seconds.clamp(0.0, maxVal);
     _runJs('window.ytSeekTo && window.ytSeekTo($target);');
     _currentSeconds = target;
-    notifyListeners();
+    _emitTick();
+    _saveCurrentPositionNow();
   }
 
   void toggleMute() {
@@ -610,6 +799,7 @@ class YouTubePlayerSession extends ChangeNotifier {
   void playAtIndex(int index) {
     if (index < 0 || index >= _playlist.length) return;
     HapticFeedback.lightImpact();
+    _saveCurrentPositionNow();
 
     final bool hadError = _hasError;
     final nextItem = _playlist[index];
@@ -624,11 +814,17 @@ class YouTubePlayerSession extends ChangeNotifier {
     _currentSeconds = 0;
     _durationSeconds = 0;
     _bufferedFraction = 0.0;
+    _lastSavedSecond = -1;
     _hasError = false;
+    _errorKind = YouTubeErrorKind.none;
+    _errorCode = null;
+    _emitTick();
 
     if (nextId == null || nextId.isEmpty) {
       _videoId = null;
       _hasError = true;
+      _errorKind = YouTubeErrorKind.invalidId;
+      _errorCode = 2;
       notifyListeners();
       return;
     }
@@ -641,18 +837,24 @@ class YouTubePlayerSession extends ChangeNotifier {
     }
   }
 
-  void _switchVideoViaJs(String videoId) {
+  void _switchVideoViaJs(String videoId, {int startSeconds = 0}) {
     final gen = ++_loadGeneration;
     _isReady = false;
     _isJsSwitchPending = true;
     _isPageLoading = false;
     _hasError = false;
+    _errorKind = YouTubeErrorKind.none;
+    _errorCode = null;
     _bufferedFraction = 0.0;
     _ytState = 3;
     _loadVideoByIdCountForTest++;
+    _emitTick();
     notifyListeners();
 
-    _runJs('window.ytLoadVideo && window.ytLoadVideo(${jsonEncode(videoId)});');
+    final startArg = startSeconds > 3 ? startSeconds : 0;
+    _runJs(
+      'window.ytLoadVideo && window.ytLoadVideo(${jsonEncode(videoId)}, $startArg);',
+    );
     _startReadyTimeout(
       generation: gen,
       videoId: videoId,
@@ -679,7 +881,7 @@ class YouTubePlayerSession extends ChangeNotifier {
     _pendingTimeoutAllowHtmlFallback = allowHtmlFallback;
     if (_testMode) return;
 
-    _readyTimeoutTimer = Timer(const Duration(seconds: 12), () {
+    _readyTimeoutTimer = Timer(readyTimeoutDuration, () {
       _onReadyTimeoutFired(
         generation: generation,
         videoId: videoId,
@@ -709,6 +911,8 @@ class YouTubePlayerSession extends ChangeNotifier {
     }
     _disableWakelock();
     _hasError = true;
+    _errorKind = YouTubeErrorKind.networkOrTimeout;
+    _errorCode = -1;
     _isPageLoading = false;
     _isJsSwitchPending = false;
     _ytState = -1;
@@ -719,12 +923,23 @@ class YouTubePlayerSession extends ChangeNotifier {
     final id = extractYouTubeVideoId(currentItem.videoUrl ?? _url);
     if (id == null || id.isEmpty) return;
     _videoId = id;
-    unawaited(_loadPlayerHtml(id));
+    unawaited(_loadPlayerHtml(id, startSeconds: _currentSeconds.floor()));
   }
 
   void handleAppLifecycleState(AppLifecycleState state) {
+    final inBackground =
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached;
+    if (!_testMode) {
+      YoutubeService.setAppInBackground(inBackground);
+      if (inBackground) {
+        unawaited(FeedCacheService.flushPendingSave());
+      }
+    }
     if (_viewMode == YouTubePlayerViewMode.hidden) return;
-    if (state == AppLifecycleState.paused) {
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      _saveCurrentPositionNow();
       _runJs('window.ytPause && window.ytPause();');
       _disableWakelock();
     } else if (state == AppLifecycleState.resumed) {
@@ -765,6 +980,8 @@ class YouTubePlayerSession extends ChangeNotifier {
                 _isIframeApiLoaded = false;
                 _isReady = false;
                 _hasError = true;
+                _errorKind = YouTubeErrorKind.networkOrTimeout;
+                _errorCode = error.errorCode;
                 _isPageLoading = false;
                 _disableWakelock();
                 notifyListeners();
@@ -781,18 +998,21 @@ class YouTubePlayerSession extends ChangeNotifier {
     return ctrl;
   }
 
-  Future<void> _loadPlayerHtml(String videoId) async {
+  Future<void> _loadPlayerHtml(String videoId, {int startSeconds = 0}) async {
     final gen = ++_loadGeneration;
     _isPageLoading = true;
     _isReady = false;
     _isIframeApiLoaded = false;
     _isJsSwitchPending = false;
     _hasError = false;
+    _errorKind = YouTubeErrorKind.none;
+    _errorCode = null;
     _ytState = 3;
-    _currentSeconds = 0;
+    _currentSeconds = startSeconds > 3 ? startSeconds.toDouble() : 0;
     _durationSeconds = 0;
     _bufferedFraction = 0.0;
     _webViewFullLoadCountForTest++;
+    _emitTick();
     notifyListeners();
 
     if (_testMode) {
@@ -805,7 +1025,7 @@ class YouTubePlayerSession extends ChangeNotifier {
     }
 
     final ctrl = _ensureController();
-    final html = _buildPlayerHtml(videoId);
+    final html = _buildPlayerHtml(videoId, startSeconds: startSeconds);
 
     unawaited(
       ctrl.loadHtmlString(html, baseUrl: 'https://www.youtube-nocookie.com'),
@@ -819,11 +1039,14 @@ class YouTubePlayerSession extends ChangeNotifier {
   }
 
   @visibleForTesting
-  String buildPlayerHtmlForTest(String videoId) => _buildPlayerHtml(videoId);
+  String buildPlayerHtmlForTest(String videoId, {int startSeconds = 0}) =>
+      _buildPlayerHtml(videoId, startSeconds: startSeconds);
 
-  String _buildPlayerHtml(String videoId) {
+  String _buildPlayerHtml(String videoId, {int startSeconds = 0}) {
     final safeId = jsonEncode(videoId);
     final safeQuality = jsonEncode(_selectedQuality);
+    final safeCaptions = _captionsEnabled ? 'true' : 'false';
+    final safeStart = startSeconds > 3 ? startSeconds : 0;
     return '''
 <!DOCTYPE html>
 <html>
@@ -841,8 +1064,46 @@ class YouTubePlayerSession extends ChangeNotifier {
   <script>
     var player = null;
     var tickTimer = null;
+    var ccTimer1 = null;
+    var ccTimer2 = null;
     var initialVideoId = $safeId;
     var preferredQuality = $safeQuality;
+    var captionsEnabled = $safeCaptions;
+
+    function applyCaptionsState() {
+      try {
+        if (!player) return;
+        if (!captionsEnabled) {
+          if (player.unloadModule) {
+            player.unloadModule('captions');
+            player.unloadModule('cc');
+          }
+          if (player.setOption) {
+            player.setOption('captions', 'track', {});
+            player.setOption('cc', 'track', {});
+          }
+        } else {
+          if (player.loadModule) {
+            player.loadModule('captions');
+          }
+        }
+      } catch (e) {}
+    }
+
+    function scheduleCaptionGuard() {
+      if (ccTimer1) clearTimeout(ccTimer1);
+      if (ccTimer2) clearTimeout(ccTimer2);
+      applyCaptionsState();
+      if (!captionsEnabled) {
+        ccTimer1 = setTimeout(applyCaptionsState, 400);
+        ccTimer2 = setTimeout(applyCaptionsState, 1200);
+      }
+    }
+
+    window.ytSetCaptions = function(on) {
+      captionsEnabled = !!on;
+      scheduleCaptionGuard();
+    };
 
     function sendBridge(payload) {
       try {
@@ -931,7 +1192,9 @@ class YouTubePlayerSession extends ChangeNotifier {
             modestbranding: 1,
             fs: 0,
             iv_load_policy: 3,
+            cc_load_policy: ${_captionsEnabled ? 1 : 0},
             enablejsapi: 1,
+            start: $safeStart,
             origin: 'https://www.youtube-nocookie.com'
           },
           events: {
@@ -943,6 +1206,7 @@ class YouTubePlayerSession extends ChangeNotifier {
               if (preferredQuality && preferredQuality !== 'auto') {
                 window.ytSetQuality(preferredQuality);
               }
+              scheduleCaptionGuard();
               if (e.target && e.target.playVideo) {
                 e.target.playVideo();
               }
@@ -951,9 +1215,15 @@ class YouTubePlayerSession extends ChangeNotifier {
               if (tickTimer) clearInterval(tickTimer);
               tickTimer = setInterval(function() { sendStateSnapshot('tick'); }, 500);
             },
-            onStateChange: function() {
+            onApiChange: function() {
+              applyCaptionsState();
+            },
+            onStateChange: function(e) {
               if (preferredQuality && preferredQuality !== 'auto') {
                 window.ytSetQuality(preferredQuality);
+              }
+              if (e && (e.data === 1 || e.data === 5)) {
+                scheduleCaptionGuard();
               }
               sendStateSnapshot('state');
             },
@@ -979,12 +1249,15 @@ class YouTubePlayerSession extends ChangeNotifier {
       if (m) { if (player.mute) player.mute(); } else { if (player.unMute) player.unMute(); }
       sendStateSnapshot('mute');
     };
-    window.ytLoadVideo = function(id) {
+    window.ytLoadVideo = function(id, startSec) {
       if (player && player.loadVideoById) {
-        player.loadVideoById({ videoId: id });
+        var opts = { videoId: id };
+        if (startSec && startSec > 3) { opts.startSeconds = startSec; }
+        player.loadVideoById(opts);
         if (preferredQuality && preferredQuality !== 'auto') {
           window.ytSetQuality(preferredQuality);
         }
+        scheduleCaptionGuard();
         sendStateSnapshot('state');
       }
     };
@@ -1008,18 +1281,30 @@ class YouTubePlayerSession extends ChangeNotifier {
     final type = data['type']?.toString() ?? '';
 
     if (type == 'error') {
+      final code = (data['errorCode'] as num?)?.toInt();
       _cancelReadyTimeout();
       _disableWakelock();
       _isReady = false;
       _isIframeApiLoaded = false;
       _isJsSwitchPending = false;
       _hasError = true;
+      _errorCode = code;
+      _errorKind = classifyErrorCode(code);
       _isPageLoading = false;
       _bufferedFraction = 0.0;
       _ytState = -1;
+      _emitTick();
       notifyListeners();
       return;
     }
+
+    final prevReady = _isReady;
+    final prevPageLoading = _isPageLoading;
+    final prevRate = _playbackRate;
+    final prevMuted = _isMuted;
+    final prevHasError = _hasError;
+    final prevState = _ytState;
+    final wasPlaying = isPlaying;
 
     final parsedState = (data['state'] as num?)?.toInt();
     if (type == 'ready' ||
@@ -1042,9 +1327,6 @@ class YouTubePlayerSession extends ChangeNotifier {
         (data['playbackRate'] as num?)?.toDouble() ?? _playbackRate;
     final newMuted = (data['muted'] as bool?) ?? _isMuted;
 
-    final wasPlaying = isPlaying;
-    final prevState = _ytState;
-
     _isPageLoading = false;
     _ytState = newState;
     _durationSeconds = newDuration;
@@ -1058,17 +1340,41 @@ class YouTubePlayerSession extends ChangeNotifier {
     _playbackRate = newRate;
     _isMuted = newMuted;
 
+    // Emit high-frequency tick via ValueNotifier without rebuilding the whole overlay.
+    _emitTick();
+
+    // Persist watch position every ~5 seconds (and immediately on pause/end).
+    final sec = _currentSeconds.floor();
+    if (sec > 3 && (_lastSavedSecond < 0 || (sec - _lastSavedSecond).abs() >= 5)) {
+      _saveCurrentPositionNow();
+    } else if (newState == 2 && wasPlaying) {
+      _saveCurrentPositionNow();
+    }
+
     if (newState == 1 && !wasPlaying) {
       _enableWakelock();
     } else if (newState != 1 && wasPlaying) {
       _disableWakelock();
     }
 
-    notifyListeners();
+    final structuralChanged =
+        type != 'tick' ||
+        prevReady != _isReady ||
+        prevPageLoading != _isPageLoading ||
+        prevState != _ytState ||
+        prevRate != _playbackRate ||
+        prevMuted != _isMuted ||
+        prevHasError != _hasError;
+    if (structuralChanged) {
+      notifyListeners();
+    }
 
     // الانتقال التلقائي للفيديو التالي عند الانتهاء
-    if (newState == 0 && prevState != 0 && hasNext) {
-      playAtIndex(_currentIndex + 1);
+    if (newState == 0 && prevState != 0) {
+      _saveCurrentPositionNow();
+      if (hasNext) {
+        playAtIndex(_currentIndex + 1);
+      }
     }
   }
 
@@ -1102,12 +1408,12 @@ class YouTubePlayerSession extends ChangeNotifier {
 
   void _enableWakelock() {
     if (_testMode) return;
-    unawaited(WakelockPlus.enable());
+    unawaited(WakelockPlus.enable().catchError((_) {}));
   }
 
   void _disableWakelock() {
     if (_testMode) return;
-    unawaited(WakelockPlus.disable());
+    unawaited(WakelockPlus.disable().catchError((_) {}));
   }
 
   void _restorePortraitMode() {

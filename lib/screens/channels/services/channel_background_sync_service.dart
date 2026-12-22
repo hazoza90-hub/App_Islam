@@ -100,7 +100,10 @@ class ChannelBackgroundSyncService {
 
   static Future<void> _runLoop() async {
     while (_queue.isNotEmpty || _activeCount > 0) {
-      while (_activeCount < _maxConcurrent && _queue.isNotEmpty) {
+      while (_activeCount < _maxConcurrent &&
+          _queue.isNotEmpty &&
+          !YoutubeService.isPausedForMedia &&
+          !YoutubeService.isAppInBackground) {
         final job = _queue.removeFirst();
         _activeCount++;
         _queued.remove(job.queueKey);
@@ -123,11 +126,7 @@ class ChannelBackgroundSyncService {
 
     try {
       final oldCache =
-      await ChannelVideosCacheService.loadChannelData(request.channelId);
-
-      final oldRegular = oldCache?.regularVideos ?? <YoutubeVideo>[];
-      final oldShorts = oldCache?.shortsVideos ?? <YoutubeVideo>[];
-      final oldLive = oldCache?.liveVideos ?? <YoutubeVideo>[];
+          await ChannelVideosCacheService.loadChannelData(request.channelId);
 
       if (request.mode == ChannelSyncMode.latest) {
         final latest = await YoutubeService.getChannelLatestBatch(

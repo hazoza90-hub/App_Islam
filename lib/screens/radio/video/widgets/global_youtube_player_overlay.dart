@@ -14,6 +14,7 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 import '../../models/recitation_models.dart';
 import '../../widgets/cached_image_widget.dart';
 import '../services/youtube_player_session.dart';
+import 'youtube_channel_details_section.dart';
 
 /// طبقة مشغل اليوتيوب العامة الموحّدة فوق شجرة التطبيق.
 /// تُبقي WebViewWidget في نفس المكان الثابت في الـ Stack داخل AnimatedPositioned
@@ -633,11 +634,6 @@ class _YouTubeOverlayContentState extends State<_YouTubeOverlayContent> {
     required double safeBottom,
     required Offset defaultMiniOffset,
   }) {
-    final progress =
-        session.durationSeconds > 0
-            ? (session.currentSeconds / session.durationSeconds).clamp(0.0, 1.0)
-            : 0.0;
-
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: session.expand,
@@ -760,16 +756,30 @@ class _YouTubeOverlayContentState extends State<_YouTubeOverlayContent> {
                     ),
           ),
 
-          // شريط تقدم رفيع أسفل مستطيل PiP
+          // شريط تقدم رفيع أسفل مستطيل PiP (يعيد بناء الشريط فقط كل 500ms)
           Positioned(
             left: 0,
             right: 0,
             bottom: 0,
-            child: LinearProgressIndicator(
-              value: session.durationSeconds > 0 ? progress : null,
-              minHeight: 2.5,
-              backgroundColor: Colors.white.withValues(alpha: 0.22),
-              valueColor: AlwaysStoppedAnimation<Color>(session.primaryColor),
+            child: ValueListenableBuilder<YouTubePlaybackTick>(
+              valueListenable: session.tickNotifier,
+              builder: (_, tick, _) {
+                final pipProgress =
+                    tick.durationSeconds > 0
+                        ? (tick.currentSeconds / tick.durationSeconds).clamp(
+                          0.0,
+                          1.0,
+                        )
+                        : 0.0;
+                return LinearProgressIndicator(
+                  value: tick.durationSeconds > 0 ? pipProgress : null,
+                  minHeight: 2.5,
+                  backgroundColor: Colors.white.withValues(alpha: 0.22),
+                  valueColor: AlwaysStoppedAnimation<Color>(
+                    session.primaryColor,
+                  ),
+                );
+              },
             ),
           ),
         ],
@@ -865,7 +875,22 @@ class _YouTubeOverlayContentState extends State<_YouTubeOverlayContent> {
                     borderColor: borderColor,
                   ),
                 ),
-                if (session.playlist.length > 1)
+                if (session.isChannelVideo && (session.videoId ?? '').isNotEmpty)
+                  SliverToBoxAdapter(
+                    child: YouTubeChannelDetailsSection(
+                      session: session,
+                      videoId: session.videoId!,
+                      channelId: session.channelId,
+                      channelTitle: session.subtitle,
+                      viewCount: session.viewCount,
+                      cardBg: cardBg,
+                      textColor: textColor,
+                      subColor: subColor,
+                      borderColor: borderColor,
+                      bottomPadding: safeBottom,
+                    ),
+                  )
+                else if (session.playlist.length > 1)
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
@@ -898,7 +923,7 @@ class _YouTubeOverlayContentState extends State<_YouTubeOverlayContent> {
                       ),
                     ),
                   ),
-                if (session.playlist.length > 1)
+                if (!session.isChannelVideo && session.playlist.length > 1)
                   SliverPadding(
                     padding: EdgeInsets.fromLTRB(
                       16,
@@ -922,7 +947,7 @@ class _YouTubeOverlayContentState extends State<_YouTubeOverlayContent> {
                       ),
                     ),
                   )
-                else
+                else if (!session.isChannelVideo)
                   SliverToBoxAdapter(
                     child: SizedBox(height: safeBottom + 24),
                   ),
@@ -938,13 +963,6 @@ class _YouTubeOverlayContentState extends State<_YouTubeOverlayContent> {
     BuildContext context,
     YouTubePlayerSession session,
   ) {
-    final maxVal =
-        session.durationSeconds > 0 ? session.durationSeconds : 1.0;
-    final sliderVal =
-        _isDraggingSlider
-            ? _dragSliderValue.clamp(0.0, maxVal)
-            : session.currentSeconds.clamp(0.0, maxVal);
-
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
       onTap: () => _toggleControls(session),
@@ -1138,163 +1156,210 @@ class _YouTubeOverlayContentState extends State<_YouTubeOverlayContent> {
                         8,
                         compactControls ? 2 : 4,
                       ),
-                      child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      SliderTheme(
-                        data: SliderTheme.of(context).copyWith(
-                          trackHeight: 3,
-                          thumbShape: const RoundSliderThumbShape(
-                            enabledThumbRadius: 6,
-                          ),
-                          overlayShape: const RoundSliderOverlayShape(
-                            overlayRadius: 12,
-                          ),
-                          activeTrackColor: session.primaryColor,
-                          secondaryActiveTrackColor: Colors.white60,
-                          inactiveTrackColor: Colors.white30,
-                          thumbColor: Colors.white,
-                        ),
-                        child: Slider(
-                          value: sliderVal,
-                          secondaryTrackValue: session.bufferedSeconds.clamp(
-                            0.0,
-                            maxVal,
-                          ),
-                          min: 0.0,
-                          max: maxVal,
-                          onChangeStart: (v) {
-                            _hideControlsTimer?.cancel();
-                            setState(() {
-                              _isDraggingSlider = true;
-                              _dragSliderValue = v;
-                            });
-                          },
-                          onChanged: (v) {
-                            setState(() => _dragSliderValue = v);
-                          },
-                          onChangeEnd: (v) {
-                            setState(() => _isDraggingSlider = false);
-                            session.seekTo(v);
-                            _resetAutoHideTimer(session);
-                          },
-                        ),
-                      ),
-                      Row(
-                        children: [
-                          Text(
-                            '${_formatSeconds(sliderVal)} / ${_formatSeconds(session.durationSeconds)}',
-                            style: GoogleFonts.poppins(
-                              color: Colors.white,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                          const Spacer(),
-                          InkWell(
-                            onTap: () {
-                              session.toggleMute();
-                              _resetAutoHideTimer(session);
-                            },
-                            borderRadius: BorderRadius.circular(16),
-                            child: Padding(
-                              padding: const EdgeInsets.all(6),
-                              child: Icon(
-                                session.isMuted
-                                    ? Icons.volume_off_rounded
-                                    : Icons.volume_up_rounded,
-                                color: Colors.white,
-                                size: 19,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          InkWell(
-                            onTap: () {
-                              _hideControlsTimer?.cancel();
-                              session.setQualityMenuOpen(true);
-                            },
-                            borderRadius: BorderRadius.circular(12),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.16),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(
-                                    Icons.hd_rounded,
-                                    color: Colors.white,
-                                    size: 14,
+                      child: ValueListenableBuilder<YouTubePlaybackTick>(
+                        valueListenable: session.tickNotifier,
+                        builder: (context, tick, _) {
+                          final tickMaxVal =
+                              tick.durationSeconds > 0
+                                  ? tick.durationSeconds
+                                  : 1.0;
+                          final tickSliderVal =
+                              _isDraggingSlider
+                                  ? _dragSliderValue.clamp(0.0, tickMaxVal)
+                                  : tick.currentSeconds.clamp(0.0, tickMaxVal);
+                          return Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              SliderTheme(
+                                data: SliderTheme.of(context).copyWith(
+                                  trackHeight: 3,
+                                  thumbShape: const RoundSliderThumbShape(
+                                    enabledThumbRadius: 6,
                                   ),
-                                  const SizedBox(width: 3),
+                                  overlayShape: const RoundSliderOverlayShape(
+                                    overlayRadius: 12,
+                                  ),
+                                  activeTrackColor: session.primaryColor,
+                                  secondaryActiveTrackColor: Colors.white60,
+                                  inactiveTrackColor: Colors.white30,
+                                  thumbColor: Colors.white,
+                                ),
+                                child: Slider(
+                                  value: tickSliderVal,
+                                  secondaryTrackValue: tick.bufferedSeconds
+                                      .clamp(0.0, tickMaxVal),
+                                  min: 0.0,
+                                  max: tickMaxVal,
+                                  onChangeStart: (v) {
+                                    _hideControlsTimer?.cancel();
+                                    setState(() {
+                                      _isDraggingSlider = true;
+                                      _dragSliderValue = v;
+                                    });
+                                  },
+                                  onChanged: (v) {
+                                    setState(() => _dragSliderValue = v);
+                                  },
+                                  onChangeEnd: (v) {
+                                    setState(() => _isDraggingSlider = false);
+                                    session.seekTo(v);
+                                    _resetAutoHideTimer(session);
+                                  },
+                                ),
+                              ),
+                              Row(
+                                children: [
                                   Text(
-                                    _qualityShortLabel(
-                                      context,
-                                      session.selectedQuality,
-                                    ),
-                                    style: GoogleFonts.cairo(
+                                    '${_formatSeconds(tickSliderVal)} / ${_formatSeconds(tick.durationSeconds)}',
+                                    style: GoogleFonts.poppins(
                                       color: Colors.white,
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w700,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                  const Spacer(),
+                                  InkWell(
+                                    onTap: () {
+                                      session.toggleMute();
+                                      _resetAutoHideTimer(session);
+                                    },
+                                    borderRadius: BorderRadius.circular(16),
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(6),
+                                      child: Icon(
+                                        session.isMuted
+                                            ? Icons.volume_off_rounded
+                                            : Icons.volume_up_rounded,
+                                        color: Colors.white,
+                                        size: 19,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  InkWell(
+                                    onTap: () {
+                                      unawaited(session.toggleCaptions());
+                                      _resetAutoHideTimer(session);
+                                    },
+                                    borderRadius: BorderRadius.circular(12),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color:
+                                            session.captionsEnabled
+                                                ? Colors.white.withValues(
+                                                  alpha: 0.34,
+                                                )
+                                                : Colors.white.withValues(
+                                                  alpha: 0.14,
+                                                ),
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: Icon(
+                                        session.captionsEnabled
+                                            ? Icons.closed_caption_rounded
+                                            : Icons.closed_caption_off_rounded,
+                                        color: Colors.white,
+                                        size: 16,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  InkWell(
+                                    onTap: () {
+                                      _hideControlsTimer?.cancel();
+                                      session.setQualityMenuOpen(true);
+                                    },
+                                    borderRadius: BorderRadius.circular(12),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white.withValues(
+                                          alpha: 0.16,
+                                        ),
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(
+                                            Icons.hd_rounded,
+                                            color: Colors.white,
+                                            size: 14,
+                                          ),
+                                          const SizedBox(width: 3),
+                                          Text(
+                                            _qualityShortLabel(
+                                              context,
+                                              session.selectedQuality,
+                                            ),
+                                            style: GoogleFonts.cairo(
+                                              color: Colors.white,
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  InkWell(
+                                    onTap: () {
+                                      _hideControlsTimer?.cancel();
+                                      session.setSpeedMenuOpen(true);
+                                    },
+                                    borderRadius: BorderRadius.circular(12),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white.withValues(
+                                          alpha: 0.16,
+                                        ),
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: Text(
+                                        '${session.playbackRate == 1.0 ? '1' : session.playbackRate}x',
+                                        style: GoogleFonts.poppins(
+                                          color: Colors.white,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  InkWell(
+                                    onTap: session.toggleFullscreen,
+                                    borderRadius: BorderRadius.circular(16),
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(6),
+                                      child: Icon(
+                                        session.isFullscreen
+                                            ? Icons.fullscreen_exit_rounded
+                                            : Icons.fullscreen_rounded,
+                                        color: Colors.white,
+                                        size: 20,
+                                      ),
                                     ),
                                   ),
                                 ],
                               ),
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          InkWell(
-                            onTap: () {
-                              _hideControlsTimer?.cancel();
-                              session.setSpeedMenuOpen(true);
-                            },
-                            borderRadius: BorderRadius.circular(12),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.16),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Text(
-                                '${session.playbackRate == 1.0 ? '1' : session.playbackRate}x',
-                                style: GoogleFonts.poppins(
-                                  color: Colors.white,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          InkWell(
-                            onTap: session.toggleFullscreen,
-                            borderRadius: BorderRadius.circular(16),
-                            child: Padding(
-                              padding: const EdgeInsets.all(6),
-                              child: Icon(
-                                session.isFullscreen
-                                    ? Icons.fullscreen_exit_rounded
-                                    : Icons.fullscreen_rounded,
-                                color: Colors.white,
-                                size: 20,
-                              ),
-                            ),
-                          ),
-                        ],
+                            ],
+                          );
+                        },
                       ),
-                    ],
+                    ),
                   ),
-                ),
-              ),
             ],
           );
             },
@@ -1308,6 +1373,17 @@ class _YouTubeOverlayContentState extends State<_YouTubeOverlayContent> {
     BuildContext context,
     YouTubePlayerSession session,
   ) {
+    final isNetworkError =
+        session.errorKind == YouTubeErrorKind.networkOrTimeout;
+    final errorMessage = switch (session.errorKind) {
+      YouTubeErrorKind.embedBlocked => context.tr.radioYoutubeEmbedBlocked,
+      YouTubeErrorKind.notFound => 'الفيديو غير متاح أو تم حذفه من يوتيوب',
+      YouTubeErrorKind.invalidId => context.tr.radioYoutubeInvalidUrl,
+      YouTubeErrorKind.networkOrTimeout =>
+        'بطء أو انقطاع في الاتصال — تحقق من الإنترنت وأعد المحاولة',
+      YouTubeErrorKind.none => context.tr.radioYoutubeEmbedBlocked,
+    };
+
     return Container(
       color: const Color(0xFF0B0E14),
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
@@ -1341,14 +1417,16 @@ class _YouTubeOverlayContentState extends State<_YouTubeOverlayContent> {
             ],
           ),
           const Spacer(),
-          const Icon(
-            Icons.ondemand_video_rounded,
-            color: Colors.redAccent,
+          Icon(
+            isNetworkError
+                ? Icons.wifi_off_rounded
+                : Icons.ondemand_video_rounded,
+            color: isNetworkError ? Colors.amberAccent : Colors.redAccent,
             size: 38,
           ),
           const SizedBox(height: 8),
           Text(
-            context.tr.radioYoutubeEmbedBlocked,
+            errorMessage,
             textAlign: TextAlign.center,
             style: GoogleFonts.cairo(
               color: Colors.white.withValues(alpha: 0.9),
@@ -1360,51 +1438,99 @@ class _YouTubeOverlayContentState extends State<_YouTubeOverlayContent> {
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              ElevatedButton.icon(
-                onPressed: () => _openInYouTubeApp(session),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.redAccent,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 8,
+              if (isNetworkError) ...[
+                ElevatedButton.icon(
+                  onPressed: session.retryCurrent,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: session.primaryColor,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                label: Text(
-                  context.tr.radioOpenInYoutube,
-                  style: GoogleFonts.cairo(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              OutlinedButton.icon(
-                onPressed: session.retryCurrent,
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.white,
-                  side: const BorderSide(color: Colors.white30),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
+                  icon: const Icon(Icons.refresh_rounded, size: 16),
+                  label: Text(
+                    context.tr.radioRetry,
+                    style: GoogleFonts.cairo(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
-                icon: const Icon(Icons.refresh_rounded, size: 16),
-                label: Text(
-                  context.tr.radioRetry,
-                  style: GoogleFonts.cairo(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
+                const SizedBox(width: 10),
+                OutlinedButton.icon(
+                  onPressed: () => _openInYouTubeApp(session),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    side: const BorderSide(color: Colors.white30),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                  label: Text(
+                    context.tr.radioOpenInYoutube,
+                    style: GoogleFonts.cairo(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
-              ),
+              ] else ...[
+                ElevatedButton.icon(
+                  onPressed: () => _openInYouTubeApp(session),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.redAccent,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                  label: Text(
+                    context.tr.radioOpenInYoutube,
+                    style: GoogleFonts.cairo(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                OutlinedButton.icon(
+                  onPressed: session.retryCurrent,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    side: const BorderSide(color: Colors.white30),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  icon: const Icon(Icons.refresh_rounded, size: 16),
+                  label: Text(
+                    context.tr.radioRetry,
+                    style: GoogleFonts.cairo(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
           const Spacer(),
@@ -1689,6 +1815,19 @@ class _YouTubeOverlayContentState extends State<_YouTubeOverlayContent> {
             textColor: textColor,
             borderColor: borderColor,
             onTap: () => _openInYouTubeApp(session),
+          ),
+          const SizedBox(width: 8),
+          _OverlayActionPill(
+            icon:
+                session.captionsEnabled
+                    ? Icons.closed_caption_rounded
+                    : Icons.closed_caption_off_rounded,
+            label:
+                session.captionsEnabled ? 'الترجمة: تشغيل' : 'الترجمة: إيقاف',
+            cardBg: cardBg,
+            textColor: textColor,
+            borderColor: borderColor,
+            onTap: () => unawaited(session.toggleCaptions()),
           ),
           const SizedBox(width: 8),
           _OverlayActionPill(

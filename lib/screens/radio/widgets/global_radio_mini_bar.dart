@@ -7,6 +7,7 @@ import 'package:islamic_app/screens/radio/models/player_snapshot.dart';
 import 'package:islamic_app/screens/radio/radio_screen.dart';
 import 'package:islamic_app/screens/radio/services/audio_coordinator.dart';
 import 'package:islamic_app/screens/radio/video/services/direct_video_player_session.dart';
+import 'package:islamic_app/screens/radio/video/services/youtube_player_session.dart';
 import 'package:islamic_app/screens/radio/widgets/cached_image_widget.dart';
 import 'package:provider/provider.dart';
 
@@ -80,9 +81,13 @@ class GlobalRadioMiniBarOverlay extends StatelessWidget {
           right: 0,
           bottom: 0,
           child: ListenableBuilder(
-            listenable: DirectVideoPlayerSession(),
+            listenable: Listenable.merge([
+              DirectVideoPlayerSession(),
+              YouTubePlayerSession(),
+            ]),
             builder: (context, _) {
-              if (DirectVideoPlayerSession().isVisible) {
+              if (DirectVideoPlayerSession().isVisible ||
+                  !YouTubePlayerSession().isHidden) {
                 return const SizedBox.shrink();
               }
               return ValueListenableBuilder<int>(

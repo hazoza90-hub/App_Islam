@@ -67,7 +67,7 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
     super.initState();
     RadioOverlayController.enterRadioScreen();
     WidgetsBinding.instance.addObserver(this);
-    unawaited(WakelockPlus.enable());
+    unawaited(WakelockPlus.enable().catchError((_) {}));
 
     // Strict filter ensuring no YouTube URL ever reaches Media3 ExoPlayer.
     _directVideos =
@@ -116,7 +116,7 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
         VideoSizeService().resumeAfterMedia();
       }
     }
-    unawaited(WakelockPlus.disable());
+    unawaited(WakelockPlus.disable().catchError((_) {}));
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     SystemChrome.setPreferredOrientations(const [DeviceOrientation.portraitUp]);
     _pageController.dispose();
@@ -127,9 +127,9 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
       unawaited(_pauseAllVideosBeforeExit());
-      unawaited(WakelockPlus.disable());
+      unawaited(WakelockPlus.disable().catchError((_) {}));
     } else if (state == AppLifecycleState.resumed) {
-      unawaited(WakelockPlus.enable());
+      unawaited(WakelockPlus.enable().catchError((_) {}));
     }
   }
 

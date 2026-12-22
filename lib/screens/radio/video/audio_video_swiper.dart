@@ -166,7 +166,7 @@ class AudioVideoSwiperState extends State<AudioVideoSwiper>
       }
       _videoReady = initController.value.isInitialized;
       if (_currentPage == 1) {
-        unawaited(WakelockPlus.enable());
+        unawaited(WakelockPlus.enable().catchError((_) {}));
       }
     }
 
@@ -228,10 +228,10 @@ class AudioVideoSwiperState extends State<AudioVideoSwiper>
           unawaited(c.pause(userInitiated: false));
         } catch (_) {}
       }
-      unawaited(WakelockPlus.disable());
+      unawaited(WakelockPlus.disable().catchError((_) {}));
     } else if (state == AppLifecycleState.resumed) {
       if (_currentPage == 1 && c != null && c.value.isPlaying) {
-        unawaited(WakelockPlus.enable());
+        unawaited(WakelockPlus.enable().catchError((_) {}));
       }
     }
   }
@@ -242,7 +242,7 @@ class AudioVideoSwiperState extends State<AudioVideoSwiper>
     WidgetsBinding.instance.removeObserver(this);
     _saveTimer?.cancel();
     _saveCurrentPosition();
-    unawaited(WakelockPlus.disable());
+    unawaited(WakelockPlus.disable().catchError((_) {}));
 
     // Only dispose if ownership was NOT transferred and NOT owned by parent sharedEngineMode.
     if (!_transferredToMiniPlayer && !widget.sharedEngineMode) {
@@ -376,7 +376,7 @@ class AudioVideoSwiperState extends State<AudioVideoSwiper>
     final seq = ++_switchSeq;
 
     if (widget.sharedEngineMode) {
-      unawaited(WakelockPlus.enable());
+      unawaited(WakelockPlus.enable().catchError((_) {}));
       final c = _activeVideoController;
       if (c != null && !c.isDisposed) {
         await c.setVideoEnabled(true);
@@ -404,7 +404,7 @@ class AudioVideoSwiperState extends State<AudioVideoSwiper>
       resumeProbes: false,
     );
 
-    unawaited(WakelockPlus.enable());
+    unawaited(WakelockPlus.enable().catchError((_) {}));
 
     final rawUrl = widget.item.videoUrl;
     if (rawUrl == null || rawUrl.isEmpty) return;
@@ -436,7 +436,7 @@ class AudioVideoSwiperState extends State<AudioVideoSwiper>
 
   Future<void> _switchToAudio() async {
     final seq = ++_switchSeq;
-    unawaited(WakelockPlus.disable());
+    unawaited(WakelockPlus.disable().catchError((_) {}));
 
     if (widget.sharedEngineMode) {
       final c = _activeVideoController;

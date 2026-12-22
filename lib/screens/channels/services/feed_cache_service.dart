@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:islamic_app/screens/channels/helpers/cache_compression_helper.dart';
@@ -13,11 +15,102 @@ class FeedCacheService {
   static const Duration _cacheValidity = Duration(hours: 2);
   static const int _maxFeedVideos = 140;
   static const int _maxShortsVideos = 60;
+  static const Duration defaultSaveDebounce = Duration(seconds: 15);
 
+  static ({
+    List<YoutubeVideo> videos,
+    List<YoutubeVideo> shorts,
+    bool showingRecent,
+  })? _memCache;
+  static DateTime? _memCacheAt;
+
+  static Timer? _saveDebounceTimer;
+  static ({
+    List<YoutubeVideo> videos,
+    List<YoutubeVideo> shorts,
+    bool showingRecent,
+  })? _pendingSave;
+  static Completer<void>? _pendingCompleter;
+  static int _debugWriteCount = 0;
+  static int _debugLoadDiskCount = 0;
+
+  @visibleForTesting
+  static int get writeCountForTesting => _debugWriteCount;
+
+  @visibleForTesting
+  static int get diskLoadCountForTesting => _debugLoadDiskCount;
+
+  @visibleForTesting
+  static void resetForTesting() {
+    _saveDebounceTimer?.cancel();
+    _saveDebounceTimer = null;
+    _pendingSave = null;
+    _memCache = null;
+    _memCacheAt = null;
+    if (_pendingCompleter != null && !_pendingCompleter!.isCompleted) {
+      _pendingCompleter!.complete();
+    }
+    _pendingCompleter = null;
+    _debugWriteCount = 0;
+    _debugLoadDiskCount = 0;
+  }
+
+  /// Coalesces bursts of [saveFeed] calls into a single compress + prefs write.
   static Future<void> saveFeed({
     required List<YoutubeVideo> videos,
     required List<YoutubeVideo> shorts,
     bool showingRecent = true,
+    bool immediate = false,
+    Duration? debounceOverride,
+  }) async {
+    final snapshot = (
+      videos: List<YoutubeVideo>.of(videos),
+      shorts: List<YoutubeVideo>.of(shorts),
+      showingRecent: showingRecent,
+    );
+    _pendingSave = snapshot;
+    _memCache = snapshot;
+    _memCacheAt = DateTime.now();
+
+    if (immediate) {
+      _saveDebounceTimer?.cancel();
+      _saveDebounceTimer = null;
+      await flushPendingSave();
+      return;
+    }
+
+    _pendingCompleter ??= Completer<void>();
+    _saveDebounceTimer?.cancel();
+    _saveDebounceTimer = Timer(debounceOverride ?? defaultSaveDebounce, () {
+      _saveDebounceTimer = null;
+      unawaited(flushPendingSave());
+    });
+  }
+
+  /// Immediately writes any pending debounced feed snapshot to disk.
+  static Future<void> flushPendingSave() async {
+    _saveDebounceTimer?.cancel();
+    _saveDebounceTimer = null;
+    final payload = _pendingSave;
+    final completer = _pendingCompleter;
+    _pendingSave = null;
+    _pendingCompleter = null;
+    if (payload == null) {
+      if (completer != null && !completer.isCompleted) completer.complete();
+      return;
+    }
+    await _writeFeedNow(
+      videos: payload.videos,
+      shorts: payload.shorts,
+      showingRecent: payload.showingRecent,
+    );
+    if (completer != null && !completer.isCompleted) completer.complete();
+  }
+
+  static Future<void> _writeFeedNow({
+    required List<YoutubeVideo> videos,
+    required List<YoutubeVideo> shorts,
+    required bool showingRecent,
   }) async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -50,6 +143,7 @@ class FeedCacheService {
 
       await prefs.setString(_timestampKey, DateTime.now().toIso8601String());
       await prefs.setBool(_showingRecentKey, showingRecent);
+      _debugWriteCount++;
 
       debugPrint(
         '💾 Feed cache saved: ${feedCompact.length} videos, ${shortsCompact.length} shorts',
@@ -62,6 +156,18 @@ class FeedCacheService {
   static Future<
       ({List<YoutubeVideo> videos, List<YoutubeVideo> shorts, bool showingRecent})?>
   loadFeed() async {
+    final mem = _memCache;
+    final memAt = _memCacheAt;
+    if (mem != null &&
+        memAt != null &&
+        DateTime.now().difference(memAt) <= _cacheValidity) {
+      return (
+        videos: List<YoutubeVideo>.of(mem.videos),
+        shorts: List<YoutubeVideo>.of(mem.shorts),
+        showingRecent: mem.showingRecent,
+      );
+    }
+
     try {
       final prefs = await SharedPreferences.getInstance();
 
@@ -97,6 +203,13 @@ class FeedCacheService {
           .toList();
 
       final showingRecent = prefs.getBool(_showingRecentKey) ?? true;
+      _debugLoadDiskCount++;
+      _memCache = (
+        videos: List<YoutubeVideo>.of(videos),
+        shorts: List<YoutubeVideo>.of(shorts),
+        showingRecent: showingRecent,
+      );
+      _memCacheAt = timestamp;
 
       debugPrint(
         '⚡ Feed cache loaded: ${videos.length} videos, ${shorts.length} shorts',
@@ -114,6 +227,8 @@ class FeedCacheService {
   }
 
   static Future<void> clearCache() async {
+    _memCache = null;
+    _memCacheAt = null;
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_feedKey);

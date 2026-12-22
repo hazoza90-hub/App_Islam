@@ -25,6 +25,37 @@ class YoutubeService {
   static int _apiCallsToday = 0;
   static DateTime _lastApiReset = DateTime.now();
   static const int _dailyLimit = 9000;
+  static bool _pausedForMedia = false;
+  static bool _appInBackground = false;
+
+  static bool get isPausedForMedia => _pausedForMedia;
+  static bool get isAppInBackground => _appInBackground;
+
+  static void pauseBackgroundSync() {
+    _pausedForMedia = true;
+  }
+
+  static void resumeBackgroundSync() {
+    _pausedForMedia = false;
+  }
+
+  static void setAppInBackground(bool inBackground) {
+    _appInBackground = inBackground;
+  }
+
+  @visibleForTesting
+  static void resetSyncFlagsForTesting() {
+    _pausedForMedia = false;
+    _appInBackground = false;
+  }
+
+  /// Helper used by [getAllChannelVideos] to distinguish genuine empty results
+  /// from network failures/timeouts so the circuit breaker stops quickly.
+  @visibleForTesting
+  static bool shouldTripCircuitBreaker({
+    required int consecutiveFailures,
+    int maxConsecutiveFailures = 2,
+  }) => consecutiveFailures >= maxConsecutiveFailures;
 
   static Future<Object> getChannelVideosSafe({
     required String channelUrl,
@@ -41,8 +72,7 @@ class YoutubeService {
         handle: handle,
         maxResults: maxResults,
       ),
-    ) ??
-        [];
+    );
   }
 
   static Future<Object> searchVideosSafe({
@@ -57,8 +87,7 @@ class YoutubeService {
         query: query,
         maxResults: maxResults,
       ),
-    ) ??
-        [];
+    );
   }
 
   static Future<VideoDetails?> getVideoDetailsSafe(String videoId) async {
@@ -463,28 +492,6 @@ class YoutubeService {
     return allVideos;
   }
 
-  static Future<T?> _withRetry<T>({
-    required Future<T?> Function() operation,
-    int maxRetries = 3,
-    Duration initialDelay = const Duration(milliseconds: 500),
-  }) async {
-    int retries = 0;
-    Duration delay = initialDelay;
-
-    while (retries < maxRetries) {
-      try {
-        return await operation();
-      } catch (e) {
-        retries++;
-        if (retries >= maxRetries) rethrow;
-        await Future.delayed(delay);
-        delay *= 2;
-      }
-    }
-
-    return null;
-  }
-
   static Future<List<YoutubeVideo>> searchVideos({
     required String query,
     int maxResults = 30,
@@ -531,15 +538,17 @@ class YoutubeService {
         'https://www.youtube.com/results?search_query=${Uri.encodeComponent(finalQuery)}&sp=$sortFilter',
       );
 
-      final response = await http.get(
-        searchUrl,
-        headers: {
-          'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-          'Accept-Language': 'ar,en;q=0.9',
-          'Cache-Control': 'no-cache',
-        },
-      );
+      final response = await http
+          .get(
+            searchUrl,
+            headers: {
+              'User-Agent':
+                  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+              'Accept-Language': 'ar,en;q=0.9',
+              'Cache-Control': 'no-cache',
+            },
+          )
+          .timeout(const Duration(seconds: 15));
 
       if (response.statusCode == 200) {
         return _parseSearchResults(response.body, maxResults);
@@ -550,7 +559,8 @@ class YoutubeService {
     return [];
   }
 
-  static Future<List<YoutubeVideo>> searchInChannel({
+  static Future<({List<YoutubeVideo> results, bool failed})>
+  _searchInChannelWithStatus({
     required String channelId,
     required String query,
     int maxResults = 20,
@@ -564,7 +574,7 @@ class YoutubeService {
         searchUrl,
         headers: {
           'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
           'Accept-Language': 'ar,en;q=0.9',
         },
         timeout: const Duration(seconds: 15),
@@ -572,14 +582,26 @@ class YoutubeService {
 
       if (response.statusCode == 200) {
         final results = _parseSearchResults(response.body, maxResults);
-        if (results.isNotEmpty) {
-          return results;
-        }
+        return (results: results, failed: false);
       }
+      return (results: <YoutubeVideo>[], failed: response.statusCode >= 500 || response.statusCode == 429);
     } catch (e) {
       debugPrint('❌ Channel Search Error: $e');
+      return (results: <YoutubeVideo>[], failed: true);
     }
-    return [];
+  }
+
+  static Future<List<YoutubeVideo>> searchInChannel({
+    required String channelId,
+    required String query,
+    int maxResults = 20,
+  }) async {
+    final res = await _searchInChannelWithStatus(
+      channelId: channelId,
+      query: query,
+      maxResults: maxResults,
+    );
+    return res.results;
   }
 
   static Future<List<YoutubeVideo>> searchInChannelByUrl({
@@ -717,7 +739,7 @@ class YoutubeService {
           'order': 'date',
           'type': 'video',
           'key': _apiKey,
-          if (nextPageToken != null) 'pageToken': nextPageToken,
+          'pageToken': ?nextPageToken,
         };
 
         final url = Uri.parse(
@@ -795,7 +817,7 @@ class YoutubeService {
           'type': 'video',
           'videoDuration': 'short',
           'key': _apiKey,
-          if (nextPageToken != null) 'pageToken': nextPageToken,
+          'pageToken': ?nextPageToken,
         });
 
         final response = await http.get(url);
@@ -1238,23 +1260,48 @@ class YoutubeService {
         'سؤال',
       ];
 
+      int consecutiveFailures = 0;
       for (final term in searchTerms) {
         if (allVideos.length >= maxResults) break;
+        if (_pausedForMedia || _appInBackground) {
+          debugPrint('⏸️ [youtube] Stopped search loop (media active or app in background)');
+          break;
+        }
 
         try {
-          final results = term.isEmpty
-              ? await searchInChannelByUrl(
-            channelUrl: channelUrl,
-            query: '',
-            handle: handle,
-            channelId: resolvedChannelId,
-            maxResults: 25,
-          )
-              : await searchInChannel(
-            channelId: resolvedChannelId,
-            query: term,
-            maxResults: 25,
-          );
+          final List<YoutubeVideo> results;
+          bool failed = false;
+          if (term.isEmpty) {
+            results = await searchInChannelByUrl(
+              channelUrl: channelUrl,
+              query: '',
+              handle: handle,
+              channelId: resolvedChannelId,
+              maxResults: 25,
+            );
+          } else {
+            final res = await _searchInChannelWithStatus(
+              channelId: resolvedChannelId,
+              query: term,
+              maxResults: 25,
+            );
+            results = res.results;
+            failed = res.failed;
+          }
+
+          if (failed) {
+            consecutiveFailures++;
+            if (shouldTripCircuitBreaker(
+              consecutiveFailures: consecutiveFailures,
+            )) {
+              debugPrint(
+                '⚡ [youtube] Circuit breaker tripped after $consecutiveFailures consecutive failures — stopping remaining search terms',
+              );
+              break;
+            }
+          } else {
+            consecutiveFailures = 0;
+          }
 
           for (final v in results) {
             if (v.id.isNotEmpty && seenIds.add(v.id)) {
@@ -1263,7 +1310,17 @@ class YoutubeService {
           }
 
           await Future.delayed(const Duration(milliseconds: 140));
-        } catch (_) {}
+        } catch (_) {
+          consecutiveFailures++;
+          if (shouldTripCircuitBreaker(
+            consecutiveFailures: consecutiveFailures,
+          )) {
+            debugPrint(
+              '⚡ [youtube] Circuit breaker tripped after $consecutiveFailures consecutive exceptions',
+            );
+            break;
+          }
+        }
       }
 
       allVideos.sort((a, b) {
