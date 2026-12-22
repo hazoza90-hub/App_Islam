@@ -931,7 +931,18 @@ class _SubItemTile extends StatelessWidget {
     if (currentPlaylistItem == null) return;
 
     final coordinator = context.read<AudioCoordinator>();
-    coordinator.playPlaylistItem(currentPlaylistItem);
+    final isLocalItem = isDownloaded && localPath != null;
+    final useSharedEngine = RecItemPlayerScreen.usesSharedVideoAudioEngine(
+      audioUrl: isLocalItem ? localPath : subItem.audioUrl,
+      videoUrl: subItem.videoUrl,
+      videoSource: subItem.videoSource,
+      isLocal: isLocalItem,
+    );
+    if (useSharedEngine) {
+      unawaited(coordinator.stopAll());
+    } else {
+      coordinator.playPlaylistItem(currentPlaylistItem);
+    }
 
     Navigator.push(
       context,

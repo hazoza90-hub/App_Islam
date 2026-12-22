@@ -15,7 +15,10 @@ class VideoCacheManager {
   VideoCacheManager._internal();
 
   static const int _maxCacheSize = 5;
+  /// Stall timeout: fails only if zero new bytes arrive for this duration.
   static const Duration networkInitTimeout = Duration(seconds: 35);
+  /// Hard upper bound while bytes keep arriving (e.g. multi-MB moov on slow nodes).
+  static const Duration networkInitMaxTimeout = Duration(seconds: 120);
   static const Duration localInitTimeout = Duration(seconds: 20);
 
   final Map<String, SmartVideoController> _cache = {};
@@ -31,15 +34,30 @@ class VideoCacheManager {
 
   SmartVideoControllerFactory? _controllerFactoryForTest;
   Duration _retryDelay = const Duration(milliseconds: 500);
+  Duration _networkStallTimeout = networkInitTimeout;
+  Duration _networkMaxTimeout = networkInitMaxTimeout;
+  Duration _stallPollInterval = const Duration(milliseconds: 500);
 
   @visibleForTesting
   void configureForTest({
     SmartVideoControllerFactory? controllerFactory,
     Duration? retryDelay,
+    Duration? networkStallTimeout,
+    Duration? networkMaxTimeout,
+    Duration? stallPollInterval,
   }) {
     _controllerFactoryForTest = controllerFactory;
     if (retryDelay != null) {
       _retryDelay = retryDelay;
+    }
+    if (networkStallTimeout != null) {
+      _networkStallTimeout = networkStallTimeout;
+    }
+    if (networkMaxTimeout != null) {
+      _networkMaxTimeout = networkMaxTimeout;
+    }
+    if (stallPollInterval != null) {
+      _stallPollInterval = stallPollInterval;
     }
   }
 
@@ -48,6 +66,9 @@ class VideoCacheManager {
     disposeAll();
     _controllerFactoryForTest = null;
     _retryDelay = const Duration(milliseconds: 500);
+    _networkStallTimeout = networkInitTimeout;
+    _networkMaxTimeout = networkInitMaxTimeout;
+    _stallPollInterval = const Duration(milliseconds: 500);
     _urlGenerations.clear();
   }
 
@@ -144,6 +165,7 @@ class VideoCacheManager {
   SmartVideoController _createController(
     String url, {
     bool isNetworkOverride = true,
+    bool videoEnabled = true,
     Duration? initialPosition,
   }) {
     final isNet = isNetworkOverride && isNetworkUrl(url);
@@ -156,6 +178,7 @@ class VideoCacheManager {
       return SmartVideoController.file(
         File(url),
         autoLoop: true,
+        videoEnabled: videoEnabled,
         initialPosition: initialPosition,
       );
     }
@@ -163,6 +186,7 @@ class VideoCacheManager {
     return SmartVideoController.networkUrl(
       Uri.parse(url),
       autoLoop: true,
+      videoEnabled: videoEnabled,
       initialPosition: initialPosition,
       httpHeaders: const {
         'User-Agent':
@@ -198,9 +222,76 @@ class VideoCacheManager {
     _touchUrl(url);
   }
 
+  Future<void> _awaitNetworkInitWithStallGuard({
+    required SmartVideoController controller,
+    required String url,
+    required int capturedGlobal,
+    required int capturedUrlGen,
+  }) {
+    final completer = Completer<void>();
+    final startedAt = DateTime.now();
+    var lastProgressAt = startedAt;
+    var lastBytes = controller.bytesReceived;
+
+    final pollTimer = Timer.periodic(_stallPollInterval, (t) {
+      if (completer.isCompleted) {
+        t.cancel();
+        return;
+      }
+      if (_isCancelled(url, capturedGlobal, capturedUrlGen)) {
+        t.cancel();
+        completer.completeError(
+          StateError('Video initialization cancelled for $url'),
+        );
+        return;
+      }
+      final now = DateTime.now();
+      final currentBytes = controller.bytesReceived;
+      if (currentBytes > lastBytes) {
+        lastBytes = currentBytes;
+        lastProgressAt = now;
+      }
+      if (now.difference(startedAt) >= _networkMaxTimeout) {
+        t.cancel();
+        completer.completeError(
+          TimeoutException(
+            'Video init exceeded max timeout after $lastBytes bytes',
+            _networkMaxTimeout,
+          ),
+        );
+      } else if (now.difference(lastProgressAt) >= _networkStallTimeout) {
+        t.cancel();
+        completer.completeError(
+          TimeoutException(
+            'Video init stalled (no new bytes) after $lastBytes bytes',
+            _networkStallTimeout,
+          ),
+        );
+      }
+    });
+
+    controller.initialize().then(
+      (_) {
+        pollTimer.cancel();
+        if (!completer.isCompleted) {
+          completer.complete();
+        }
+      },
+      onError: (Object e, StackTrace st) {
+        pollTimer.cancel();
+        if (!completer.isCompleted) {
+          completer.completeError(e, st);
+        }
+      },
+    );
+
+    return completer.future;
+  }
+
   Future<SmartVideoController> ensureController(
     String url, {
     Duration? initialPosition,
+    bool videoEnabled = true,
   }) async {
     final isNetwork = isNetworkUrl(url);
 
@@ -224,7 +315,7 @@ class VideoCacheManager {
       if (existingCompleter != null) {
         try {
           await existingCompleter.future.timeout(
-            networkInitTimeout + const Duration(seconds: 5),
+            _networkMaxTimeout + const Duration(seconds: 5),
           );
         } catch (_) {}
       }
@@ -249,7 +340,6 @@ class VideoCacheManager {
     final completer = Completer<void>();
     _initCompleters[url] = completer;
 
-    final timeout = isNetwork ? networkInitTimeout : localInitTimeout;
     final maxAttempts = isNetwork ? 2 : 1;
     Object? lastError;
 
@@ -262,12 +352,22 @@ class VideoCacheManager {
         final controller = _createController(
           url,
           isNetworkOverride: isNetwork,
+          videoEnabled: videoEnabled,
           initialPosition: initialPosition,
         );
         _inFlightControllers[url] = controller;
 
         try {
-          await controller.initialize().timeout(timeout);
+          if (isNetwork) {
+            await _awaitNetworkInitWithStallGuard(
+              controller: controller,
+              url: url,
+              capturedGlobal: capturedGlobal,
+              capturedUrlGen: capturedUrlGen,
+            );
+          } else {
+            await controller.initialize().timeout(localInitTimeout);
+          }
 
           if (_isCancelled(url, capturedGlobal, capturedUrlGen)) {
             _inFlightControllers.remove(url);
@@ -295,6 +395,7 @@ class VideoCacheManager {
           return controller;
         } catch (e) {
           lastError = e;
+          final receivedBytes = controller.bytesReceived;
           _inFlightControllers.remove(url);
           try {
             unawaited(controller.dispose());
@@ -304,7 +405,14 @@ class VideoCacheManager {
             throw StateError('Video initialization cancelled for $url');
           }
 
-          debugPrint('❌ VideoCacheManager init attempt ${attempt + 1}: $e');
+          debugPrint(
+            '❌ VideoCacheManager init attempt ${attempt + 1} (bytes=$receivedBytes): $e',
+          );
+          // Do not throw away multi-MB partial progress by retrying from byte 0
+          // when bytes actually flowed before a stall or max-timeout ceiling.
+          if (e is TimeoutException && receivedBytes > 0) {
+            break;
+          }
           if (attempt + 1 < maxAttempts) {
             await Future.delayed(_retryDelay);
             if (_isCancelled(url, capturedGlobal, capturedUrlGen)) {
@@ -361,6 +469,7 @@ class VideoCacheManager {
   Future<SmartVideoController> ensureLocalController(
     String localPath, {
     Duration? restorePosition,
+    bool videoEnabled = true,
   }) async {
     final capturedGlobal = _globalGeneration;
     final capturedUrlGen = _urlGenerations[localPath] ?? 0;
@@ -386,6 +495,7 @@ class VideoCacheManager {
     final controller = _createController(
       localPath,
       isNetworkOverride: false,
+      videoEnabled: videoEnabled,
       initialPosition: restorePosition,
     );
     _inFlightControllers[localPath] = controller;

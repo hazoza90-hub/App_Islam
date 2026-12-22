@@ -19,6 +19,25 @@ class VideoSizeService {
   final Map<String, Future<int?>> _inFlight = {};
   final List<Completer<void>> _waitQueue = [];
   int _activeRequests = 0;
+  bool _pausedForMedia = false;
+
+  bool get isPausedForMedia => _pausedForMedia;
+
+  void pauseForActiveMedia() {
+    _pausedForMedia = true;
+  }
+
+  void resumeAfterMedia() {
+    _pausedForMedia = false;
+  }
+
+  @visibleForTesting
+  void resetForTesting() {
+    _pausedForMedia = false;
+    _cache.clear();
+    _failedAt.clear();
+    _inFlight.clear();
+  }
 
   /// قراءة فورية للحجم من الكاش في الذاكرة بدون أي طلب شبكة.
   int? getCachedSizeSync(String url) => url.isEmpty ? null : _cache[url];
@@ -56,7 +75,8 @@ class VideoSizeService {
   }
 
   /// جلب الحجم بالبايتات (مع كاش، حد أقصى للتزامن 2، وتجاهل الفشل المؤقت 5 دقائق).
-  Future<int?> getSize(String url) async {
+  /// يعود فوراً بقيمة null بدون تسجيل فشل إذا كانت الوسائط قيد التحميل/التشغيل.
+  Future<int?> getSize(String url, {bool allowDuringMedia = false}) async {
     if (url.isEmpty) return null;
 
     if (_cache.containsKey(url)) return _cache[url];
@@ -70,12 +90,14 @@ class VideoSizeService {
       }
     } catch (_) {}
 
+    if (_pausedForMedia && !allowDuringMedia) return null;
+
     if (_isInFailureCooldown(url)) return null;
 
     final existing = _inFlight[url];
     if (existing != null) return existing;
 
-    final future = _fetchSize(url);
+    final future = _fetchSize(url, allowDuringMedia: allowDuringMedia);
     _inFlight[url] = future;
     try {
       return await future;
@@ -84,9 +106,11 @@ class VideoSizeService {
     }
   }
 
-  Future<int?> _fetchSize(String url) async {
+  Future<int?> _fetchSize(String url, {bool allowDuringMedia = false}) async {
+    if (_pausedForMedia && !allowDuringMedia) return null;
     await _acquireSlot();
     try {
+      if (_pausedForMedia && !allowDuringMedia) return null;
       final response = await _client
           .head(
             Uri.parse(url),

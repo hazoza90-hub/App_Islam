@@ -10,6 +10,7 @@ import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:provider/provider.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import '../../channels/services/channels_prefetch_service.dart';
 import '../data/recitation_categories_data.dart';
 import '../services/audio_coordinator.dart';
 import '../widgets/global_radio_mini_bar.dart';
@@ -19,6 +20,7 @@ import 'services/playback_position_service.dart';
 import 'services/smart_video_controller.dart';
 import 'services/video_cache_manager.dart';
 import 'services/video_download_service.dart';
+import 'services/video_size_service.dart';
 import 'services/youtube_player_session.dart';
 
 class VideoPlayerScreen extends StatefulWidget {
@@ -412,6 +414,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         YouTubePlayerSession().isHidden) {
       DurationCacheService().resumeBackgroundProbes();
       RecitationCategoriesData.resumeBackgroundSync();
+      ChannelsPrefetchService.resumeAfterMedia();
+      VideoSizeService().resumeAfterMedia();
     }
 
     unawaited(WakelockPlus.disable());

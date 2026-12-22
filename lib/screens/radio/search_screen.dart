@@ -1164,7 +1164,16 @@ class _RecSearchScreenState extends State<RecSearchScreen> {
             imageUrl: sub.imageUrl,
           );
 
-          if (isLocal) {
+          final useSharedEngine =
+              RecItemPlayerScreen.usesSharedVideoAudioEngine(
+                audioUrl: playUrl,
+                videoUrl: sub.videoUrl,
+                videoSource: sub.videoSource,
+                isLocal: isLocal,
+              );
+          if (useSharedEngine) {
+            unawaited(coordinator.stopAll());
+          } else if (isLocal) {
             unawaited(coordinator.playLocalItem(station: station));
           } else {
             unawaited(coordinator.playOnlineRadio(station));

@@ -17,10 +17,12 @@ import 'package:islamic_app/screens/radio/video/widgets/video_page_widget.dart';
 import 'package:provider/provider.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import '../../channels/services/channels_prefetch_service.dart';
 import '../data/recitation_categories_data.dart';
 import '../services/audio_coordinator.dart';
 import '../widgets/global_radio_mini_bar.dart';
 import '../widgets_recitations_screen/services/duration_cache_service.dart';
+import 'services/video_size_service.dart';
 
 class VideoFeedScreen extends StatefulWidget {
   final List<RecitationSubItem> videos;
@@ -110,6 +112,8 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
           YouTubePlayerSession().isHidden) {
         DurationCacheService().resumeBackgroundProbes();
         RecitationCategoriesData.resumeBackgroundSync();
+        ChannelsPrefetchService.resumeAfterMedia();
+        VideoSizeService().resumeAfterMedia();
       }
     }
     unawaited(WakelockPlus.disable());

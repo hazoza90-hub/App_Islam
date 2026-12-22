@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -11,12 +12,55 @@ import 'channels_feed_recommender_service.dart';
 
 class ChannelsPrefetchService {
   static bool _running = false;
+  static bool _pausedForMedia = false;
+  static bool _deferredRun = false;
+  static Timer? _resumeTimer;
   static DateTime? _lastRunAt;
 
   static const Duration _minInterval = Duration(minutes: 20);
 
+  @visibleForTesting
+  static bool get isPausedForMedia => _pausedForMedia;
+
+  @visibleForTesting
+  static bool get hasDeferredRun => _deferredRun;
+
+  static void pauseForActiveMedia() {
+    _pausedForMedia = true;
+    _resumeTimer?.cancel();
+    _resumeTimer = null;
+  }
+
+  static void resumeAfterMedia() {
+    _pausedForMedia = false;
+    if (!_deferredRun || _running) return;
+    _resumeTimer?.cancel();
+    _resumeTimer = Timer(const Duration(seconds: 2), () {
+      _resumeTimer = null;
+      if (!_pausedForMedia && _deferredRun && !_running) {
+        _deferredRun = false;
+        unawaited(prefetchIfNeeded());
+      }
+    });
+  }
+
+  @visibleForTesting
+  static void resetForTesting() {
+    _resumeTimer?.cancel();
+    _resumeTimer = null;
+    _running = false;
+    _pausedForMedia = false;
+    _deferredRun = false;
+    _lastRunAt = null;
+  }
+
   static Future<void> prefetchIfNeeded() async {
     if (_running) return;
+    if (_pausedForMedia) {
+      _deferredRun = true;
+      debugPrint('⏸️ [channels] Prefetch deferred while media is active');
+      return;
+    }
 
     if (_lastRunAt != null &&
         DateTime.now().difference(_lastRunAt!) < _minInterval) {
@@ -31,6 +75,12 @@ class ChannelsPrefetchService {
         return;
       }
 
+      if (_pausedForMedia) {
+        _deferredRun = true;
+        debugPrint('⏸️ [channels] Prefetch deferred while media is active');
+        return;
+      }
+
       await prefetchNow();
     } catch (e) {
       debugPrint('❌ ChannelsPrefetchService.prefetchIfNeeded error: $e');
@@ -39,6 +89,11 @@ class ChannelsPrefetchService {
 
   static Future<void> prefetchNow() async {
     if (_running) return;
+    if (_pausedForMedia) {
+      _deferredRun = true;
+      debugPrint('⏸️ [channels] Prefetch deferred while media is active');
+      return;
+    }
     _running = true;
 
     try {
@@ -66,6 +121,11 @@ class ChannelsPrefetchService {
       final seen = <String>{};
 
       for (final scholar in scholars.take(10)) {
+        if (_pausedForMedia) {
+          _deferredRun = true;
+          debugPrint('⏸️ [channels] Prefetch paused mid-run for active media');
+          return;
+        }
         final platforms = scholar['platforms'] as List<dynamic>? ?? [];
 
         for (final p in platforms) {
@@ -101,6 +161,11 @@ class ChannelsPrefetchService {
         }
       }
 
+      if (_pausedForMedia) {
+        _deferredRun = true;
+        return;
+      }
+
       regular.sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
       shorts.sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
 
@@ -118,6 +183,7 @@ class ChannelsPrefetchService {
         );
       }
 
+      _deferredRun = false;
       _lastRunAt = DateTime.now();
 
       debugPrint(

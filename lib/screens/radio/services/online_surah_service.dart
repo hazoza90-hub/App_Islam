@@ -5,8 +5,10 @@ import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import '../models/radio_station.dart';
 import '../models/surah_model.dart';
+import '../../channels/services/channels_prefetch_service.dart';
 import '../data/quran_data.dart';
 import '../data/recitation_categories_data.dart';
+import '../video/services/video_size_service.dart';
 import '../widgets_recitations_screen/services/duration_cache_service.dart';
 import 'audio_player_factory.dart';
 
@@ -200,6 +202,8 @@ class OnlineSurahService extends ChangeNotifier {
 
       DurationCacheService().cancelBackgroundProbes();
       RecitationCategoriesData.pauseBackgroundSync();
+      ChannelsPrefetchService.pauseForActiveMedia();
+      VideoSizeService().pauseForActiveMedia();
 
       bool loaded = false;
       Object? lastError;

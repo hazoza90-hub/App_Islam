@@ -1,5 +1,6 @@
 // lib/screens/radio/helpers/playback_helper.dart
 
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -111,7 +112,17 @@ class PlaybackHelper {
       isLocal: false,
     );
 
-    coordinator.playOnlineRadio(station);
+    final useSharedEngine = RecItemPlayerScreen.usesSharedVideoAudioEngine(
+      audioUrl: item.audioUrl,
+      videoUrl: item.videoUrl,
+      videoSource: item.videoSource,
+      isLocal: false,
+    );
+    if (useSharedEngine) {
+      unawaited(coordinator.stopAll());
+    } else {
+      coordinator.playOnlineRadio(station);
+    }
 
     Navigator.push(
       context,

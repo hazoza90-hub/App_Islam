@@ -5,6 +5,7 @@ import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import '../../../services/native_adhan_bridge.dart';
+import '../../channels/services/channels_prefetch_service.dart';
 import '../data/quran_data.dart';
 import '../data/radio_data.dart';
 import '../data/recitation_categories_data.dart';
@@ -13,6 +14,7 @@ import '../models/radio_station.dart';
 import '../video/services/direct_video_player_session.dart';
 import '../video/services/playback_position_service.dart';
 import '../video/services/video_cache_manager.dart';
+import '../video/services/video_size_service.dart';
 import '../video/services/youtube_player_session.dart';
 import '../widgets_recitations_screen/services/duration_cache_service.dart';
 import '../widgets_recitations_screen/services/playlist_service.dart';
@@ -290,6 +292,8 @@ class AudioCoordinator extends ChangeNotifier {
 
     DurationCacheService().cancelBackgroundProbes();
     RecitationCategoriesData.pauseBackgroundSync();
+    ChannelsPrefetchService.pauseForActiveMedia();
+    VideoSizeService().pauseForActiveMedia();
     DirectVideoPlayerSession().closeIfActive(clearPairedAudio: false);
 
     if (!YouTubePlayerSession().isHidden) {
@@ -709,6 +713,8 @@ class AudioCoordinator extends ChangeNotifier {
           YouTubePlayerSession().isHidden) {
         DurationCacheService().resumeBackgroundProbes();
         RecitationCategoriesData.resumeBackgroundSync();
+        ChannelsPrefetchService.resumeAfterMedia();
+        VideoSizeService().resumeAfterMedia();
       }
       return;
     }
@@ -735,6 +741,8 @@ class AudioCoordinator extends ChangeNotifier {
         YouTubePlayerSession().isHidden) {
       DurationCacheService().resumeBackgroundProbes();
       RecitationCategoriesData.resumeBackgroundSync();
+      ChannelsPrefetchService.resumeAfterMedia();
+      VideoSizeService().resumeAfterMedia();
     }
     _onServiceChanged();
   }
@@ -771,6 +779,8 @@ class AudioCoordinator extends ChangeNotifier {
     _pausedByInterruption = false;
     DurationCacheService().cancelBackgroundProbes();
     RecitationCategoriesData.pauseBackgroundSync();
+    ChannelsPrefetchService.pauseForActiveMedia();
+    VideoSizeService().pauseForActiveMedia();
     DirectVideoPlayerSession().closeIfActive(clearPairedAudio: false);
     if (!YouTubePlayerSession().isHidden) {
       unawaited(YouTubePlayerSession().close());

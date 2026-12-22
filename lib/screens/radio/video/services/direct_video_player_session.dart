@@ -4,10 +4,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../../channels/services/channels_prefetch_service.dart';
 import '../../data/recitation_categories_data.dart';
 import '../../models/radio_station.dart';
 import '../../widgets_recitations_screen/services/duration_cache_service.dart';
 import 'smart_video_controller.dart';
+import 'video_size_service.dart';
 
 enum DirectVideoSourceType {
   none,
@@ -35,6 +37,7 @@ class DirectVideoExpandPayload {
   final bool fromPlaylist;
   final String? videoUrl;
   final VideoSource? videoSource;
+  final bool initialVideoTab;
 
   // VideoFeedScreen metadata
   final List<RecitationSubItem> feedVideos;
@@ -52,6 +55,7 @@ class DirectVideoExpandPayload {
     this.fromPlaylist = false,
     this.videoUrl,
     this.videoSource,
+    this.initialVideoTab = true,
     this.feedVideos = const [],
     this.feedIndex = 0,
     this.feedCategoryTitle = '',
@@ -79,6 +83,7 @@ class DirectVideoPlayerSession extends ChangeNotifier {
   bool _fromPlaylist = false;
   String? _videoUrl;
   VideoSource? _videoSource;
+  bool _initialVideoTab = true;
 
   List<RecitationSubItem> _feedVideos = const [];
   int _feedIndex = 0;
@@ -105,6 +110,7 @@ class DirectVideoPlayerSession extends ChangeNotifier {
   bool get fromPlaylist => _fromPlaylist;
   String? get videoUrl => _videoUrl;
   VideoSource? get videoSource => _videoSource;
+  bool get initialVideoTab => _initialVideoTab;
   List<RecitationSubItem> get feedVideos => _feedVideos;
   int get feedIndex => _feedIndex;
   String get feedCategoryTitle => _feedCategoryTitle;
@@ -186,6 +192,7 @@ class DirectVideoPlayerSession extends ChangeNotifier {
     _fromPlaylist = false;
     _videoUrl = null;
     _videoSource = null;
+    _initialVideoTab = true;
     _feedVideos = const [];
     _feedIndex = 0;
     _feedCategoryTitle = '';
@@ -199,6 +206,9 @@ class DirectVideoPlayerSession extends ChangeNotifier {
   void _prepareMiniSession(SmartVideoController controller) {
     if (!_isTestMode) {
       DurationCacheService().cancelBackgroundProbes();
+      RecitationCategoriesData.pauseBackgroundSync();
+      ChannelsPrefetchService.pauseForActiveMedia();
+      VideoSizeService().pauseForActiveMedia();
     }
     _lastNotifiedPlaying = controller.value.isPlaying;
     _lastNotifiedBuffering = controller.value.isBuffering;
@@ -227,6 +237,7 @@ class DirectVideoPlayerSession extends ChangeNotifier {
     _fromPlaylist = false;
     _videoUrl = item.videoUrl;
     _videoSource = item.videoSource;
+    _initialVideoTab = true;
     _feedVideos = const [];
     _feedIndex = 0;
     _feedCategoryTitle = '';
@@ -247,6 +258,7 @@ class DirectVideoPlayerSession extends ChangeNotifier {
     required bool fromPlaylist,
     String? videoUrl,
     VideoSource? videoSource,
+    bool initialVideoTab = true,
     VoidCallback? onCloseCleanup,
   }) {
     _disposePreviousIfDifferent(controller);
@@ -261,6 +273,7 @@ class DirectVideoPlayerSession extends ChangeNotifier {
     _fromPlaylist = fromPlaylist;
     _videoUrl = videoUrl ?? item.videoUrl;
     _videoSource = videoSource ?? item.videoSource;
+    _initialVideoTab = initialVideoTab;
     _feedVideos = const [];
     _feedIndex = 0;
     _feedCategoryTitle = '';
@@ -291,6 +304,7 @@ class DirectVideoPlayerSession extends ChangeNotifier {
     _fromPlaylist = false;
     _videoUrl = videos[safeIdx].videoUrl;
     _videoSource = videos[safeIdx].videoSource;
+    _initialVideoTab = true;
     _feedVideos = List<RecitationSubItem>.unmodifiable(videos);
     _feedIndex = safeIdx;
     _feedCategoryTitle = categoryTitle;
@@ -318,6 +332,7 @@ class DirectVideoPlayerSession extends ChangeNotifier {
       fromPlaylist: _fromPlaylist,
       videoUrl: _videoUrl,
       videoSource: _videoSource,
+      initialVideoTab: _initialVideoTab,
       feedVideos: _feedVideos,
       feedIndex: _feedIndex,
       feedCategoryTitle: _feedCategoryTitle,
@@ -336,6 +351,9 @@ class DirectVideoPlayerSession extends ChangeNotifier {
     } else {
       if (!_isTestMode) {
         DurationCacheService().cancelBackgroundProbes();
+        RecitationCategoriesData.pauseBackgroundSync();
+        ChannelsPrefetchService.pauseForActiveMedia();
+        VideoSizeService().pauseForActiveMedia();
       }
       await c.play();
     }
@@ -379,6 +397,8 @@ class DirectVideoPlayerSession extends ChangeNotifier {
     if (shouldResumeProbes && !_isTestMode) {
       DurationCacheService().resumeBackgroundProbes();
       RecitationCategoriesData.resumeBackgroundSync();
+      ChannelsPrefetchService.resumeAfterMedia();
+      VideoSizeService().resumeAfterMedia();
     }
   }
 

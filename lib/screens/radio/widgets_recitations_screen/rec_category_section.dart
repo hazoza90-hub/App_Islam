@@ -132,13 +132,35 @@ class RecCategorySection extends StatelessWidget {
                             color: Colors.white.withValues(alpha: 0.18),
                             borderRadius: BorderRadius.circular(8),
                           ),
-                          child: Text(
-                            context.tr.radioItemsCount(category.items.length),
-                            style: GoogleFonts.cairo(
-                              fontSize: badgeSize,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white.withValues(alpha: 0.9),
-                            ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (category.items.isEmpty &&
+                                  RecitationCategoriesData.hasPendingRemoteFiles(
+                                    category.id,
+                                  )) ...[
+                                Icon(
+                                  Icons.cloud_download_outlined,
+                                  size: badgeSize + 2,
+                                  color: Colors.white.withValues(alpha: 0.9),
+                                ),
+                                const SizedBox(width: 4),
+                              ],
+                              Text(
+                                category.items.isEmpty &&
+                                        RecitationCategoriesData
+                                            .hasPendingRemoteFiles(category.id)
+                                    ? 'تحميل عند الفتح'
+                                    : context.tr.radioItemsCount(
+                                      category.items.length,
+                                    ),
+                                style: GoogleFonts.cairo(
+                                  fontSize: badgeSize,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white.withValues(alpha: 0.9),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],

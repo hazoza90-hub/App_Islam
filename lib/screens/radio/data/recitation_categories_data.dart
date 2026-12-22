@@ -17,6 +17,8 @@ import 'radio_data.dart';
 class RecitationCategoriesData {
   RecitationCategoriesData._();
 
+  static const String _hfManifestUrl =
+      'https://huggingface.co/datasets/hozifa1/Telewat_Daawa_And_Channels/resolve/main/Dawah_And_Channels/manifest.json';
   static const String _hfIndexUrl =
       'https://huggingface.co/datasets/hozifa1/Telewat_Daawa_And_Channels/resolve/main/Dawah_And_Channels/index.json';
   static const String _hfBaseUrl =
@@ -25,6 +27,7 @@ class RecitationCategoriesData {
       'https://huggingface.co/datasets/hozifa1/Telewat_Daawa_And_Channels/resolve/main/Dawah_And_Channels/youtube_channels.json';
   static const String _cacheDir = 'recitations_cache';
   static const String _etagsFileName = 'etags.json';
+  static const String _hfManifestCacheFileName = 'hf_manifest.json';
   static const String _hfIndexCacheFileName = 'hf_index.json';
   static const String _hfYouTubeManifestCacheFileName =
       'hf_youtube_manifest.json';
@@ -32,6 +35,7 @@ class RecitationCategoriesData {
       'hf_yt_merged_files.json';
   static const Set<String> _metaCacheFiles = {
     _etagsFileName,
+    _hfManifestCacheFileName,
     _hfIndexCacheFileName,
     _hfYouTubeManifestCacheFileName,
     _hfYouTubeMergedFilesCacheName,
@@ -64,6 +68,15 @@ class RecitationCategoriesData {
   static final Set<String> _loadedYouTubeCategoryIds = <String>{};
   static final Set<String> _mergedYouTubeFiles = <String>{};
   static bool _mergedYouTubeFilesLoaded = false;
+  // Lazy-load catalog index: maps canonical categoryId -> remote JSON file paths.
+  static final Map<String, List<String>> _catalogFilesByCategory =
+      <String, List<String>>{};
+  static final Map<String, _CatalogMeta> _catalogMetaByCategory =
+      <String, _CatalogMeta>{};
+  static final Set<String> _loadedRemoteCategories = <String>{};
+  static final Map<String, Future<bool>> _inFlightCategoryLoads =
+      <String, Future<bool>>{};
+  static bool _catalogFetched = false;
   static bool _initialized = false;
   static bool _initializing = false;
   static Completer<void>? _initCompleter;
@@ -95,6 +108,12 @@ class RecitationCategoriesData {
     _loadedYouTubeCategoryIds.clear();
     _mergedYouTubeFiles.clear();
     _mergedYouTubeFilesLoaded = false;
+    _catalogFilesByCategory.clear();
+    _catalogMetaByCategory.clear();
+    _loadedRemoteCategories.clear();
+    _inFlightCategoryLoads.clear();
+    _catalogFetched = false;
+    _backgroundSyncPaused = false;
     _initialized = initialized;
     _initializing = false;
     _initCompleter = null;
@@ -199,39 +218,425 @@ class RecitationCategoriesData {
   }) => _migrateCacheSchemaIfNeeded(cacheDirOverride: cacheDir);
 
   // ══════════════════════════════════════════════════════
-  // المزامنة في الخلفية
+  // المزامنة الكسولة (Lazy Catalog Sync):
+  // طلب واحد صغير فقط لجلب manifest.json (أو fallback لـ index.json)
+  // وعرض أسماء القنوات فوراً بدون تنزيل الـ 109 ملف في الخلفية.
+  // يتم تنزيل ملفات القارئ/القناة فقط عند الضغط عليها عبر ensureCategoryLoaded().
   // ══════════════════════════════════════════════════════
   static Future<void> _runBackgroundSync(bool refreshRemote) async {
     try {
       if (_backgroundSyncPaused && !refreshRemote) {
-        debugPrint('⏸️ [hf] Background sync deferred while media is active');
+        debugPrint('⏸️ [hf] Catalog sync deferred while media is active');
         return;
       }
       final now = DateTime.now();
-      final shouldSync =
+      final shouldSyncCatalog =
           refreshRemote ||
+          !_catalogFetched ||
           _lastRemoteSync == null ||
           now.difference(_lastRemoteSync!) > _remoteCooldown;
-      if (shouldSync) {
+      if (shouldSyncCatalog) {
         _lastRemoteSync = now;
-        await _syncWithRemoteStreaming();
+        await _syncCatalogManifestOnly(forceRefresh: refreshRemote);
       }
+    } catch (e) {
+      debugPrint('Catalog sync error: $e');
+    }
+  }
 
-      if (_backgroundSyncPaused && !refreshRemote) {
+  /// Extracts canonical categoryId from a relative HuggingFace JSON path.
+  @visibleForTesting
+  static String categoryIdFromCatalogPath(String filePath) {
+    final normalized = filePath.trim().replaceAll('\\', '/');
+    if (normalized.isEmpty) return '';
+    if (_isYouTubeJsonFile(normalized)) {
+      return _categoryIdFromYouTubeFile(normalized);
+    }
+    if (normalized.contains('/')) {
+      final folder = normalized.split('/').first.trim();
+      if (folder.isNotEmpty) return canonicalCategoryId(folder);
+    }
+    final base = normalized.split('/').last.replaceAll('.json', '');
+    return canonicalCategoryId(base);
+  }
+
+  /// Parses manifest.json (object map or list) or index.json (list of strings).
+  @visibleForTesting
+  static List<({String path, String? title, String? emoji, String? categoryId})>
+  parseCatalogEntries(dynamic decoded) {
+    final entries =
+        <({String path, String? title, String? emoji, String? categoryId})>[];
+    if (decoded is Map) {
+      final files = decoded['files'];
+      if (files is Map) {
+        files.forEach((k, v) {
+          final path = k.toString().trim();
+          if (path.isEmpty) return;
+          if (v is Map) {
+            entries.add((
+              path: path,
+              title: v['title']?.toString().trim(),
+              emoji: v['emoji']?.toString().trim(),
+              categoryId: v['categoryId']?.toString().trim(),
+            ));
+          } else {
+            entries.add((path: path, title: null, emoji: null, categoryId: null));
+          }
+        });
+        return entries;
+      }
+      if (files is List) {
+        return parseCatalogEntries(files);
+      }
+    }
+    if (decoded is List) {
+      for (final raw in decoded) {
+        if (raw is String) {
+          final path = raw.trim();
+          if (path.isNotEmpty) {
+            entries.add((path: path, title: null, emoji: null, categoryId: null));
+          }
+        } else if (raw is Map) {
+          final path = (raw['path'] ?? raw['file'] ?? '').toString().trim();
+          if (path.isNotEmpty) {
+            entries.add((
+              path: path,
+              title: raw['title']?.toString().trim(),
+              emoji: raw['emoji']?.toString().trim(),
+              categoryId: raw['categoryId']?.toString().trim(),
+            ));
+          }
+        }
+      }
+    }
+    return entries;
+  }
+
+  static String _prettyTitleFromCategoryId(String id) {
+    final cleaned = id.replaceAll('_', ' ').replaceAll('-', ' ').trim();
+    if (cleaned.isEmpty) return id;
+    return cleaned
+        .split(RegExp(r'\s+'))
+        .map((w) => w.isEmpty ? w : '${w[0].toUpperCase()}${w.substring(1)}')
+        .join(' ');
+  }
+
+  static Future<dynamic> _fetchManifestOrIndexDecoded(
+    http.Client client,
+    Map<String, String> etags, {
+    required bool Function(bool) onEtagUpdated,
+  }) async {
+    // 1) Try lightweight manifest.json first.
+    try {
+      final manifestRes = await _fetchWithEtag(
+        client: client,
+        url: _hfManifestUrl,
+        cacheFileName: _hfManifestCacheFileName,
+        etags: etags,
+        timeout: const Duration(seconds: 15),
+      );
+      if (manifestRes.etagUpdated) onEtagUpdated(true);
+      if (manifestRes.statusCode == 200 && manifestRes.decoded != null) {
+        debugPrint('📋 [hf] Loaded catalog from manifest.json (1 request)');
+        return manifestRes.decoded;
+      }
+      if (manifestRes.statusCode == 304) {
+        final cached = await _readCacheFileRaw(_hfManifestCacheFileName);
+        if (cached != null && cached.trim().isNotEmpty) {
+          debugPrint('📋 [hf] Catalog manifest.json unchanged (304)');
+          return await compute(jsonDecode, cached);
+        }
+      }
+    } catch (e) {
+      debugPrint('ℹ️ [hf] manifest.json unavailable, falling back to index.json: $e');
+    }
+
+    // 2) Graceful fallback to existing index.json.
+    final indexRes = await _fetchWithEtag(
+      client: client,
+      url: _hfIndexUrl,
+      cacheFileName: _hfIndexCacheFileName,
+      etags: etags,
+      timeout: const Duration(seconds: 15),
+    );
+    if (indexRes.etagUpdated) onEtagUpdated(true);
+    if (indexRes.statusCode == 200 && indexRes.decoded != null) {
+      debugPrint('📋 [hf] Loaded catalog from index.json fallback (1 request)');
+      return indexRes.decoded;
+    }
+    final indexRaw = await _readCacheFileRaw(_hfIndexCacheFileName);
+    if (indexRaw != null && indexRaw.trim().isNotEmpty) {
+      return await compute(jsonDecode, indexRaw);
+    }
+    final manifestRaw = await _readCacheFileRaw(_hfManifestCacheFileName);
+    if (manifestRaw != null && manifestRaw.trim().isNotEmpty) {
+      return await compute(jsonDecode, manifestRaw);
+    }
+    return null;
+  }
+
+  static Future<void> _syncCatalogManifestOnly({
+    bool forceRefresh = false,
+  }) async {
+    final client = http.Client();
+    final etags = await _loadEtags();
+    var etagsModified = false;
+
+    try {
+      final decoded = await _fetchManifestOrIndexDecoded(
+        client,
+        etags,
+        onEtagUpdated: (v) => etagsModified = etagsModified || v,
+      );
+      if (decoded == null) {
+        debugPrint('⚠️ [hf] Neither manifest.json nor index.json available');
         return;
       }
 
-      final shouldSyncYouTube =
-          refreshRemote ||
-          _lastYouTubeSync == null ||
-          now.difference(_lastYouTubeSync!) > _youTubeCooldown;
-      if (shouldSyncYouTube) {
-        _lastYouTubeSync = now;
-        await _fetchYouTubeChannels();
+      final entries = parseCatalogEntries(decoded);
+      if (entries.isEmpty) return;
+
+      _catalogFilesByCategory.clear();
+      _catalogMetaByCategory.clear();
+      if (forceRefresh) {
+        _loadedRemoteCategories.clear();
       }
+
+      for (final entry in entries) {
+        final rawCatId =
+            (entry.categoryId != null && entry.categoryId!.isNotEmpty)
+                ? entry.categoryId!
+                : categoryIdFromCatalogPath(entry.path);
+        final catId = canonicalCategoryId(rawCatId);
+        if (catId.isEmpty) continue;
+
+        final list = _catalogFilesByCategory.putIfAbsent(catId, () => <String>[]);
+        if (!list.contains(entry.path)) list.add(entry.path);
+
+        final prevMeta = _catalogMetaByCategory[catId];
+        final isYt = _isYouTubeJsonFile(entry.path);
+        _catalogMetaByCategory[catId] = _CatalogMeta(
+          title:
+              (entry.title != null && entry.title!.isNotEmpty)
+                  ? entry.title!
+                  : (prevMeta?.title ?? _prettyTitleFromCategoryId(catId)),
+          emoji:
+              (entry.emoji != null && entry.emoji!.isNotEmpty)
+                  ? entry.emoji!
+                  : (prevMeta?.emoji ?? (isYt ? '🎥' : '🎙️')),
+          isYouTubeOnly: (prevMeta?.isYouTubeOnly ?? true) && isYt,
+        );
+      }
+
+      final placeholders = <RecitationCategory>[];
+      _catalogFilesByCategory.forEach((catId, files) {
+        final alreadyLoaded = _liveList.any((c) => c.id == catId);
+        if (alreadyLoaded) return;
+        final meta = _catalogMetaByCategory[catId]!;
+        placeholders.add(
+          RecitationCategory(
+            id: catId,
+            title: meta.title,
+            emoji: meta.emoji,
+            description:
+                meta.isYouTubeOnly ? 'فيديوهات يوتيوب' : 'اضغط للتحميل',
+            gradientColors:
+                meta.isYouTubeOnly
+                    ? const [Color(0xFF4A151B), Color(0xFF9E2A2B)]
+                    : const [Color(0xFF134E4A), Color(0xFF0F766E)],
+            items: const <RecitationItem>[],
+          ),
+        );
+      });
+
+      if (placeholders.isNotEmpty) {
+        _addCategories(placeholders);
+      }
+      _catalogFetched = true;
+      debugPrint(
+        '📋 [hf] Lazy catalog ready: ${_catalogFilesByCategory.length} categories '
+        '(+${placeholders.length} placeholders, 0 bulk downloads)',
+      );
     } catch (e) {
-      debugPrint('Background sync error: $e');
+      debugPrint('❌ [hf] Catalog manifest sync error: $e');
+    } finally {
+      if (etagsModified) {
+        await _saveEtags(etags);
+      }
+      client.close();
     }
+  }
+
+  /// True when the category still has remote JSON files not fetched in this session
+  /// (used by UI cards and detail screens for on-demand lazy loading).
+  static bool hasPendingRemoteFiles(String categoryId) {
+    final id = canonicalCategoryId(categoryId);
+    final files = _catalogFilesByCategory[id];
+    if (files == null || files.isEmpty) return false;
+    return !_loadedRemoteCategories.contains(id);
+  }
+
+  /// True when a lazy on-demand download for [categoryId] is currently running.
+  static bool isCategoryLoading(String categoryId) =>
+      _inFlightCategoryLoads.containsKey(canonicalCategoryId(categoryId));
+
+  /// Downloads ONLY the JSON file(s) belonging to [categoryId] on demand,
+  /// caches them with ETag/304, updates [_liveList] + [stream], and returns true
+  /// if the category now has loaded content.
+  static Future<bool> ensureCategoryLoaded(
+    String categoryId, {
+    bool forceRefresh = false,
+  }) {
+    final id = canonicalCategoryId(categoryId);
+    if (id.isEmpty) return Future<bool>.value(false);
+
+    if (!forceRefresh && _loadedRemoteCategories.contains(id)) {
+      final idx = _liveList.indexWhere((c) => c.id == id);
+      return Future<bool>.value(idx >= 0 && _liveList[idx].items.isNotEmpty);
+    }
+
+    final existing = _inFlightCategoryLoads[id];
+    if (existing != null) return existing;
+
+    final future = _loadCategoryOnDemand(id, forceRefresh: forceRefresh);
+    _inFlightCategoryLoads[id] = future;
+    future.whenComplete(() => _inFlightCategoryLoads.remove(id));
+    return future;
+  }
+
+  static Future<bool> _loadCategoryOnDemand(
+    String categoryId, {
+    bool forceRefresh = false,
+  }) async {
+    final client = http.Client();
+    final etags = await _loadEtags();
+    var etagsModified = false;
+
+    try {
+      if (!_catalogFetched || !_catalogFilesByCategory.containsKey(categoryId)) {
+        await _syncCatalogManifestOnly(forceRefresh: forceRefresh);
+      }
+      final files = _catalogFilesByCategory[categoryId] ?? const <String>[];
+      if (files.isEmpty) {
+        final idx = _liveList.indexWhere((c) => c.id == categoryId);
+        return idx >= 0 && _liveList[idx].items.isNotEmpty;
+      }
+
+      final contentFiles = files.where((f) => !_isYouTubeJsonFile(f)).toList();
+      final youtubeFiles = files.where(_isYouTubeJsonFile).toList();
+      var loadedAny = false;
+
+      // 1) Load content JSON files for this category only.
+      for (final fileName in contentFiles) {
+        final safeName = 'hf_${fileName.replaceAll('/', '_')}';
+        try {
+          final res = await _fetchWithEtag(
+            client: client,
+            url: '$_hfBaseUrl$fileName',
+            cacheFileName: safeName,
+            etags: etags,
+            timeout: const Duration(seconds: 25),
+          );
+          if (res.etagUpdated) etagsModified = true;
+
+          if (res.statusCode == 200 && res.decoded != null) {
+            final cats = _parseJson(res.decoded);
+            if (cats.isNotEmpty) {
+              _addCategories(cats);
+              _loadedCacheFiles.add(safeName);
+              loadedAny = true;
+              debugPrint('✅ [hf-lazy] $safeName (+${cats.length})');
+            }
+          } else {
+            final cached = await _loadSingleCacheFile(safeName);
+            if (cached != null && cached.isNotEmpty) {
+              _addCategories(cached);
+              _loadedCacheFiles.add(safeName);
+              loadedAny = true;
+            }
+          }
+        } catch (e) {
+          debugPrint('❌ [hf-lazy] $safeName: $e');
+          final cached = await _loadSingleCacheFile(safeName);
+          if (cached != null && cached.isNotEmpty) {
+            _addCategories(cached);
+            _loadedCacheFiles.add(safeName);
+            loadedAny = true;
+          }
+        }
+      }
+
+      // 2) Load YouTube JSON files for this category only (batches of 2).
+      for (var i = 0; i < youtubeFiles.length; i += _maxConcurrentRequests) {
+        final end =
+            (i + _maxConcurrentRequests < youtubeFiles.length)
+                ? i + _maxConcurrentRequests
+                : youtubeFiles.length;
+        final batch = youtubeFiles.sublist(i, end);
+
+        final results = await Future.wait(
+          batch.map((fileName) async {
+            final safeName = 'hf_yt_${fileName.replaceAll('/', '_')}';
+            try {
+              final res = await _fetchWithEtag(
+                client: client,
+                url: '$_hfBaseUrl$fileName',
+                cacheFileName: safeName,
+                etags: etags,
+                timeout: const Duration(seconds: 25),
+              );
+              if (res.etagUpdated) etagsModified = true;
+
+              if (res.statusCode == 200 && res.decoded != null) {
+                final cats = _parseJson(res.decoded);
+                if (cats.isNotEmpty) {
+                  return (safeName: safeName, cat: cats.first);
+                }
+              }
+              final cached = await _loadSingleCacheFile(safeName);
+              if (cached != null && cached.isNotEmpty) {
+                return (safeName: safeName, cat: cached.first);
+              }
+            } catch (e) {
+              debugPrint('❌ [hf-lazy] $safeName: $e');
+              final cached = await _loadSingleCacheFile(safeName);
+              if (cached != null && cached.isNotEmpty) {
+                return (safeName: safeName, cat: cached.first);
+              }
+            }
+            return null;
+          }),
+        );
+
+        for (final r in results) {
+          if (r == null) continue;
+          await _mergeYouTubeCategory(r.cat, sourceCacheFileName: r.safeName);
+          _loadedCacheFiles.add(r.safeName);
+          loadedAny = true;
+          debugPrint('🎥 [hf-lazy] ${r.cat.id} ← ${r.safeName}');
+        }
+      }
+
+      if (loadedAny) {
+        _loadedRemoteCategories.add(categoryId);
+      }
+      final idx = _liveList.indexWhere((c) => c.id == categoryId);
+      return idx >= 0 && _liveList[idx].items.isNotEmpty;
+    } finally {
+      if (etagsModified) {
+        await _saveEtags(etags);
+      }
+      client.close();
+    }
+  }
+
+  @visibleForTesting
+  static void registerCatalogForTest(Map<String, List<String>> filesByCategory) {
+    _catalogFilesByCategory.clear();
+    filesByCategory.forEach((k, v) {
+      _catalogFilesByCategory[canonicalCategoryId(k)] = List<String>.from(v);
+    });
+    _catalogFetched = true;
   }
 
   // ══ إضافة كاتيغوري وإشعار المستمعين فوراً ══
@@ -694,6 +1099,11 @@ class RecitationCategoriesData {
     _loadedYouTubeCategoryIds.clear();
     _mergedYouTubeFiles.clear();
     _mergedYouTubeFilesLoaded = false;
+    _catalogFilesByCategory.clear();
+    _catalogMetaByCategory.clear();
+    _loadedRemoteCategories.clear();
+    _inFlightCategoryLoads.clear();
+    _catalogFetched = false;
     await initialize(refreshRemote: true);
   }
 
@@ -708,6 +1118,11 @@ class RecitationCategoriesData {
     _loadedYouTubeCategoryIds.clear();
     _mergedYouTubeFiles.clear();
     _mergedYouTubeFilesLoaded = false;
+    _catalogFilesByCategory.clear();
+    _catalogMetaByCategory.clear();
+    _loadedRemoteCategories.clear();
+    _inFlightCategoryLoads.clear();
+    _catalogFetched = false;
     await initialize(refreshRemote: true);
   }
 
@@ -1945,4 +2360,16 @@ class RecitationCategoriesData {
     );
     return ok;
   }
+}
+
+class _CatalogMeta {
+  final String title;
+  final String emoji;
+  final bool isYouTubeOnly;
+
+  const _CatalogMeta({
+    required this.title,
+    required this.emoji,
+    required this.isYouTubeOnly,
+  });
 }

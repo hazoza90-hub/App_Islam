@@ -14,8 +14,11 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.LoadControl
@@ -121,14 +124,26 @@ class NativeExoVideoPlugin(
             delegate.shouldStartPlayback(parameters)
     }
 
+    private class PlayerTransferState(
+        val originalSource: String,
+        @Volatile var resolvedUrl: String? = null,
+        @Volatile var bytesTransferred: Long = 0L,
+        @Volatile var lastTransferAtMs: Long = android.os.SystemClock.elapsedRealtime(),
+        @Volatile var lastInitProgressEmitMs: Long = 0L
+    )
+
     private data class PlayerInstance(
         val playerId: Int,
         val player: ExoPlayer,
         val loadControl: PauseAwareSlidingLoadControl,
         val textureEntry: TextureRegistry.SurfaceTextureEntry,
         val surface: Surface,
+        val transferState: PlayerTransferState,
+        val originalSource: String = "",
         val createdAtMs: Long = android.os.SystemClock.elapsedRealtime(),
         var listener: Player.Listener? = null,
+        @Volatile var resolvedUrl: String? = null,
+        @Volatile var videoEnabled: Boolean = true,
         @Volatile var isInitialized: Boolean = false,
         @Volatile var hasError: Boolean = false,
         @Volatile var errorMessage: String? = null,
@@ -156,6 +171,7 @@ class NativeExoVideoPlugin(
                 if (!inst.disposed &&
                     (inst.player.isPlaying ||
                         inst.player.playbackState == Player.STATE_BUFFERING ||
+                        (!inst.isInitialized && !inst.hasError) ||
                         (!inst.loadControl.isPausedByUser && inst.player.playWhenReady))
                 ) {
                     anyActive = true
@@ -275,6 +291,21 @@ class NativeExoVideoPlugin(
                     }
                     result.success(null)
                 }
+                "setVideoEnabled" -> {
+                    val playerId = (call.argument<Number>("playerId"))?.toInt()
+                    val enabled = call.argument<Boolean>("enabled") ?: true
+                    val inst = if (playerId != null) players[playerId] else null
+                    if (inst != null && !inst.disposed) {
+                        inst.videoEnabled = enabled
+                        inst.player.trackSelectionParameters = inst.player.trackSelectionParameters
+                            .buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, !enabled)
+                            .build()
+                        Log.i(TAG, "setVideoEnabled playerId=$playerId enabled=$enabled")
+                        emitState(inst, "videoEnabled")
+                    }
+                    result.success(null)
+                }
                 "dispose" -> {
                     val playerId = (call.argument<Number>("playerId"))?.toInt()
                     if (playerId != null) {
@@ -303,6 +334,7 @@ class NativeExoVideoPlugin(
         val source = call.argument<String>("source")?.trim() ?: ""
         val isNetwork = call.argument<Boolean>("isNetwork") ?: false
         val looping = call.argument<Boolean>("looping") ?: false
+        val videoEnabled = call.argument<Boolean>("videoEnabled") ?: true
         val initialPositionMs = (call.argument<Number>("initialPositionMs") ?: 0L).toLong().coerceAtLeast(0L)
         val rawHeaders = call.argument<Map<*, *>>("headers")
 
@@ -318,6 +350,7 @@ class NativeExoVideoPlugin(
         }
 
         val playerId = nextPlayerId.getAndIncrement()
+        val transferState = PlayerTransferState(originalSource = source)
         var textureEntry: TextureRegistry.SurfaceTextureEntry? = null
         var surface: Surface? = null
         var exoPlayer: ExoPlayer? = null
@@ -335,10 +368,75 @@ class NativeExoVideoPlugin(
                         headers[key] = value
                     }
                 }
+                val transferListener = object : TransferListener {
+                    override fun onTransferInitializing(
+                        dataSource: DataSource,
+                        dataSpec: DataSpec,
+                        isNetworkTransfer: Boolean
+                    ) {
+                        // Connection started; final URI becomes known in onTransferStart.
+                    }
+
+                    override fun onTransferStart(
+                        dataSource: DataSource,
+                        dataSpec: DataSpec,
+                        isNetworkTransfer: Boolean
+                    ) {
+                        if (!isNetworkTransfer) return
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        transferState.lastTransferAtMs = now
+                        if (transferState.resolvedUrl != null) return
+                        val finalUri = dataSource.uri?.toString() ?: dataSpec.uri.toString()
+                        if (finalUri.isNotBlank() &&
+                            finalUri != transferState.originalSource &&
+                            (finalUri.startsWith("https://") || finalUri.startsWith("http://"))
+                        ) {
+                            transferState.resolvedUrl = finalUri
+                            Log.i(TAG, "redirect playerId=$playerId -> $finalUri")
+                            mainHandler.post {
+                                val inst = players[playerId]
+                                if (inst != null && !inst.disposed) {
+                                    inst.resolvedUrl = finalUri
+                                    emitState(inst, "redirect")
+                                }
+                            }
+                        }
+                    }
+
+                    override fun onBytesTransferred(
+                        dataSource: DataSource,
+                        dataSpec: DataSpec,
+                        isNetworkTransfer: Boolean,
+                        bytesTransferred: Int
+                    ) {
+                        if (!isNetworkTransfer || bytesTransferred <= 0) return
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        transferState.bytesTransferred += bytesTransferred.toLong()
+                        transferState.lastTransferAtMs = now
+                        if (now - transferState.lastInitProgressEmitMs >= 500L) {
+                            transferState.lastInitProgressEmitMs = now
+                            mainHandler.post {
+                                val inst = players[playerId]
+                                if (inst != null && !inst.disposed && !inst.isInitialized) {
+                                    emitState(inst, "initProgress")
+                                }
+                            }
+                        }
+                    }
+
+                    override fun onTransferEnd(
+                        dataSource: DataSource,
+                        dataSpec: DataSpec,
+                        isNetworkTransfer: Boolean
+                    ) {
+                        // No-op: progressive streams capture redirect immediately in onTransferStart.
+                    }
+                }
                 val httpFactory = DefaultHttpDataSource.Factory()
                     .setAllowCrossProtocolRedirects(true)
                     .setConnectTimeoutMs(HTTP_CONNECT_TIMEOUT_MS)
                     .setReadTimeoutMs(HTTP_READ_TIMEOUT_MS)
+                    .setTransferListener(transferListener)
                 val ua = headers["User-Agent"] ?: headers["user-agent"]
                 if (!ua.isNullOrBlank()) {
                     httpFactory.setUserAgent(ua)
@@ -375,7 +473,10 @@ class NativeExoVideoPlugin(
                 player = exoPlayer,
                 loadControl = loadControl,
                 textureEntry = textureEntry,
-                surface = surface
+                surface = surface,
+                transferState = transferState,
+                originalSource = source,
+                videoEnabled = videoEnabled
             )
 
             val listener = object : Player.Listener {
@@ -450,6 +551,12 @@ class NativeExoVideoPlugin(
             players[playerId] = instance
 
             exoPlayer.addListener(listener)
+            if (!videoEnabled) {
+                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                    .buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
+                    .build()
+            }
             exoPlayer.setVideoSurface(surface)
             exoPlayer.repeatMode = if (looping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             exoPlayer.playWhenReady = false
@@ -463,7 +570,7 @@ class NativeExoVideoPlugin(
             }
             exoPlayer.prepare()
 
-            Log.i(TAG, "create playerId=$playerId isNetwork=$isNetwork initPosMs=$initialPositionMs textureId=${textureEntry.id()}")
+            Log.i(TAG, "create playerId=$playerId isNetwork=$isNetwork videoEnabled=$videoEnabled initPosMs=$initialPositionMs textureId=${textureEntry.id()}")
             result.success(
                 mapOf(
                     "playerId" to playerId,
@@ -513,7 +620,11 @@ class NativeExoVideoPlugin(
             "isLooping" to isLooping,
             "completed" to (inst.completed || player.playbackState == Player.STATE_ENDED),
             "hasError" to inst.hasError,
-            "errorMessage" to inst.errorMessage
+            "errorMessage" to inst.errorMessage,
+            "resolvedUrl" to (inst.resolvedUrl ?: inst.transferState.resolvedUrl),
+            "bytesReceived" to inst.transferState.bytesTransferred,
+            "lastByteAgeMs" to (android.os.SystemClock.elapsedRealtime() - inst.transferState.lastTransferAtMs).coerceAtLeast(0L),
+            "videoEnabled" to inst.videoEnabled
         )
         try {
             sink.success(payload)
@@ -526,6 +637,7 @@ class NativeExoVideoPlugin(
         val hasActive = players.values.any {
             !it.disposed && (it.player.isPlaying ||
                 it.player.playbackState == Player.STATE_BUFFERING ||
+                (!it.isInitialized && !it.hasError) ||
                 (!it.loadControl.isPausedByUser && it.player.playWhenReady))
         }
         if (hasActive && eventSink != null) {

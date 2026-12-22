@@ -5,11 +5,14 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../channels/services/channels_prefetch_service.dart';
 import '../data/radio_data.dart';
 import '../data/recitation_categories_data.dart';
 import '../models/radio_station.dart';
+import '../video/services/video_size_service.dart';
 import '../widgets_recitations_screen/services/duration_cache_service.dart';
 import 'audio_player_factory.dart';
+import 'redirect_url_cache.dart';
 
 class RadioIntillegence extends ChangeNotifier {
   static final RadioIntillegence _instance = RadioIntillegence._internal();
@@ -42,6 +45,8 @@ class RadioIntillegence extends ChangeNotifier {
   Duration _bufferedPosition = Duration.zero;
   Timer? _listenTimer;
   VoidCallback? onTrackCompleted;
+  String? _lastOriginalRequestUrl;
+  String? _lastEffectiveRequestUrl;
 
   // ══ Getters ══
   IslamicRadioStation? get currentStation => _currentStation;
@@ -171,6 +176,11 @@ class RadioIntillegence extends ChangeNotifier {
     _playbackEventSub = _player.playbackEventStream.listen(
       (_) {},
       onError: (e, st) {
+        final orig = _lastOriginalRequestUrl;
+        final eff = _lastEffectiveRequestUrl;
+        if (orig != null && eff != null && orig != eff) {
+          RedirectUrlCache().invalidateIfMatches(orig, eff);
+        }
         _error = 'حدث خطأ في التشغيل';
         _isLoading = false;
         _isPlaying = false;
@@ -284,10 +294,13 @@ class RadioIntillegence extends ChangeNotifier {
 
       bool loaded = false;
       String? activeUrl;
+      String? activeOriginalUrl;
       Object? lastError;
 
       DurationCacheService().cancelBackgroundProbes();
       RecitationCategoriesData.pauseBackgroundSync();
+      ChannelsPrefetchService.pauseForActiveMedia();
+      VideoSizeService().pauseForActiveMedia();
 
       for (final targetUrl in candidateUrls) {
         if (reqId != _playRequestId) return;
@@ -305,10 +318,16 @@ class RadioIntillegence extends ChangeNotifier {
         final attempts = hasFailoverList ? 1 : 2;
         for (int attempt = 0; attempt < attempts; attempt++) {
           if (reqId != _playRequestId) return;
+          final cachedRedirect = RedirectUrlCache().getCached(targetUrl);
+          final useCached =
+              attempt == 0 &&
+              cachedRedirect != null &&
+              RedirectUrlCache.isCacheableRedirectSource(targetUrl);
+          final requestUrl = useCached ? cachedRedirect : targetUrl;
           try {
             // Omit custom headers so just_audio streams HTTPS directly via ExoPlayer
             // without routing through its local 127.0.0.1 Dart proxy.
-            final source = AudioSource.uri(Uri.parse(targetUrl));
+            final source = AudioSource.uri(Uri.parse(requestUrl));
             await _player
                 .setAudioSource(
                   source,
@@ -317,9 +336,15 @@ class RadioIntillegence extends ChangeNotifier {
                 )
                 .timeout(loadTimeout);
             loaded = true;
-            activeUrl = targetUrl;
+            activeUrl = requestUrl;
+            activeOriginalUrl = targetUrl;
+            _lastOriginalRequestUrl = targetUrl;
+            _lastEffectiveRequestUrl = requestUrl;
             break;
           } catch (e) {
+            if (useCached) {
+              RedirectUrlCache().invalidateIfMatches(targetUrl, requestUrl);
+            }
             lastError = e;
             if (attempt + 1 < attempts) {
               try {
@@ -349,6 +374,14 @@ class RadioIntillegence extends ChangeNotifier {
       // Do not await _player.play() on infinite live streams; it resolves only when stopped.
       unawaited(
         _player.play().catchError((Object e) {
+          if (activeOriginalUrl != null &&
+              activeUrl != null &&
+              activeOriginalUrl != activeUrl) {
+            RedirectUrlCache().invalidateIfMatches(
+              activeOriginalUrl,
+              activeUrl,
+            );
+          }
           debugPrint('❌ RadioIntillegence.playStation play error: $e');
           if (reqId == _playRequestId) {
             _error = 'تعذّر الاتصال بالمحطة';

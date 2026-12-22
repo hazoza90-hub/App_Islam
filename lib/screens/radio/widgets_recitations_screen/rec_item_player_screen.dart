@@ -1,6 +1,7 @@
 ﻿// lib/screens/radio/widgets_recitations_screen/rec_item_player_screen.dart
 
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -18,16 +19,20 @@ import 'package:islamic_app/screens/radio/widgets_recitations_screen/rec_item_do
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/theme/rec_colors.dart';
 import 'package:provider/provider.dart';
 
+import '../../channels/services/channels_prefetch_service.dart';
 import '../data/radio_data.dart';
 import '../video/audio_video_swiper.dart';
 import '../video/services/direct_video_player_session.dart';
 import '../video/services/playback_position_service.dart';
 import '../video/services/smart_video_controller.dart';
 import '../video/services/video_cache_manager.dart';
+import '../video/services/video_download_service.dart';
 import '../video/services/video_size_service.dart';
+import '../video/services/youtube_player_session.dart';
 import '../widgets/cached_image_widget.dart';
 import '../widgets/global_radio_mini_bar.dart';
 import 'models/playlist_model.dart';
+import 'services/duration_cache_service.dart';
 
 class RecItemPlayerScreen extends StatefulWidget {
   final RecitationItem item;
@@ -52,6 +57,29 @@ class RecItemPlayerScreen extends StatefulWidget {
     this.initialVideoController,
     this.initialVideoTab = false,
   });
+
+  /// Returns true when both audioUrl and videoUrl resolve to the exact same
+  /// non-YouTube network media URL (e.g. an .mp4 recitation), so a single
+  /// Media3 ExoPlayer can power both tabs with TRACK_TYPE_VIDEO toggled instead
+  /// of double-downloading the MP4 moov header via just_audio + NativeExoVideo.
+  static bool usesSharedVideoAudioEngine({
+    required String? audioUrl,
+    required String? videoUrl,
+    required VideoSource? videoSource,
+    required bool isLocal,
+  }) {
+    if (isLocal) return false;
+    if (videoSource == VideoSource.youtube) return false;
+    if (audioUrl == null || videoUrl == null) return false;
+    final a = audioUrl.trim();
+    final v = videoUrl.trim();
+    if (a.isEmpty || v.isEmpty) return false;
+    if (!VideoCacheManager.isNetworkUrl(v)) return false;
+    if (a == v) return true;
+    final ua = Uri.tryParse(a);
+    final uv = Uri.tryParse(v);
+    return ua != null && uv != null && ua.toString() == uv.toString();
+  }
 
   @override
   State<RecItemPlayerScreen> createState() => _RecItemPlayerScreenState();
@@ -86,10 +114,23 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
   final GlobalKey<AudioVideoSwiperState> _swiperKey =
       GlobalKey<AudioVideoSwiperState>();
 
+  bool _usesSharedEngine = false;
+  SmartVideoController? _sharedController;
+  VoidCallback? _sharedControllerListener;
+  String? _sharedVideoKey;
+  bool _sharedLoading = false;
+  bool _sharedError = false;
+  bool _sharedTransferredToMiniPlayer = false;
+  int _sharedInitSeq = 0;
+  final ValueNotifier<_RecPlayerUiState> _sharedUiNotifier = ValueNotifier(
+    const _RecPlayerUiState(isPlaying: false, isBuffering: true, error: null),
+  );
+
   double _currentSpeed = 1.0;
 
   bool get _isLiveStation =>
       !widget.isLocal &&
+      !_usesSharedEngine &&
       (RadioStationsData.byId(widget.station.id) != null ||
           widget.station.id == RadioIntillegence.quranRadioStationId);
 
@@ -98,6 +139,14 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
     super.initState();
     RadioOverlayController.enterRadioScreen();
     _isOnVideoTab = widget.initialVideoTab;
+    final effectiveVideoUrl = widget.videoUrl ?? widget.item.videoUrl;
+    final effectiveVideoSource = widget.videoSource ?? widget.item.videoSource;
+    _usesSharedEngine = RecItemPlayerScreen.usesSharedVideoAudioEngine(
+      audioUrl: widget.item.audioUrl ?? widget.station.url,
+      videoUrl: effectiveVideoUrl,
+      videoSource: effectiveVideoSource,
+      isLocal: widget.isLocal,
+    );
     _isLive = _isLiveStation;
 
     _bgController = AnimationController(
@@ -119,7 +168,11 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _attachPlayerBindings();
+      if (_usesSharedEngine) {
+        unawaited(_initSharedController());
+      } else {
+        _attachPlayerBindings();
+      }
     });
   }
 
@@ -147,9 +200,225 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
     if (mounted) setState(() {});
   }
 
+  String _resolveSharedMediaSource(String videoUrl) {
+    final isHttp = VideoCacheManager.isNetworkUrl(videoUrl);
+    if (!isHttp) return videoUrl;
+    final videoId = VideoDownloadService.videoIdFromUrl(videoUrl);
+    final downloadedPath = VideoDownloadService().getLocalPath(videoId);
+    if (downloadedPath != null &&
+        downloadedPath.isNotEmpty &&
+        File(downloadedPath).existsSync()) {
+      return downloadedPath;
+    }
+    return videoUrl;
+  }
+
+  void _detachSharedControllerListener() {
+    final listener = _sharedControllerListener;
+    if (listener != null) {
+      _sharedController?.removeListener(listener);
+      _sharedControllerListener = null;
+    }
+  }
+
+  void _bindSharedController(SmartVideoController controller) {
+    _detachSharedControllerListener();
+    _sharedController = controller;
+
+    void sync() {
+      if (!mounted || controller.isDisposed) return;
+      final v = controller.value;
+      _positionNotifier.value = v.position;
+      if (v.duration > Duration.zero) {
+        _durationNotifier.value = v.duration;
+      }
+      _bufferedNotifier.value = v.bufferedEnd;
+      final nextUi = _RecPlayerUiState(
+        isPlaying: v.isPlaying,
+        isBuffering: v.isBuffering || (!v.isInitialized && !v.hasError),
+        error: v.hasError ? (v.errorDescription ?? 'Playback error') : null,
+      );
+      if (_sharedUiNotifier.value != nextUi) {
+        _sharedUiNotifier.value = nextUi;
+      }
+      if (v.hasError && !_sharedError) {
+        setState(() {
+          _sharedError = true;
+          _sharedLoading = false;
+        });
+      }
+    }
+
+    _sharedControllerListener = sync;
+    controller.addListener(sync);
+    sync();
+  }
+
+  Future<void> _initSharedController() async {
+    final seq = ++_sharedInitSeq;
+    final rawUrl = widget.videoUrl ?? widget.item.videoUrl;
+    if (rawUrl == null || rawUrl.isEmpty) return;
+
+    DurationCacheService().cancelBackgroundProbes();
+    RecitationCategoriesData.pauseBackgroundSync();
+    ChannelsPrefetchService.pauseForActiveMedia();
+    VideoSizeService().pauseForActiveMedia();
+    if (!YouTubePlayerSession().isHidden) {
+      unawaited(YouTubePlayerSession().close());
+    }
+    DirectVideoPlayerSession().closeIfActive(
+      clearPairedAudio: false,
+      resumeProbes: false,
+    );
+
+    final resolvedPath = _resolveSharedMediaSource(rawUrl);
+    _sharedVideoKey = resolvedPath;
+
+    final existing =
+        (_sharedController != null && !_sharedController!.isDisposed)
+            ? _sharedController
+            : (widget.initialVideoController != null &&
+                    !widget.initialVideoController!.isDisposed
+                ? widget.initialVideoController
+                : null);
+
+    if (existing != null && existing.value.isInitialized) {
+      VideoCacheManager().adoptController(resolvedPath, existing);
+      _bindSharedController(existing);
+      await existing.setVideoEnabled(_isOnVideoTab);
+      if (mounted && seq == _sharedInitSeq) {
+        setState(() {
+          _sharedLoading = false;
+          _sharedError = false;
+        });
+      }
+      return;
+    }
+
+    if (mounted) {
+      setState(() {
+        _sharedLoading = true;
+        _sharedError = false;
+      });
+    }
+    _sharedUiNotifier.value = const _RecPlayerUiState(
+      isPlaying: false,
+      isBuffering: true,
+      error: null,
+    );
+
+    final saveKey = widget.item.audioUrl ?? widget.station.url;
+    final savedPos =
+        VideoCacheManager().getSavedPosition(saveKey) ??
+        await PlaybackPositionService().getPositionAsync(saveKey);
+    if (!mounted || seq != _sharedInitSeq) return;
+
+    try {
+      final isLocalFile = !VideoCacheManager.isNetworkUrl(resolvedPath);
+      final controller =
+          isLocalFile
+              ? await VideoCacheManager().ensureLocalController(
+                resolvedPath,
+                restorePosition: savedPos.inSeconds > 3 ? savedPos : null,
+                videoEnabled: _isOnVideoTab,
+              )
+              : await VideoCacheManager().ensureController(
+                resolvedPath,
+                initialPosition: savedPos.inSeconds > 3 ? savedPos : null,
+                videoEnabled: _isOnVideoTab,
+              );
+
+      if (!mounted || seq != _sharedInitSeq) {
+        if (!controller.isDisposed) {
+          unawaited(controller.dispose());
+        }
+        return;
+      }
+
+      _bindSharedController(controller);
+      setState(() {
+        _sharedLoading = false;
+        _sharedError = false;
+      });
+      await controller.play();
+    } catch (_) {
+      if (!mounted || seq != _sharedInitSeq) return;
+      _sharedUiNotifier.value = const _RecPlayerUiState(
+        isPlaying: false,
+        isBuffering: false,
+        error: 'تعذر تحميل الفيديو',
+      );
+      setState(() {
+        _sharedLoading = false;
+        _sharedError = true;
+      });
+    }
+  }
+
+  Future<void> _seekActiveMedia(Duration target) async {
+    if (_usesSharedEngine) {
+      final c = _sharedController;
+      if (c != null && !c.isDisposed) {
+        await c.seekTo(target);
+      }
+      return;
+    }
+    await _activePlayer?.seek(target);
+  }
+
   bool _minimizeCurrentVideoIfEligible() {
-    if (!_isOnVideoTab) return false;
     final swiper = _swiperKey.currentState;
+    if (_usesSharedEngine) {
+      if (_isOnVideoTab && swiper != null && swiper.isVideoFullscreen) {
+        swiper.exitVideoFullscreen();
+        return true;
+      }
+      final c = _sharedController;
+      if (c == null || c.isDisposed || !c.value.isInitialized) {
+        return false;
+      }
+      if (!_isOnVideoTab && !c.value.isPlaying) {
+        return false;
+      }
+      final key = _sharedVideoKey ?? widget.videoUrl ?? widget.item.videoUrl;
+      if (key != null && key.isNotEmpty) {
+        VideoCacheManager().takeController(key);
+      }
+      _detachSharedControllerListener();
+      _sharedTransferredToMiniPlayer = true;
+      _sharedController = null;
+
+      final videoUrl = widget.videoUrl ?? widget.item.videoUrl;
+      final videoSource = widget.videoSource ?? widget.item.videoSource;
+      final subItem = RecitationSubItem(
+        title: widget.item.title,
+        subtitle: widget.item.subtitle,
+        emoji: widget.item.emoji,
+        audioUrl: widget.item.audioUrl ?? widget.station.url,
+        imageUrl: widget.item.imageUrl,
+        videoUrl: videoUrl,
+        videoSource: videoSource,
+        mediaType: MediaType.both,
+        publishedAt: widget.item.publishedAt,
+      );
+
+      DirectVideoPlayerSession().minimizeFromRecItem(
+        controller: c,
+        item: subItem,
+        recItem: widget.item,
+        station: widget.station,
+        primary: widget.primary,
+        isLocal: widget.isLocal,
+        fromPlaylist: widget.fromPlaylist,
+        videoUrl: videoUrl,
+        videoSource: videoSource,
+        initialVideoTab: _isOnVideoTab,
+        onCloseCleanup: null,
+      );
+      return false;
+    }
+
+    if (!_isOnVideoTab) return false;
     if (swiper == null) return false;
     if (swiper.isVideoFullscreen) {
       swiper.exitVideoFullscreen();
@@ -182,6 +451,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
       fromPlaylist: widget.fromPlaylist,
       videoUrl: videoUrl,
       videoSource: videoSource,
+      initialVideoTab: true,
       // Tapping X on the floating mini-player stops paired audio only if it
       // still belongs to this recitation session.
       onCloseCleanup: () {
@@ -221,7 +491,34 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
       PlaybackPositionService().savePosition(key, pos);
     }
 
+    _sharedInitSeq++;
+    _detachSharedControllerListener();
+    if (_usesSharedEngine && !_sharedTransferredToMiniPlayer) {
+      final sharedKey = _sharedVideoKey ?? widget.videoUrl ?? widget.item.videoUrl;
+      if (sharedKey != null && sharedKey.isNotEmpty) {
+        VideoCacheManager().disposeUrl(sharedKey);
+      }
+      final rawUrl = widget.videoUrl ?? widget.item.videoUrl;
+      if (rawUrl != null && rawUrl.isNotEmpty && rawUrl != sharedKey) {
+        VideoCacheManager().disposeUrl(rawUrl);
+      }
+      final c = _sharedController;
+      _sharedController = null;
+      if (c != null && !c.isDisposed) {
+        unawaited(c.dispose());
+      }
+      if (!AudioCoordinator().hasActivePlayer &&
+          !DirectVideoPlayerSession().isActive &&
+          YouTubePlayerSession().isHidden) {
+        DurationCacheService().resumeBackgroundProbes();
+        RecitationCategoriesData.resumeBackgroundSync();
+        ChannelsPrefetchService.resumeAfterMedia();
+        VideoSizeService().resumeAfterMedia();
+      }
+    }
+
     _cancelListeners();
+    _sharedUiNotifier.dispose();
     _bgController.dispose();
     _equalizerController.dispose();
     _albumArtController.dispose();
@@ -324,6 +621,25 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
   }
 
   Future<void> _playPlaylistItemAndRefresh(PlaylistItem item) async {
+    if (_usesSharedEngine) {
+      _sharedInitSeq++;
+      _detachSharedControllerListener();
+      final sharedKey = _sharedVideoKey ?? widget.videoUrl ?? widget.item.videoUrl;
+      if (sharedKey != null && sharedKey.isNotEmpty) {
+        VideoCacheManager().disposeUrl(sharedKey);
+      }
+      final c = _sharedController;
+      _sharedController = null;
+      if (c != null && !c.isDisposed) {
+        unawaited(c.dispose());
+      }
+      if (mounted) {
+        setState(() => _usesSharedEngine = false);
+      } else {
+        _usesSharedEngine = false;
+      }
+      _attachPlayerBindings();
+    }
     final coordinator = context.read<AudioCoordinator>();
     await coordinator.playPlaylistItem(item);
     _resetProgress(isLive: !item.isLocal);
@@ -411,8 +727,14 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
         publishedAt: widget.item.publishedAt,
       ),
       primary: widget.primary,
-      initialVideoController: widget.initialVideoController,
+      initialVideoController:
+          _usesSharedEngine ? _sharedController : widget.initialVideoController,
       initialPage: widget.initialVideoTab ? 1 : 0,
+      sharedEngineMode: _usesSharedEngine,
+      sharedEngineLoading: _sharedLoading,
+      sharedEngineError: _sharedError,
+      onRetrySharedEngine:
+          _usesSharedEngine ? () => unawaited(_initSharedController()) : null,
       onActivePageChanged: _onActivePageChanged,
       onMinimizeRequested: () {
         final handledFullscreen = _minimizeCurrentVideoIfEligible();
@@ -514,6 +836,23 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
         final displayEmoji = currentItem?.emoji ?? widget.item.emoji;
         final displayImage = currentItem?.imageUrl ?? widget.item.imageUrl;
 
+        if (_usesSharedEngine) {
+          return ValueListenableBuilder<_RecPlayerUiState>(
+            valueListenable: _sharedUiNotifier,
+            builder: (_, state, __) {
+              return _buildAlbumArt(
+                state.isPlaying,
+                state.isBuffering,
+                size,
+                isTablet,
+                displayTitle,
+                displayEmoji,
+                displayImage,
+              );
+            },
+          );
+        }
+
         return Selector<RadioIntillegence, _RecPlayerUiState>(
           selector: (_, radio) => _RecPlayerUiState(
             isPlaying: radio.isPlaying,
@@ -563,6 +902,34 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
   }
 
   Widget _buildReactiveControls(bool isTablet) {
+    if (_usesSharedEngine) {
+      return ValueListenableBuilder<_RecPlayerUiState>(
+        valueListenable: _sharedUiNotifier,
+        builder: (_, state, __) {
+          return ValueListenableBuilder<Duration>(
+            valueListenable: _durationNotifier,
+            builder: (_, duration, __) {
+              return ValueListenableBuilder<Duration>(
+                valueListenable: _positionNotifier,
+                builder: (_, position, __) {
+                  final radio = context.read<RadioIntillegence>();
+                  return _buildControls(
+                    radio,
+                    state.isPlaying,
+                    state.isBuffering,
+                    state.error,
+                    isTablet,
+                    position,
+                    duration,
+                  );
+                },
+              );
+            },
+          );
+        },
+      );
+    }
+
     return Selector<RadioIntillegence, _RecPlayerUiState>(
       selector: (_, radio) => _RecPlayerUiState(
         isPlaying: radio.isPlaying,
@@ -1095,7 +1462,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                     milliseconds: (clamped * duration.inMilliseconds).round(),
                   );
                   _positionNotifier.value = newPos;
-                  unawaited(_activePlayer?.seek(newPos));
+                  unawaited(_seekActiveMedia(newPos));
                 }
               },
             ),
@@ -1274,7 +1641,9 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                       TextButton.icon(
                         onPressed: () {
                           HapticFeedback.lightImpact();
-                          if (radio.currentStation != null) {
+                          if (_usesSharedEngine) {
+                            unawaited(_initSharedController());
+                          } else if (radio.currentStation != null) {
                             unawaited(coordinator.retryCurrent());
                           } else if (widget.isLocal) {
                             unawaited(
@@ -1324,10 +1693,10 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                         : () {
                       final newPos =
                           position - const Duration(seconds: 10);
-                      _activePlayer?.seek(
-                        newPos < Duration.zero
-                            ? Duration.zero
-                            : newPos,
+                      unawaited(
+                        _seekActiveMedia(
+                          newPos < Duration.zero ? Duration.zero : newPos,
+                        ),
                       );
                     },
                     isDisabled: _isLive,
@@ -1352,7 +1721,18 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                         ? null
                         : () {
                       HapticFeedback.mediumImpact();
-                      radio.togglePlayPause();
+                      if (_usesSharedEngine) {
+                        final c = _sharedController;
+                        if (c == null || c.isDisposed) {
+                          unawaited(_initSharedController());
+                        } else if (c.value.isPlaying) {
+                          unawaited(c.pause(userInitiated: true));
+                        } else {
+                          unawaited(c.play());
+                        }
+                      } else {
+                        radio.togglePlayPause();
+                      }
                     },
                     child: Container(
                       width: isTablet ? 68 : 60,
@@ -1413,8 +1793,8 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                         : () {
                       final newPos =
                           position + const Duration(seconds: 10);
-                      _activePlayer?.seek(
-                        newPos > duration ? duration : newPos,
+                      unawaited(
+                        _seekActiveMedia(newPos > duration ? duration : newPos),
                       );
                     },
                     isDisabled: _isLive,
@@ -1579,7 +1959,7 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
               label: context.tr.radioFromStart,
               isActive: false,
               onTap: () {
-                _activePlayer?.seek(Duration.zero);
+                unawaited(_seekActiveMedia(Duration.zero));
                 setState(() => _positionNotifier.value = Duration.zero);
               },
             ),
@@ -1594,8 +1974,12 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
               isActive: false,
               onTap: () {
                 final newPos = _positionNotifier.value + const Duration(seconds: 30);
-                _activePlayer?.seek(
-                  newPos > _durationNotifier.value ? _durationNotifier.value : newPos,
+                unawaited(
+                  _seekActiveMedia(
+                    newPos > _durationNotifier.value
+                        ? _durationNotifier.value
+                        : newPos,
+                  ),
                 );
               },
             ),
@@ -2412,7 +2796,11 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
                 return GestureDetector(
                   onTap: () {
                     setState(() => _currentSpeed = speed);
-                    _activePlayer?.setSpeed(speed);
+                    if (_usesSharedEngine) {
+                      unawaited(_sharedController?.setPlaybackSpeed(speed));
+                    } else {
+                      _activePlayer?.setSpeed(speed);
+                    }
                     Navigator.pop(context);
                   },
                   child: Container(

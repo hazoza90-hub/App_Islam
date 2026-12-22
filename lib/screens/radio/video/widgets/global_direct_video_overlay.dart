@@ -126,7 +126,7 @@ class _GlobalDirectVideoOverlayState extends State<GlobalDirectVideoOverlay> {
                   videoSource: payload.videoSource,
                   fromPlaylist: payload.fromPlaylist,
                   initialVideoController: payload.controller,
-                  initialVideoTab: true,
+                  initialVideoTab: payload.initialVideoTab,
                 ),
           );
         } else {
@@ -281,10 +281,50 @@ class _DirectMiniCardBody extends StatelessWidget {
     return Stack(
       fit: StackFit.expand,
       children: [
-        // Live video texture subtree (updates aspect ratio if video dimensions arrive late)
+        // Live video texture subtree (or compact audio card when video track is disabled)
         ListenableBuilder(
           listenable: controller,
           builder: (_, __) {
+            if (!controller.videoEnabled) {
+              return Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      session.primaryColor.withValues(alpha: 0.45),
+                      const Color(0xFF0F172A),
+                    ],
+                  ),
+                ),
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.headphones_rounded,
+                        color: Colors.white.withValues(alpha: 0.9),
+                        size: 30,
+                      ),
+                      const SizedBox(height: 4),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        child: Text(
+                          session.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.cairo(
+                            color: Colors.white,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
             final ar =
                 controller.value.aspectRatio > 0
                     ? controller.value.aspectRatio

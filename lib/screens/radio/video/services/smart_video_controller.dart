@@ -8,8 +8,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart' as vp;
 
+import '../../../channels/services/channels_prefetch_service.dart';
 import '../../data/recitation_categories_data.dart';
+import '../../services/redirect_url_cache.dart';
 import '../../widgets_recitations_screen/services/duration_cache_service.dart';
+import 'video_size_service.dart';
 
 @immutable
 class SmartVideoValue {
@@ -157,6 +160,7 @@ class SmartVideoController extends ChangeNotifier {
   final Future<void> Function()? _customOnPlay;
   final Future<void> Function()? _customOnPause;
   final Future<void> Function(Duration)? _customOnSeek;
+  final Future<void> Function(bool)? _customOnSetVideoEnabled;
 
   SmartVideoValue _value;
   int? _playerId;
@@ -166,6 +170,11 @@ class SmartVideoController extends ChangeNotifier {
   vp.VideoPlayerController? _fallbackController;
   bool _isDisposed = false;
   bool _hasUserPaused = false;
+  bool _usedCachedRedirect = false;
+  String? _effectiveNetworkSource;
+  bool _videoEnabled;
+  int _bytesReceived = 0;
+  DateTime? _lastBytesAt;
   final bool _isTestDelegate;
 
   SmartVideoValue get value => _value;
@@ -173,19 +182,25 @@ class SmartVideoController extends ChangeNotifier {
   int? get textureId => _textureId;
   int? get playerId => _playerId;
   bool get hasUserPaused => _hasUserPaused;
+  bool get videoEnabled => _videoEnabled;
+  int get bytesReceived => _bytesReceived;
+  DateTime? get lastBytesAt => _lastBytesAt;
 
   SmartVideoController.networkUrl(
     Uri uri, {
     this.httpHeaders = const {},
     bool autoLoop = false,
+    bool videoEnabled = true,
     this.initialPosition,
   }) : dataSource = uri.toString(),
        isNetwork = true,
+       _videoEnabled = videoEnabled,
        _customOnInitialize = null,
        _customOnDispose = null,
        _customOnPlay = null,
        _customOnPause = null,
        _customOnSeek = null,
+       _customOnSetVideoEnabled = null,
        _isTestDelegate = false,
        _value = SmartVideoValue(
          isLooping: autoLoop,
@@ -195,15 +210,18 @@ class SmartVideoController extends ChangeNotifier {
   SmartVideoController.file(
     File file, {
     bool autoLoop = false,
+    bool videoEnabled = true,
     this.initialPosition,
   }) : dataSource = file.path,
        isNetwork = false,
        httpHeaders = const {},
+       _videoEnabled = videoEnabled,
        _customOnInitialize = null,
        _customOnDispose = null,
        _customOnPlay = null,
        _customOnPause = null,
        _customOnSeek = null,
+       _customOnSetVideoEnabled = null,
        _isTestDelegate = false,
        _value = SmartVideoValue(
          isLooping: autoLoop,
@@ -215,19 +233,23 @@ class SmartVideoController extends ChangeNotifier {
     required String source,
     this.isNetwork = true,
     this.initialPosition,
+    bool videoEnabled = true,
     Future<void> Function()? onInitialize,
     VoidCallback? onDispose,
     Future<void> Function()? onPlay,
     Future<void> Function()? onPause,
     Future<void> Function(Duration)? onSeek,
+    Future<void> Function(bool)? onSetVideoEnabled,
     bool autoLoop = false,
   }) : dataSource = source,
        httpHeaders = const {},
+       _videoEnabled = videoEnabled,
        _customOnInitialize = onInitialize,
        _customOnDispose = onDispose,
        _customOnPlay = onPlay,
        _customOnPause = onPause,
        _customOnSeek = onSeek,
+       _customOnSetVideoEnabled = onSetVideoEnabled,
        _isTestDelegate = true,
        _value = SmartVideoValue(
          isLooping: autoLoop,
@@ -260,6 +282,8 @@ class SmartVideoController extends ChangeNotifier {
 
     DurationCacheService().cancelBackgroundProbes();
     RecitationCategoriesData.pauseBackgroundSync();
+    ChannelsPrefetchService.pauseForActiveMedia();
+    VideoSizeService().pauseForActiveMedia();
 
     if (_isTestDelegate) {
       if (_customOnInitialize != null) {
@@ -295,19 +319,33 @@ class SmartVideoController extends ChangeNotifier {
             ? initialPosition!.inMilliseconds
             : 0;
 
+    final effectiveSource =
+        isNetwork
+            ? RedirectUrlCache().resolveForRequest(dataSource)
+            : dataSource;
+    _effectiveNetworkSource = effectiveSource;
+    _usedCachedRedirect = isNetwork && effectiveSource != dataSource;
+
     Map<dynamic, dynamic>? createResult;
     try {
       createResult = await _channel.invokeMethod<Map<dynamic, dynamic>>(
         'create',
         <String, dynamic>{
-          'source': dataSource,
+          'source': effectiveSource,
           'isNetwork': isNetwork,
           'headers': httpHeaders,
           'looping': _value.isLooping,
+          'videoEnabled': _videoEnabled,
           if (initPosMs > 0) 'initialPositionMs': initPosMs,
         },
       );
     } catch (_) {
+      if (_usedCachedRedirect) {
+        RedirectUrlCache().invalidateIfMatches(
+          dataSource,
+          _effectiveNetworkSource ?? '',
+        );
+      }
       // Nobody awaits initCompleter.future on rethrow; clean up without causing an unhandled async error.
       _initCompleter = null;
       final sub = _eventSub;
@@ -427,6 +465,27 @@ class SmartVideoController extends ChangeNotifier {
     final isBuffering = raw['isBuffering'] == true;
     final hasError = raw['hasError'] == true;
     final errorMsg = raw['errorMessage']?.toString();
+    final resolvedUrl = raw['resolvedUrl']?.toString();
+    final rawBytes = (raw['bytesReceived'] as num?)?.toInt();
+    if (rawBytes != null && rawBytes > _bytesReceived) {
+      _bytesReceived = rawBytes;
+      _lastBytesAt = DateTime.now();
+    }
+    if (raw.containsKey('videoEnabled')) {
+      _videoEnabled = raw['videoEnabled'] == true;
+    }
+    if (isNetwork &&
+        resolvedUrl != null &&
+        resolvedUrl.isNotEmpty &&
+        !hasError) {
+      RedirectUrlCache().put(dataSource, resolvedUrl);
+    }
+    if (hasError && _usedCachedRedirect) {
+      RedirectUrlCache().invalidateIfMatches(
+        dataSource,
+        _effectiveNetworkSource ?? '',
+      );
+    }
     final posMs = ((raw['positionMs'] as num?)?.toInt() ?? 0).clamp(
       0,
       0x7fffffff,
@@ -511,6 +570,8 @@ class SmartVideoController extends ChangeNotifier {
     _hasUserPaused = false;
     DurationCacheService().cancelBackgroundProbes();
     RecitationCategoriesData.pauseBackgroundSync();
+    ChannelsPrefetchService.pauseForActiveMedia();
+    VideoSizeService().pauseForActiveMedia();
     _value = _value.copyWith(isPlaying: true, completed: false);
     _safeNotify();
     if (_customOnPlay != null) {
@@ -641,6 +702,27 @@ class SmartVideoController extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// Enables or disables the hardware video track without tearing down or
+  /// re-buffering the underlying ExoPlayer instance.
+  Future<void> setVideoEnabled(bool enabled) async {
+    if (_isDisposed) return;
+    _videoEnabled = enabled;
+    _safeNotify();
+
+    if (_customOnSetVideoEnabled != null) {
+      await _customOnSetVideoEnabled(enabled);
+      return;
+    }
+    if (_usesNativeAndroid && _playerId != null) {
+      try {
+        await _channel.invokeMethod<void>('setVideoEnabled', <String, dynamic>{
+          'playerId': _playerId,
+          'enabled': enabled,
+        });
+      } catch (_) {}
+    }
+  }
+
   Widget buildTextureWidget() {
     if (_usesNativeAndroid) {
       final tid = _textureId;
@@ -674,6 +756,14 @@ class SmartVideoController extends ChangeNotifier {
     if (initCompleter != null && !initCompleter.isCompleted) {
       initCompleter.completeError(
         StateError('SmartVideoController disposed before ready'),
+      );
+    }
+    if (!_value.isInitialized && _usedCachedRedirect) {
+      // If caller disposed us on timeout before reaching ready, clear cached
+      // redirect so the retry goes straight back to the original archive.org URL.
+      RedirectUrlCache().invalidateIfMatches(
+        dataSource,
+        _effectiveNetworkSource ?? '',
       );
     }
 

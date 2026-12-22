@@ -38,6 +38,10 @@ class AudioVideoSwiper extends StatefulWidget {
   final Future<void> Function(Duration) onSeekAudio;
   final SmartVideoController? initialVideoController;
   final int initialPage;
+  final bool sharedEngineMode;
+  final bool sharedEngineError;
+  final bool sharedEngineLoading;
+  final VoidCallback? onRetrySharedEngine;
   final ValueChanged<int>? onActivePageChanged;
   final VoidCallback? onMinimizeRequested;
   final String? Function(String videoUrl)? localPathResolver;
@@ -53,6 +57,10 @@ class AudioVideoSwiper extends StatefulWidget {
     required this.onSeekAudio,
     this.initialVideoController,
     this.initialPage = 0,
+    this.sharedEngineMode = false,
+    this.sharedEngineError = false,
+    this.sharedEngineLoading = false,
+    this.onRetrySharedEngine,
     this.onActivePageChanged,
     this.onMinimizeRequested,
     this.localPathResolver,
@@ -171,6 +179,25 @@ class AudioVideoSwiperState extends State<AudioVideoSwiper>
     _startPositionSaver();
   }
 
+  @override
+  void didUpdateWidget(covariant AudioVideoSwiper oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.sharedEngineMode &&
+        !identical(
+          widget.initialVideoController,
+          oldWidget.initialVideoController,
+        )) {
+      final next = widget.initialVideoController;
+      if (next != null && !next.isDisposed) {
+        _adoptedController = next;
+        _videoReady = next.value.isInitialized;
+      } else {
+        _adoptedController = null;
+        _videoReady = false;
+      }
+    }
+  }
+
   String _resolveVideoSourcePath(String videoUrl) {
     if (videoUrl.isEmpty) return '';
     final customResolver = widget.localPathResolver;
@@ -217,8 +244,8 @@ class AudioVideoSwiperState extends State<AudioVideoSwiper>
     _saveCurrentPosition();
     unawaited(WakelockPlus.disable());
 
-    // Only dispose if ownership was NOT transferred to the floating mini-player.
-    if (!_transferredToMiniPlayer) {
+    // Only dispose if ownership was NOT transferred and NOT owned by parent sharedEngineMode.
+    if (!_transferredToMiniPlayer && !widget.sharedEngineMode) {
       final key = _resolvedVideoKey ?? widget.item.videoUrl;
       if (key != null && key.isNotEmpty) {
         _cacheManager.disposeUrl(key);
@@ -348,6 +375,19 @@ class AudioVideoSwiperState extends State<AudioVideoSwiper>
   Future<void> _switchToVideo() async {
     final seq = ++_switchSeq;
 
+    if (widget.sharedEngineMode) {
+      unawaited(WakelockPlus.enable());
+      final c = _activeVideoController;
+      if (c != null && !c.isDisposed) {
+        await c.setVideoEnabled(true);
+        if (!mounted || seq != _switchSeq || _currentPage != 1) return;
+        if (!c.value.isPlaying && c.value.isInitialized) {
+          await c.play();
+        }
+      }
+      return;
+    }
+
     // 1. Capture current audio position FIRST before pausing audio.
     final currentPos = widget.getCurrentPosition();
 
@@ -397,6 +437,15 @@ class AudioVideoSwiperState extends State<AudioVideoSwiper>
   Future<void> _switchToAudio() async {
     final seq = ++_switchSeq;
     unawaited(WakelockPlus.disable());
+
+    if (widget.sharedEngineMode) {
+      final c = _activeVideoController;
+      if (c != null && !c.isDisposed) {
+        // Disable hardware video decoder immediately while audio continues uninterrupted.
+        await c.setVideoEnabled(false);
+      }
+      return;
+    }
 
     Duration currentPos = Duration.zero;
     final c = _activeVideoController;
@@ -462,13 +511,20 @@ class AudioVideoSwiperState extends State<AudioVideoSwiper>
                   const SizedBox(width: 4),
                   _TabBtn(
                     label:
-                        _videoLoading
+                        (widget.sharedEngineMode
+                                ? widget.sharedEngineLoading
+                                : _videoLoading)
                             ? context.tr.radioVideoPreparingPill
                             : context.tr.radioAudioVideoTab,
                     isActive: _currentPage == 1,
                     primary: widget.primary,
                     isDark: isDark,
-                    showDot: _videoReady && _currentPage != 1,
+                    showDot:
+                        (widget.sharedEngineMode
+                            ? (widget.initialVideoController?.value.isInitialized ??
+                                false)
+                            : _videoReady) &&
+                        _currentPage != 1,
                     onTap:
                         () => _pageController.animateToPage(
                           1,
@@ -498,7 +554,9 @@ class AudioVideoSwiperState extends State<AudioVideoSwiper>
   }
 
   Widget _buildVideoPage() {
-    if (_videoError) {
+    final hasError =
+        widget.sharedEngineMode ? widget.sharedEngineError : _videoError;
+    if (hasError) {
       return Container(
         color: Colors.black,
         child: Center(
@@ -514,8 +572,12 @@ class AudioVideoSwiperState extends State<AudioVideoSwiper>
               const SizedBox(height: 12),
               GestureDetector(
                 onTap: () {
-                  setState(() => _videoError = false);
-                  unawaited(_switchToVideo());
+                  if (widget.sharedEngineMode) {
+                    widget.onRetrySharedEngine?.call();
+                  } else {
+                    setState(() => _videoError = false);
+                    unawaited(_switchToVideo());
+                  }
                 },
                 child: Container(
                   padding: const EdgeInsets.symmetric(
