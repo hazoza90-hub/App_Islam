@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import '../../../radio/services/download_notification_service.dart';
 
 class AdahnNotification {
   AdahnNotification._();
@@ -28,6 +29,13 @@ class AdahnNotification {
     await _plugin.initialize(
       settings,
       onDidReceiveNotificationResponse: (response) {
+        if (response.payload ==
+            DownloadNotificationService.openDownloadsPayload) {
+          DownloadNotificationService().handleNotificationPayload(
+            response.payload,
+          );
+          return;
+        }
         if (response.payload != null && onNotificationTap != null) {
           try {
             final data = jsonDecode(response.payload!);

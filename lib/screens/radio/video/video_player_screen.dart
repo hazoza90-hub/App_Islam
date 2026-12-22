@@ -921,7 +921,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
               ],
             ),
           ),
-          if (isNetwork && _initialized)
+          if (isNetwork)
             Consumer<VideoDownloadService>(
               builder: (_, dl, _) {
                 final st = dl.getStatus(vidId);
@@ -930,23 +930,67 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                   return Padding(
                     padding: const EdgeInsetsDirectional.only(start: 8),
                     child: GestureDetector(
-                      onTap: () => dl.cancelDownload(vidId),
+                      onTap: () => dl.pauseDownload(vidId),
                       child: SizedBox(
                         width: 28,
                         height: 28,
-                        child: CircularProgressIndicator(
-                          value: pr > 0 ? pr : null,
-                          strokeWidth: 2.2,
-                          color: Colors.orange,
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            CircularProgressIndicator(
+                              value: pr > 0 ? pr : null,
+                              strokeWidth: 2.2,
+                              color: Colors.orange,
+                            ),
+                            const Icon(
+                              Icons.pause_rounded,
+                              color: Colors.white,
+                              size: 14,
+                            ),
+                          ],
                         ),
                       ),
                     ),
                   );
                 }
+                if (st == VideoDownloadStatus.queued) {
+                  return IconButton(
+                    tooltip: 'في الانتظار',
+                    onPressed: () => dl.cancelDownload(vidId),
+                    icon: const Icon(
+                      Icons.schedule_rounded,
+                      color: Colors.amberAccent,
+                      size: 22,
+                    ),
+                  );
+                }
+                if (st == VideoDownloadStatus.paused) {
+                  return IconButton(
+                    tooltip: 'استئناف التحميل',
+                    onPressed: () => dl.resumeDownload(vidId),
+                    icon: const Icon(
+                      Icons.play_circle_outline_rounded,
+                      color: Colors.amberAccent,
+                      size: 22,
+                    ),
+                  );
+                }
+                if (st == VideoDownloadStatus.error) {
+                  return IconButton(
+                    tooltip: 'إعادة المحاولة',
+                    onPressed: () => dl.resumeDownload(vidId),
+                    icon: const Icon(
+                      Icons.refresh_rounded,
+                      color: Colors.redAccent,
+                      size: 22,
+                    ),
+                  );
+                }
                 if (st == VideoDownloadStatus.downloaded) {
-                  return const Padding(
-                    padding: EdgeInsetsDirectional.only(start: 8),
-                    child: Icon(
+                  return IconButton(
+                    tooltip: 'تم التحميل',
+                    onPressed: () => _confirmDeleteVideo(context, dl, vidId),
+                    icon: const Icon(
                       Icons.download_done_rounded,
                       color: Colors.greenAccent,
                       size: 22,
@@ -958,6 +1002,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                     dl.downloadVideo(
                       videoUrl: url,
                       title: widget.item.title,
+                      subtitle: widget.item.subtitle,
                     );
                   },
                   icon: const Icon(
@@ -968,6 +1013,54 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                 );
               },
             ),
+        ],
+      ),
+    );
+  }
+
+  void _confirmDeleteVideo(
+    BuildContext context,
+    VideoDownloadService dl,
+    String videoId,
+  ) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF151C28),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text(
+          context.tr.radioDeleteDownload,
+          style: GoogleFonts.cairo(
+            fontWeight: FontWeight.w800,
+            color: Colors.white,
+          ),
+        ),
+        content: Text(
+          context.tr.radioDeleteVideoConfirm,
+          style: GoogleFonts.cairo(color: Colors.white70),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(
+              context.tr.cancel,
+              style: GoogleFonts.cairo(color: Colors.grey),
+            ),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () {
+              Navigator.pop(ctx);
+              dl.deleteDownload(videoId);
+            },
+            child: Text(
+              context.tr.radioDelete,
+              style: GoogleFonts.cairo(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -1120,7 +1213,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                       final pr = dl.getProgress(vidId);
                       if (st == VideoDownloadStatus.downloading) {
                         return OutlinedButton.icon(
-                          onPressed: () => dl.cancelDownload(vidId),
+                          onPressed: () => dl.pauseDownload(vidId),
                           icon: SizedBox(
                             width: 14,
                             height: 14,
@@ -1139,6 +1232,56 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                           ),
                           style: OutlinedButton.styleFrom(
                             side: const BorderSide(color: Colors.orange),
+                          ),
+                        );
+                      }
+                      if (st == VideoDownloadStatus.paused ||
+                          st == VideoDownloadStatus.error) {
+                        return OutlinedButton.icon(
+                          onPressed: () => dl.resumeDownload(vidId),
+                          icon: Icon(
+                            st == VideoDownloadStatus.error
+                                ? Icons.refresh_rounded
+                                : Icons.play_arrow_rounded,
+                            size: 18,
+                          ),
+                          label: Text(
+                            st == VideoDownloadStatus.error
+                                ? context.tr.radioRetry
+                                : 'استئناف',
+                            style: GoogleFonts.cairo(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 12,
+                            ),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor:
+                                st == VideoDownloadStatus.error
+                                    ? Colors.redAccent
+                                    : Colors.amberAccent,
+                            side: BorderSide(
+                              color:
+                                  st == VideoDownloadStatus.error
+                                      ? Colors.redAccent
+                                      : Colors.amberAccent,
+                            ),
+                          ),
+                        );
+                      }
+                      if (st == VideoDownloadStatus.queued) {
+                        return OutlinedButton.icon(
+                          onPressed: () => dl.cancelDownload(vidId),
+                          icon: const Icon(Icons.schedule_rounded, size: 16),
+                          label: Text(
+                            'في الانتظار',
+                            style: GoogleFonts.cairo(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 12,
+                            ),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.white70,
+                            side: const BorderSide(color: Colors.white30),
                           ),
                         );
                       }

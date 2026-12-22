@@ -6,6 +6,7 @@ import 'package:islamic_app/screens/radio/data/quran_data.dart';
 import 'package:islamic_app/screens/radio/data/radio_data.dart';
 import 'package:islamic_app/screens/radio/data/recitation_categories_data.dart';
 import 'package:islamic_app/screens/radio/helpers/playback_helper.dart';
+import 'package:islamic_app/screens/radio/models/download_progress_info.dart';
 import 'package:islamic_app/screens/radio/models/radio_station.dart';
 import 'package:islamic_app/screens/radio/services/audio_coordinator.dart';
 import 'package:islamic_app/screens/radio/services/radio_download_service.dart';
@@ -13,6 +14,7 @@ import 'package:islamic_app/screens/radio/surah_player_screen.dart';
 import 'package:islamic_app/screens/radio/video/services/video_download_service.dart';
 import 'package:islamic_app/screens/radio/video/video_player_screen.dart';
 import 'package:islamic_app/screens/radio/widgets/global_radio_mini_bar.dart';
+import 'package:islamic_app/screens/radio/widgets/unified_download_progress_card.dart';
 import 'package:islamic_app/screens/radio/widgets_radio_screen/theme/radio_colors.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/item_download_service.dart';
 import 'package:provider/provider.dart';
@@ -44,9 +46,27 @@ class _DownloadsHubScreenState extends State<DownloadsHubScreen>
     super.dispose();
   }
 
-  Future<String> _computeTotalSize(List<String> paths) async {
+  Future<String> _computeTotalSize(
+    Iterable<int> stationIds,
+    RadioDownloadService radioDl,
+    List<String> otherPaths,
+  ) async {
     int totalBytes = 0;
-    for (final path in paths) {
+    final seenPaths = <String>{};
+    for (final id in stationIds) {
+      try {
+        final paths = await radioDl.getDownloadedPaths(id);
+        for (final path in paths) {
+          if (!seenPaths.add(path)) continue;
+          final file = File(path);
+          if (await file.exists()) {
+            totalBytes += await file.length();
+          }
+        }
+      } catch (_) {}
+    }
+    for (final path in otherPaths) {
+      if (!seenPaths.add(path)) continue;
       try {
         final file = File(path);
         if (await file.exists()) {
@@ -54,10 +74,7 @@ class _DownloadsHubScreenState extends State<DownloadsHubScreen>
         }
       } catch (_) {}
     }
-    if (totalBytes < 1024 * 1024) {
-      return '${(totalBytes / 1024).toStringAsFixed(1)} KB';
-    }
-    return '${(totalBytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    return DownloadProgressInfo.formatBytes(totalBytes);
   }
 
   @override
@@ -85,12 +102,43 @@ class _DownloadsHubScreenState extends State<DownloadsHubScreen>
           ...videos.map((e) => e.localPath),
         ];
 
+        final activeEntries = <_ActiveDownloadEntry>[
+          for (final info in itemDl.activeTasks)
+            _ActiveDownloadEntry(
+              info: info,
+              onPause: () => itemDl.pauseDownload(info.id),
+              onResume: () => itemDl.resumeDownload(info.id),
+              onCancel: () => itemDl.cancelDownload(info.id),
+            ),
+          for (final info in videoDl.activeTasks)
+            _ActiveDownloadEntry(
+              info: info,
+              onPause: () => videoDl.pauseDownload(info.id),
+              onResume: () => videoDl.resumeDownload(info.id),
+              onCancel: () => videoDl.cancelDownload(info.id),
+            ),
+          for (final info in radioDl.activeTasks)
+            _ActiveDownloadEntry(
+              info: info,
+              onCancel: () {
+                final stationId = int.tryParse(info.id.replaceFirst('radio_', ''));
+                if (stationId != null) radioDl.cancelDownload(stationId);
+              },
+            ),
+        ];
+
         return Scaffold(
           backgroundColor: RadioColors.background(context),
           body: SafeArea(
             child: Column(
               children: [
                 _buildHeader(context, isDark, totalCount, surahsMap.keys, radioDl, allPaths),
+                if (activeEntries.isNotEmpty)
+                  _ActiveDownloadsSection(
+                    entries: activeEntries,
+                    primary: widget.primary,
+                    isDark: isDark,
+                  ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
                   child: Container(
@@ -174,77 +222,61 @@ class _DownloadsHubScreenState extends State<DownloadsHubScreen>
     RadioDownloadService radioDl,
     List<String> otherPaths,
   ) {
-    return FutureBuilder<List<String>>(
-      future: Future.wait([
-        for (final id in stationIds) ...[
-          radioDl.getDownloadedPaths(id).then((list) => list.join('\n')),
-        ],
-      ]),
-      builder: (_, snap) {
-        final surahPaths =
-            (snap.data ?? const <String>[])
-                .expand((joined) => joined.split('\n'))
-                .where((p) => p.trim().isNotEmpty)
-                .toList();
-        final allPaths = <String>[...surahPaths, ...otherPaths];
-
-        return FutureBuilder<String>(
-          future: _computeTotalSize(allPaths),
-          builder: (_, sizeSnap) {
-            final sizeStr = sizeSnap.data ?? '...';
-            return Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
-              child: Row(
-                children: [
-                  GestureDetector(
-                    onTap: () => Navigator.pop(context),
-                    child: Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color:
-                            isDark
-                                ? Colors.white.withValues(alpha: 0.08)
-                                : Colors.black.withValues(alpha: 0.05),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        Icons.arrow_back_ios_new_rounded,
-                        size: 17,
-                        color: isDark ? Colors.white : Colors.black87,
-                      ),
-                    ),
+    return FutureBuilder<String>(
+      future: _computeTotalSize(stationIds, radioDl, otherPaths),
+      builder: (_, sizeSnap) {
+        final sizeStr = sizeSnap.data ?? '...';
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+          child: Row(
+            children: [
+              GestureDetector(
+                onTap: () => Navigator.pop(context),
+                child: Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color:
+                        isDark
+                            ? Colors.white.withValues(alpha: 0.08)
+                            : Colors.black.withValues(alpha: 0.05),
+                    shape: BoxShape.circle,
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          context.tr.radioDownloadsHubTitle,
-                          style: GoogleFonts.cairo(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w800,
-                            color: RadioColors.textPrimary(context),
-                          ),
-                        ),
-                        Text(
-                          context.tr.radioDownloadsTotalSummary(
-                            totalCount,
-                            sizeStr,
-                          ),
-                          style: GoogleFonts.cairo(
-                            fontSize: 11.5,
-                            color: RadioColors.textSecondary(context),
-                          ),
-                        ),
-                      ],
-                    ),
+                  child: Icon(
+                    Icons.arrow_back_ios_new_rounded,
+                    size: 17,
+                    color: isDark ? Colors.white : Colors.black87,
                   ),
-                ],
+                ),
               ),
-            );
-          },
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      context.tr.radioDownloadsHubTitle,
+                      style: GoogleFonts.cairo(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        color: RadioColors.textPrimary(context),
+                      ),
+                    ),
+                    Text(
+                      context.tr.radioDownloadsTotalSummary(
+                        totalCount,
+                        sizeStr,
+                      ),
+                      style: GoogleFonts.cairo(
+                        fontSize: 11.5,
+                        color: RadioColors.textSecondary(context),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         );
       },
     );
@@ -277,10 +309,24 @@ class _SurahsTab extends StatelessWidget {
     final stationEntries = surahsMap.entries.toList();
     return ListView.builder(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
-      itemCount: stationEntries.length,
+      itemCount: stationEntries.length + 1,
       itemBuilder: (context, i) {
-        final stationId = stationEntries[i].key;
-        final surahNums = stationEntries[i].value.toList()..sort();
+        if (i == 0) {
+          return _DeleteAllBar(
+            label: 'حذف جميع السور المحمّلة',
+            isDark: isDark,
+            onTap:
+                () => _confirmAction(
+                  context,
+                  title: 'حذف جميع السور',
+                  message: 'هل تريد حذف جميع السور المحمّلة من الجهاز؟',
+                  onConfirm: () => radioDl.deleteAllStationsDownloads(),
+                ),
+          );
+        }
+        final entry = stationEntries[i - 1];
+        final stationId = entry.key;
+        final surahNums = entry.value.toList()..sort();
         final station =
             RadioStationsData.byId(stationId) ??
             IslamicRadioStation(
@@ -465,10 +511,26 @@ class _RecitationsTab extends StatelessWidget {
 
     return ListView.separated(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
-      itemCount: items.length,
+      itemCount: items.length + 1,
       separatorBuilder: (_, __) => const SizedBox(height: 8),
       itemBuilder: (context, i) {
-        final item = items[i];
+        if (i == 0) {
+          return _DeleteAllBar(
+            label: 'حذف جميع التلاوات المحمّلة',
+            isDark: isDark,
+            onTap:
+                () => _confirmAction(
+                  context,
+                  title: 'حذف جميع التلاوات',
+                  message: 'هل تريد حذف جميع التلاوات المحمّلة من الجهاز؟',
+                  onConfirm:
+                      () => itemDl.deleteAllDownloads(
+                        excludeSurahMirrored: true,
+                      ),
+                ),
+          );
+        }
+        final item = items[i - 1];
         return Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
@@ -582,10 +644,23 @@ class _VideosTab extends StatelessWidget {
 
     return ListView.separated(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
-      itemCount: videos.length,
+      itemCount: videos.length + 1,
       separatorBuilder: (_, __) => const SizedBox(height: 8),
       itemBuilder: (context, i) {
-        final v = videos[i];
+        if (i == 0) {
+          return _DeleteAllBar(
+            label: 'حذف جميع الفيديوهات المحمّلة',
+            isDark: isDark,
+            onTap:
+                () => _confirmAction(
+                  context,
+                  title: 'حذف جميع الفيديوهات',
+                  message: 'هل تريد حذف جميع الفيديوهات المحمّلة من الجهاز؟',
+                  onConfirm: () => videoDl.deleteAllDownloads(),
+                ),
+          );
+        }
+        final v = videos[i - 1];
         return Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
@@ -674,6 +749,133 @@ class _VideosTab extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+class _ActiveDownloadEntry {
+  final DownloadProgressInfo info;
+  final VoidCallback? onPause;
+  final VoidCallback? onResume;
+  final VoidCallback? onCancel;
+
+  const _ActiveDownloadEntry({
+    required this.info,
+    this.onPause,
+    this.onResume,
+    this.onCancel,
+  });
+}
+
+class _ActiveDownloadsSection extends StatelessWidget {
+  final List<_ActiveDownloadEntry> entries;
+  final Color primary;
+  final bool isDark;
+
+  const _ActiveDownloadsSection({
+    required this.entries,
+    required this.primary,
+    required this.isDark,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final maxHeight = MediaQuery.of(context).size.height * 0.34;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color:
+            isDark
+                ? Colors.white.withValues(alpha: 0.04)
+                : Colors.black.withValues(alpha: 0.03),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: primary.withValues(alpha: isDark ? 0.25 : 0.16),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+            child: Row(
+              children: [
+                Icon(Icons.downloading_rounded, size: 17, color: primary),
+                const SizedBox(width: 6),
+                Text(
+                  'جارٍ التحميل الآن (${entries.length})',
+                  style: GoogleFonts.cairo(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: RadioColors.textPrimary(context),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: maxHeight),
+            child: ListView.separated(
+              shrinkWrap: true,
+              itemCount: entries.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 6),
+              itemBuilder: (_, i) {
+                final entry = entries[i];
+                return UnifiedDownloadProgressCard(
+                  info: entry.info,
+                  primary: primary,
+                  compact: true,
+                  forceDark: isDark,
+                  onPause: entry.onPause,
+                  onResume: entry.onResume,
+                  onCancel: entry.onCancel,
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DeleteAllBar extends StatelessWidget {
+  final String label;
+  final bool isDark;
+  final VoidCallback onTap;
+
+  const _DeleteAllBar({
+    required this.label,
+    required this.isDark,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: AlignmentDirectional.centerEnd,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 4),
+        child: TextButton.icon(
+          onPressed: onTap,
+          icon: const Icon(
+            Icons.delete_sweep_rounded,
+            size: 18,
+            color: Colors.redAccent,
+          ),
+          label: Text(
+            label,
+            style: GoogleFonts.cairo(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: Colors.redAccent,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

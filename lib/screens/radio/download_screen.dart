@@ -3,13 +3,14 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:islamic_app/languages/app_localizations.dart';
-import 'package:islamic_app/screens/radio/services/radio_download_service.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/item_download_service.dart';
 import 'package:provider/provider.dart';
 import 'data/quran_data.dart';
 import 'data/recitation_categories_data.dart';
+import 'models/download_progress_info.dart';
 import 'models/radio_station.dart';
 import 'models/surah_model.dart';
+import 'widgets/unified_download_progress_card.dart';
 
 class DownloadScreen extends StatefulWidget {
   final IslamicRadioStation station;
@@ -177,6 +178,7 @@ class _DownloadScreenState extends State<DownloadScreen>
                   selectedSurahs: _selectedSurahs,
                   selectedJuz: _selectedJuz,
                   surahItemCache: _surahItemCache,
+                  surahItemIdCache: _surahItemIdCache,
                   surahUrlCache: _surahUrlCache,
                   stationDirName: _stationDirName,
                   onDownloadStarted: () {
@@ -444,65 +446,80 @@ class _SurahsTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // âœ… Selector ظٹط±ط§ظ‚ط¨ Set ط§ظ„ظ…ط­ظ…ظ„ط§طھ ظپظ‚ط·
-    return Selector<ItemDownloadService, Set<int>>(
-      selector: (_, service) {
-        final downloaded = <int>{};
+    return Consumer<ItemDownloadService>(
+      builder: (_, service, __) {
+        final downloadedSurahs = <int>{};
         for (final entry in surahItemIdCache.entries) {
           if (service.isDownloaded(entry.value)) {
-            downloaded.add(entry.key);
+            downloadedSurahs.add(entry.key);
           }
         }
-        return downloaded;
-      },
-      shouldRebuild: (prev, next) =>
-      prev.length != next.length || !prev.every(next.contains),
-      builder: (_, downloadedSurahs, __) => Column(
-        children: [
-          _QuickSelectBar(
-            primary: primary,
-            downloadedSurahs: downloadedSurahs,
-            onSelectAll: () => onSelectionChanged(
-              QuranData.surahs
-                  .where((s) => !downloadedSurahs.contains(s.number))
-                  .map((s) => s.number)
-                  .toSet(),
+        return Column(
+          children: [
+            _QuickSelectBar(
+              primary: primary,
+              downloadedSurahs: downloadedSurahs,
+              onSelectAll: () => onSelectionChanged(
+                QuranData.surahs
+                    .where((s) => !downloadedSurahs.contains(s.number))
+                    .map((s) => s.number)
+                    .toSet(),
+              ),
+              onClearAll: () => onSelectionChanged({}),
+              onSelectJuz30: () => onSelectionChanged(
+                QuranData.surahsByJuz(30)
+                    .where((s) => !downloadedSurahs.contains(s.number))
+                    .map((s) => s.number)
+                    .toSet(),
+              ),
             ),
-            onClearAll: () => onSelectionChanged({}),
-            onSelectJuz30: () => onSelectionChanged(
-              QuranData.surahsByJuz(30)
-                  .where((s) => !downloadedSurahs.contains(s.number))
-                  .map((s) => s.number)
-                  .toSet(),
-            ),
-          ),
-          Expanded(
-            child: ListView.builder(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
-              itemCount: QuranData.surahs.length,
-              addAutomaticKeepAlives: false,
-              addRepaintBoundaries: true,
-              itemBuilder: (_, i) {
-                final surah = QuranData.surahs[i];
-                final isDownloaded =
-                downloadedSurahs.contains(surah.number);
-                final isSelected =
-                selectedSurahs.contains(surah.number);
+            Expanded(
+              child: ListView.builder(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
+                itemCount: QuranData.surahs.length,
+                addAutomaticKeepAlives: false,
+                addRepaintBoundaries: true,
+                itemBuilder: (_, i) {
+                  final surah = QuranData.surahs[i];
+                  final itemId = surahItemIdCache[surah.number];
+                  final isDownloaded = downloadedSurahs.contains(surah.number);
+                  final progressInfo =
+                      itemId != null ? service.getProgressInfo(itemId) : null;
+                  final trackedInfo =
+                      (progressInfo != null && progressInfo.isTrackedActive)
+                          ? progressInfo
+                          : null;
+                  final isSelected = selectedSurahs.contains(surah.number);
 
-                return _SurahTile(
-                  surah: surah,
-                  isDownloaded: isDownloaded,
-                  isSelected: isSelected,
-                  primary: primary,
-                  onTap: isDownloaded
-                      ? null
-                      : () => onToggleSurah(surah.number),
-                );
-              },
+                  return _SurahTile(
+                    surah: surah,
+                    isDownloaded: isDownloaded,
+                    isSelected: isSelected,
+                    trackedInfo: trackedInfo,
+                    primary: primary,
+                    onTap:
+                        (isDownloaded || trackedInfo != null)
+                            ? null
+                            : () => onToggleSurah(surah.number),
+                    onPause:
+                        itemId != null
+                            ? () => service.pauseDownload(itemId)
+                            : null,
+                    onResume:
+                        itemId != null
+                            ? () => service.resumeDownload(itemId)
+                            : null,
+                    onCancel:
+                        itemId != null
+                            ? () => service.cancelDownload(itemId)
+                            : null,
+                  );
+                },
+              ),
             ),
-          ),
-        ],
-      ),
+          ],
+        );
+      },
     );
   }
 }
@@ -606,8 +623,12 @@ class _SurahTile extends StatelessWidget {
   final SurahModel surah;
   final bool isDownloaded;
   final bool isSelected;
+  final DownloadProgressInfo? trackedInfo;
   final Color primary;
   final VoidCallback? onTap;
+  final VoidCallback? onPause;
+  final VoidCallback? onResume;
+  final VoidCallback? onCancel;
 
   static const Color _cardColor = Color(0xFF111827);
 
@@ -615,8 +636,12 @@ class _SurahTile extends StatelessWidget {
     required this.surah,
     required this.isDownloaded,
     required this.isSelected,
+    this.trackedInfo,
     required this.primary,
     required this.onTap,
+    this.onPause,
+    this.onResume,
+    this.onCancel,
   });
 
   @override
@@ -625,8 +650,7 @@ class _SurahTile extends StatelessWidget {
       onTap: onTap,
       child: Container(
         margin: const EdgeInsets.only(bottom: 6),
-        padding:
-        const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
           color: isSelected
               ? primary.withValues(alpha: 0.1)
@@ -643,53 +667,86 @@ class _SurahTile extends StatelessWidget {
             width: isSelected ? 1.2 : 0.6,
           ),
         ),
-        child: Row(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            _SurahNumberBadge(
-              number: surah.number,
-              isDownloaded: isDownloaded,
-              isSelected: isSelected,
-              primary: primary,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    surah.localizedName(context),
-                    style: GoogleFonts.cairo(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: isSelected
-                          ? primary
-                          : isDownloaded
-                          ? Colors.green
-                          : Colors.white,
-                    ),
+            Row(
+              children: [
+                _SurahNumberBadge(
+                  number: surah.number,
+                  isDownloaded: isDownloaded,
+                  isSelected: isSelected,
+                  primary: primary,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        surah.localizedName(context),
+                        style: GoogleFonts.cairo(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: isSelected
+                              ? primary
+                              : isDownloaded
+                              ? Colors.green
+                              : Colors.white,
+                        ),
+                      ),
+                      Text(
+                        context.tr.radioSurahMeta(
+                          surah.versesCount,
+                          surah.isMakki
+                              ? context.tr.radioMakki
+                              : context.tr.radioMadani,
+                          surah.juzNumber,
+                        ),
+                        style: GoogleFonts.cairo(
+                          fontSize: 10,
+                          color: Colors.white38,
+                        ),
+                      ),
+                    ],
                   ),
-                  Text(
-                    context.tr.radioSurahMeta(
-                      surah.versesCount,
-                      surah.isMakki ? context.tr.radioMakki : context.tr.radioMadani,
-                      surah.juzNumber,
-                    ),
-                    style: GoogleFonts.cairo(
-                      fontSize: 10,
-                      color: Colors.white38,
-                    ),
+                ),
+                Text(
+                  isDownloaded
+                      ? '✓'
+                      : (trackedInfo != null
+                          ? DownloadProgressInfo.statusLabel(
+                            trackedInfo!.status,
+                          )
+                          : surah.approximateSizeStr),
+                  style: GoogleFonts.cairo(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color:
+                        isDownloaded
+                            ? Colors.green
+                            : (trackedInfo != null
+                                ? (trackedInfo!.isError
+                                    ? Colors.redAccent
+                                    : primary)
+                                : Colors.white38),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-            Text(
-              isDownloaded ? '✓' : surah.approximateSizeStr,
-              style: GoogleFonts.cairo(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: isDownloaded ? Colors.green : Colors.white38,
+            if (trackedInfo != null) ...[
+              const SizedBox(height: 8),
+              UnifiedDownloadProgressCard(
+                info: trackedInfo!,
+                primary: primary,
+                showTitle: false,
+                compact: true,
+                forceDark: true,
+                onPause: onPause,
+                onResume: onResume,
+                onCancel: onCancel,
               ),
-            ),
+            ],
           ],
         ),
       ),
@@ -1038,11 +1095,10 @@ class _DownloadButton extends StatelessWidget {
   final Set<int> selectedSurahs;
   final int? selectedJuz;
   final Map<int, RecitationItem> surahItemCache;
+  final Map<int, String> surahItemIdCache;
   final Map<int, String?> surahUrlCache;
   final String stationDirName;
   final VoidCallback onDownloadStarted;
-
-  static const bool _isDark = true;
 
   const _DownloadButton({
     required this.station,
@@ -1051,6 +1107,7 @@ class _DownloadButton extends StatelessWidget {
     required this.selectedSurahs,
     required this.selectedJuz,
     required this.surahItemCache,
+    required this.surahItemIdCache,
     required this.surahUrlCache,
     required this.stationDirName,
     required this.onDownloadStarted,
@@ -1060,14 +1117,59 @@ class _DownloadButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final isSurahTab = tabController.index == 0;
     final hasSelection =
-    isSurahTab ? selectedSurahs.isNotEmpty : selectedJuz != null;
+        isSurahTab ? selectedSurahs.isNotEmpty : selectedJuz != null;
+    final stationItemIds = surahItemIdCache.values.toSet();
 
-    return Consumer<RadioDownloadService>(
-      builder: (_, download, __) {
-        final status = download.getStatus(station.id);
-        final isDownloading = status == DownloadStatus.downloading;
-        final progress = download.getProgress(station.id);
-        final info = download.getInfo(station.id);
+    return Consumer<ItemDownloadService>(
+      builder: (_, itemService, __) {
+        final downloadedSurahs = <int>{};
+        for (final entry in surahItemIdCache.entries) {
+          if (itemService.isDownloaded(entry.value)) {
+            downloadedSurahs.add(entry.key);
+          }
+        }
+
+        final stationTasks =
+            itemService.activeTasks
+                .where((t) => stationItemIds.contains(t.id))
+                .toList();
+        final hasBatch = stationTasks.isNotEmpty;
+        final downloadingTasks =
+            stationTasks.where((t) => t.isDownloading).toList();
+        final queuedTasks = stationTasks.where((t) => t.isQueued).toList();
+        final pausedOrErrorTasks =
+            stationTasks.where((t) => t.isPaused || t.isError).toList();
+        final hasRunning =
+            downloadingTasks.isNotEmpty || queuedTasks.isNotEmpty;
+
+        final activeTask =
+            downloadingTasks.isNotEmpty
+                ? downloadingTasks.first
+                : stationTasks.isNotEmpty
+                ? stationTasks.first
+                : null;
+
+        final batchTotal = stationTasks.length;
+        final batchPercent =
+            activeTask != null && activeTask.hasKnownTotal
+                ? activeTask.percent
+                : 0;
+        final batchReceived = stationTasks.fold<int>(
+          0,
+          (sum, t) => sum + t.receivedBytes,
+        );
+        final batchKnownTotal = stationTasks.fold<int>(
+          0,
+          (sum, t) => sum + t.totalBytes,
+        );
+        final batchSpeed =
+            downloadingTasks.isNotEmpty
+                ? downloadingTasks.first.bytesPerSecond
+                : 0.0;
+        final batchEta =
+            downloadingTasks.isNotEmpty
+                ? downloadingTasks.first.estimatedRemainingSeconds
+                : null;
 
         return Container(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
@@ -1080,78 +1182,114 @@ class _DownloadButton extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (isDownloading) ...[
-                _DownloadProgressBar(
-                  progress: progress,
+              if (hasBatch) ...[
+                _BatchProgressCard(
+                  activeTitle: activeTask?.title ?? '',
+                  activeCount: batchTotal,
+                  downloadingCount: downloadingTasks.length,
+                  queuedCount: queuedTasks.length,
+                  pausedOrErrorCount: pausedOrErrorTasks.length,
+                  progress:
+                      activeTask != null && activeTask.hasKnownTotal
+                          ? activeTask.progress
+                          : (hasRunning ? null : 0.0),
+                  percent: batchPercent,
+                  hasKnownTotal: activeTask?.hasKnownTotal ?? false,
+                  receivedBytes: batchReceived,
+                  totalBytes: batchKnownTotal,
+                  speedBytesPerSec: batchSpeed,
+                  etaSeconds: batchEta,
                   primary: primary,
-                  downloadedCount: info?.downloadedCount ?? 0,
-                  totalCount: info?.totalToDownload ?? 0,
                 ),
                 const SizedBox(height: 10),
-              ],
-
-              if (!isDownloading && hasSelection) ...[
-                _SelectionSummary(
-                  isSurahTab: isSurahTab,
-                  selectedSurahs: selectedSurahs,
-                  selectedJuz: selectedJuz,
-                  primary: primary,
-                  download: download,
-                  stationId: station.id,
-                ),
-                const SizedBox(height: 10),
-              ],
-
-              Row(
-                children: [
-                  if (isDownloading)
+                Row(
+                  children: [
+                    if (hasRunning)
+                      Expanded(
+                        child: _ActionButton(
+                          label: 'إيقاف الكل',
+                          icon: Icons.pause_rounded,
+                          color: Colors.orange,
+                          onTap:
+                              () => itemService.pauseAll(
+                                onlyIds: stationItemIds,
+                              ),
+                        ),
+                      )
+                    else
+                      Expanded(
+                        child: _ActionButton(
+                          label: 'استئناف الكل',
+                          icon: Icons.play_arrow_rounded,
+                          color: primary,
+                          onTap:
+                              () => itemService.resumeAll(
+                                onlyIds: stationItemIds,
+                              ),
+                        ),
+                      ),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: _ActionButton(
-                        label: context.tr.radioCancelDownload,
+                        label: 'إلغاء الكل',
                         icon: Icons.close_rounded,
                         color: Colors.red,
-                        onTap: () => download.cancelDownload(station.id),
-                      ),
-                    )
-                  else if (hasSelection)
-                    Expanded(
-                      child: _ActionButton(
-                        label: isSurahTab
-                            ? context.tr.radioDownloadNSurahs(selectedSurahs.length)
-                            : context.tr.radioDownloadName(
-                                Localizations.localeOf(context).languageCode == 'ar'
-                                    ? QuranData.juzByNumber(selectedJuz!).name
-                                    : context.tr.radioJuzTitle(selectedJuz!),
-                              ),
-                        icon: Icons.download_rounded,
-                        color: primary,
-                        onTap: () =>
-                            _startDownload(context, download),
-                      ),
-                    )
-                  else
-                    Expanded(
-                      child: Container(
-                        height: 52,
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.04),
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: Center(
-                          child: Text(
-                            isSurahTab
-                                ? context.tr.radioChooseSurahsToDownload
-                                : context.tr.radioChooseJuzToDownload,
-                            style: GoogleFonts.cairo(
-                              fontSize: 14,
-                              color: Colors.white38,
+                        onTap:
+                            () => itemService.cancelAll(
+                              onlyIds: stationItemIds,
                             ),
-                          ),
-                        ),
                       ),
                     ),
+                  ],
+                ),
+                if (hasSelection) const SizedBox(height: 8),
+              ],
+
+              if (hasSelection) ...[
+                if (!hasBatch) ...[
+                  _SelectionSummary(
+                    isSurahTab: isSurahTab,
+                    selectedSurahs: selectedSurahs,
+                    selectedJuz: selectedJuz,
+                    primary: primary,
+                    downloadedSurahs: downloadedSurahs,
+                  ),
+                  const SizedBox(height: 10),
                 ],
-              ),
+                _ActionButton(
+                  label:
+                      isSurahTab
+                          ? context.tr.radioDownloadNSurahs(
+                            selectedSurahs.length,
+                          )
+                          : context.tr.radioDownloadName(
+                            Localizations.localeOf(context).languageCode == 'ar'
+                                ? QuranData.juzByNumber(selectedJuz!).name
+                                : context.tr.radioJuzTitle(selectedJuz!),
+                          ),
+                  icon: Icons.download_rounded,
+                  color: primary,
+                  onTap: () => _startDownload(context, itemService),
+                ),
+              ] else if (!hasBatch)
+                Container(
+                  height: 52,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.04),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Center(
+                    child: Text(
+                      isSurahTab
+                          ? context.tr.radioChooseSurahsToDownload
+                          : context.tr.radioChooseJuzToDownload,
+                      style: GoogleFonts.cairo(
+                        fontSize: 14,
+                        color: Colors.white38,
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ),
         );
@@ -1159,10 +1297,7 @@ class _DownloadButton extends StatelessWidget {
     );
   }
 
-  void _startDownload(
-      BuildContext context, RadioDownloadService download) {
-    final itemDownload = context.read<ItemDownloadService>();
-
+  void _startDownload(BuildContext context, ItemDownloadService itemDownload) {
     if (tabController.index == 0) {
       for (final surahNum in selectedSurahs) {
         final item = surahItemCache[surahNum];
@@ -1202,57 +1337,115 @@ class _DownloadButton extends StatelessWidget {
   }
 }
 
-class _DownloadProgressBar extends StatelessWidget {
-  final double progress;
+class _BatchProgressCard extends StatelessWidget {
+  final String activeTitle;
+  final int activeCount;
+  final int downloadingCount;
+  final int queuedCount;
+  final int pausedOrErrorCount;
+  final double? progress;
+  final int percent;
+  final bool hasKnownTotal;
+  final int receivedBytes;
+  final int totalBytes;
+  final double speedBytesPerSec;
+  final int? etaSeconds;
   final Color primary;
-  final int downloadedCount;
-  final int totalCount;
 
-  const _DownloadProgressBar({
+  const _BatchProgressCard({
+    required this.activeTitle,
+    required this.activeCount,
+    required this.downloadingCount,
+    required this.queuedCount,
+    required this.pausedOrErrorCount,
     required this.progress,
+    required this.percent,
+    required this.hasKnownTotal,
+    required this.receivedBytes,
+    required this.totalBytes,
+    required this.speedBytesPerSec,
+    required this.etaSeconds,
     required this.primary,
-    required this.downloadedCount,
-    required this.totalCount,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(6),
-                child: LinearProgressIndicator(
-                  value: progress,
-                  backgroundColor: primary.withValues(alpha: 0.1),
-                  valueColor: AlwaysStoppedAnimation(primary),
-                  minHeight: 6,
+    final receivedStr = DownloadProgressInfo.formatBytes(receivedBytes);
+    final totalStr =
+        totalBytes > 0 ? DownloadProgressInfo.formatBytes(totalBytes) : '';
+    final speedStr = DownloadProgressInfo.formatSpeed(speedBytesPerSec);
+    final etaStr = DownloadProgressInfo.formatEta(etaSeconds);
+    final parts = <String>[
+      if (downloadingCount > 0) '$downloadingCount نشط',
+      if (queuedCount > 0) '$queuedCount بالانتظار',
+      if (pausedOrErrorCount > 0) '$pausedOrErrorCount متوقف',
+      if (totalStr.isNotEmpty)
+        '$receivedStr / $totalStr'
+      else if (receivedBytes > 0)
+        'تم تحميل $receivedStr',
+      if (speedStr.isNotEmpty) speedStr,
+      if (etaStr.isNotEmpty) etaStr,
+    ];
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: primary.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: primary.withValues(alpha: 0.25)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.downloading_rounded, size: 16, color: primary),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  activeTitle.isNotEmpty
+                      ? '$activeTitle • متبقي $activeCount سورة'
+                      : 'متبقي $activeCount سورة',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.cairo(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: 10),
-            Text(
-              '${(progress * 100).toInt()}%',
-              style: GoogleFonts.cairo(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: primary,
+              Text(
+                hasKnownTotal ? '$percent%' : '...',
+                style: GoogleFonts.cairo(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: primary,
+                ),
               ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: LinearProgressIndicator(
+              value: progress,
+              backgroundColor: primary.withValues(alpha: 0.14),
+              valueColor: AlwaysStoppedAnimation(primary),
+              minHeight: 5.5,
+            ),
+          ),
+          if (parts.isNotEmpty) ...[
+            const SizedBox(height: 5),
+            Text(
+              parts.join(' • '),
+              style: GoogleFonts.cairo(fontSize: 10, color: Colors.white70),
             ),
           ],
-        ),
-        const SizedBox(height: 6),
-        Text(
-          context.tr.radioDownloadingSurahsProgress(downloadedCount, totalCount),
-          style: GoogleFonts.cairo(
-            fontSize: 11,
-            color: Colors.white54,
-          ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -1262,21 +1455,19 @@ class _SelectionSummary extends StatelessWidget {
   final Set<int> selectedSurahs;
   final int? selectedJuz;
   final Color primary;
-  final RadioDownloadService download;
-  final int stationId;
+  final Set<int> downloadedSurahs;
 
   const _SelectionSummary({
     required this.isSurahTab,
     required this.selectedSurahs,
     required this.selectedJuz,
     required this.primary,
-    required this.download,
-    required this.stationId,
+    required this.downloadedSurahs,
   });
 
   @override
   Widget build(BuildContext context) {
-    final downloaded = download.getDownloadedSurahs(stationId);
+    final downloaded = downloadedSurahs;
 
     if (isSurahTab) {
       final newSurahs =

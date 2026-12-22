@@ -17,9 +17,11 @@ import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/pl
 import 'package:islamic_app/screens/radio/video/helpers/video_launcher.dart';
 import 'package:provider/provider.dart';
 
+import '../models/download_progress_info.dart';
 import '../services/offline_radio_service.dart';
 import '../services/online_surah_service.dart';
 import '../widgets/global_radio_mini_bar.dart';
+import '../widgets/unified_download_progress_card.dart';
 import '../widgets_radio_screen/theme/radio_colors.dart';
 import 'duration_text.dart';
 import 'models/downloadable_item.dart';
@@ -669,18 +671,23 @@ class _SubItemTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Selector<ItemDownloadService, _SubItemDownloadState>(
-      selector: (_, service) => _SubItemDownloadState(
-        isDownloaded: service.isDownloaded(itemId),
-        isDownloading:
-        service.getStatus(itemId) == ItemDownloadStatus.downloading,
-        progress: service.getProgress(itemId),
-        localPath: service.getLocalPath(itemId),
-      ),
-      builder: (_, downloadState, __) {
-        final stationId = (downloadState.localPath ?? subItem.audioUrl)
-            .hashCode
-            .abs();
+    return Consumer<ItemDownloadService>(
+      builder: (_, service, __) {
+        final info = service.getProgressInfo(itemId);
+        final status = service.getStatus(itemId);
+        final isDownloaded = service.isDownloaded(itemId);
+        final localPath = service.getLocalPath(itemId);
+        final trackedInfo =
+            (info != null && info.isTrackedActive) ? info : null;
+        final downloadState = _SubItemDownloadState(
+          isDownloaded: isDownloaded,
+          isDownloading: status == ItemDownloadStatus.downloading,
+          status: status,
+          progress: service.getProgress(itemId),
+          localPath: localPath,
+          trackedInfo: trackedInfo,
+        );
+        final stationId = (localPath ?? subItem.audioUrl).hashCode.abs();
 
         return Selector<RadioIntillegence, _SubItemPlaybackState>(
           selector: (_, radio) {
@@ -868,18 +875,16 @@ class _SubItemTile extends StatelessWidget {
                         ),
                       ],
                     ),
-                    if (downloadState.isDownloading) ...[
+                    if (downloadState.trackedInfo != null) ...[
                       const SizedBox(height: 8),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(3),
-                        child: LinearProgressIndicator(
-                          value: downloadState.progress > 0
-                              ? downloadState.progress
-                              : null,
-                          backgroundColor: RecColors.primary(primary, 0.1),
-                          valueColor: AlwaysStoppedAnimation(primary),
-                          minHeight: 3,
-                        ),
+                      UnifiedDownloadProgressCard(
+                        info: downloadState.trackedInfo!,
+                        primary: primary,
+                        showTitle: false,
+                        compact: true,
+                        onPause: () => service.pauseDownload(itemId),
+                        onResume: () => service.resumeDownload(itemId),
+                        onCancel: () => service.cancelDownload(itemId),
                       ),
                     ],
                   ],
@@ -980,17 +985,23 @@ class _SubItemTile extends StatelessWidget {
   }
 
   Widget _buildDownloadBtn(
-      BuildContext context,
-      _SubItemDownloadState state,
-      ) {
+    BuildContext context,
+    _SubItemDownloadState state,
+  ) {
+    final isError = state.status == ItemDownloadStatus.error;
+    final isPaused = state.status == ItemDownloadStatus.paused;
+    final isQueued = state.status == ItemDownloadStatus.queued;
+
     return GestureDetector(
       onTap: () {
         final service = context.read<ItemDownloadService>();
 
-        if (state.isDownloading) {
-          service.cancelDownload(itemId);
+        if (state.isDownloading || isQueued) {
+          service.pauseDownload(itemId);
+        } else if (isPaused || isError) {
+          service.resumeDownload(itemId);
         } else if (state.isDownloaded) {
-          service.deleteDownload(itemId);
+          _confirmDelete(context, service);
         } else {
           service.downloadItem(downloadItem);
         }
@@ -999,37 +1010,113 @@ class _SubItemTile extends StatelessWidget {
         width: 30,
         height: 30,
         decoration: BoxDecoration(
-          color: RecColors.downloadBadgeBackground(
-            context,
-            state.isDownloaded,
-            primary,
-          ),
+          color:
+              isError
+                  ? Colors.red.withValues(alpha: 0.12)
+                  : isPaused || isQueued
+                  ? Colors.orange.withValues(alpha: 0.12)
+                  : RecColors.downloadBadgeBackground(
+                    context,
+                    state.isDownloaded,
+                    primary,
+                  ),
           shape: BoxShape.circle,
           border: Border.all(
-            color: RecColors.downloadBadgeBorder(
-              context,
-              state.isDownloaded,
-              primary,
-            ),
+            color:
+                isError
+                    ? Colors.red.withValues(alpha: 0.3)
+                    : isPaused || isQueued
+                    ? Colors.orange.withValues(alpha: 0.3)
+                    : RecColors.downloadBadgeBorder(
+                      context,
+                      state.isDownloaded,
+                      primary,
+                    ),
           ),
         ),
-        child: state.isDownloading
-            ? Padding(
-          padding: const EdgeInsets.all(7),
-          child: CircularProgressIndicator(
-            value: state.progress > 0 ? state.progress : null,
-            strokeWidth: 1.5,
-            color: Colors.orange,
-          ),
-        )
-            : Icon(
-          state.isDownloaded
-              ? Icons.download_done_rounded
-              : Icons.download_rounded,
-          size: 14,
-          color: state.isDownloaded ? Colors.green : primary,
-        ),
+        child:
+            state.isDownloading
+                ? Padding(
+                  padding: const EdgeInsets.all(7),
+                  child: CircularProgressIndicator(
+                    value: state.progress > 0 ? state.progress : null,
+                    strokeWidth: 1.5,
+                    color: Colors.orange,
+                  ),
+                )
+                : Icon(
+                  state.isDownloaded
+                      ? Icons.download_done_rounded
+                      : isError
+                      ? Icons.refresh_rounded
+                      : isPaused
+                      ? Icons.play_arrow_rounded
+                      : isQueued
+                      ? Icons.schedule_rounded
+                      : Icons.download_rounded,
+                  size: 14,
+                  color:
+                      state.isDownloaded
+                          ? Colors.green
+                          : isError
+                          ? Colors.redAccent
+                          : (isPaused || isQueued ? Colors.orange : primary),
+                ),
       ),
+    );
+  }
+
+  void _confirmDelete(BuildContext context, ItemDownloadService service) {
+    showDialog<void>(
+      context: context,
+      builder:
+          (ctx) => AlertDialog(
+            backgroundColor: RecColors.cardBackground(context),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+            ),
+            title: Text(
+              context.tr.radioDeleteDownload,
+              style: GoogleFonts.cairo(
+                fontWeight: FontWeight.w800,
+                color: RecColors.textPrimary(context),
+              ),
+            ),
+            content: Text(
+              context.tr.radioDeleteItemConfirm(subItem.title),
+              style: GoogleFonts.cairo(
+                color: RecColors.textSecondary(context),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(
+                  context.tr.cancel,
+                  style: GoogleFonts.cairo(color: Colors.grey),
+                ),
+              ),
+              ElevatedButton(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  service.deleteDownload(itemId);
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.red,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                child: Text(
+                  context.tr.radioDelete,
+                  style: GoogleFonts.cairo(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
     );
   }
 
@@ -1062,28 +1149,19 @@ class _SubItemTile extends StatelessWidget {
 class _SubItemDownloadState {
   final bool isDownloaded;
   final bool isDownloading;
+  final ItemDownloadStatus status;
   final double progress;
   final String? localPath;
+  final DownloadProgressInfo? trackedInfo;
 
   const _SubItemDownloadState({
     required this.isDownloaded,
     required this.isDownloading,
+    required this.status,
     required this.progress,
     required this.localPath,
+    this.trackedInfo,
   });
-
-  @override
-  bool operator ==(Object other) {
-    return other is _SubItemDownloadState &&
-        other.isDownloaded == isDownloaded &&
-        other.isDownloading == isDownloading &&
-        other.progress == progress &&
-        other.localPath == localPath;
-  }
-
-  @override
-  int get hashCode =>
-      Object.hash(isDownloaded, isDownloading, progress, localPath);
 }
 
 class _SubItemPlaybackState {

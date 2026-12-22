@@ -8,7 +8,9 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../data/quran_data.dart';
 import '../data/radio_data.dart';
+import '../models/download_progress_info.dart';
 import '../models/radio_station.dart';
+import 'download_notification_service.dart';
 import '../widgets_recitations_screen/services/item_download_service.dart';
 
 enum DownloadStatus { notDownloaded, downloading, downloaded, error }
@@ -31,6 +33,10 @@ class StationDownloadInfo {
   int downloadedCount;
   int totalToDownload;
   double progress;
+  int receivedBytes;
+  int totalBytes;
+  double bytesPerSecond;
+  String? currentSurahName;
   String? error;
   bool isCancelled;
   // السور المحملة فعلياً
@@ -42,6 +48,10 @@ class StationDownloadInfo {
     this.downloadedCount = 0,
     this.totalToDownload = 0,
     this.progress = 0,
+    this.receivedBytes = 0,
+    this.totalBytes = 0,
+    this.bytesPerSecond = 0.0,
+    this.currentSurahName,
     this.error,
     this.isCancelled = false,
     Set<int>? downloadedSurahs,
@@ -69,6 +79,46 @@ class RadioDownloadService extends ChangeNotifier {
   final Map<int, Set<int>> _nativeSurahNumbers = {};
   final Map<int, Map<int, String>> _nativeSurahPaths = {};
   final Map<int, Map<int, String>> _externalSurahPaths = {};
+  Future<void> _prefsChain = Future<void>.value();
+
+  Future<void> _enqueuePrefs(Future<void> Function() action) {
+    final next = _prefsChain.then((_) => action());
+    _prefsChain = next.catchError((Object e) {
+      debugPrint('⚠️ RadioDownload prefs chain error: $e');
+    });
+    return next;
+  }
+
+  List<DownloadProgressInfo> get activeTasks {
+    final list = <DownloadProgressInfo>[];
+    for (final entry in _downloadInfo.entries) {
+      final info = entry.value;
+      if (info.status != DownloadStatus.downloading) continue;
+      final station = RadioStationsData.byId(entry.key);
+      final title =
+          info.currentSurahName != null && info.currentSurahName!.isNotEmpty
+              ? '${station?.name ?? ''} • ${info.currentSurahName}'
+              : (station?.name ?? 'إذاعة ${entry.key}');
+      list.add(
+        DownloadProgressInfo(
+          id: 'radio_${entry.key}',
+          title: title,
+          subtitle: '${info.downloadedCount} / ${info.totalToDownload} سورة',
+          kind: DownloadMediaKind.surah,
+          url: station?.downloadBaseUrl ?? '',
+          status: UnifiedDownloadStatus.downloading,
+          receivedBytes: info.receivedBytes,
+          totalBytes: info.totalBytes,
+          bytesPerSecond: info.bytesPerSecond,
+        ),
+      );
+    }
+    return list;
+  }
+
+  void _syncNotification() {
+    DownloadNotificationService().updateSource('radio', activeTasks);
+  }
 
   StationDownloadInfo? getInfo(int stationId) => _downloadInfo[stationId];
 
@@ -122,6 +172,10 @@ class RadioDownloadService extends ChangeNotifier {
             try {
               await file.delete();
             } catch (_) {}
+            continue;
+          }
+          if (file.path.endsWith('.part')) {
+            // Never delete .part files during init()
             continue;
           }
           if (!file.path.endsWith('.mp3')) continue;
@@ -330,6 +384,10 @@ class RadioDownloadService extends ChangeNotifier {
         var succeeded = false;
 
         try {
+          try {
+            final surahModel = QuranData.surahByNumber(surahNum);
+            info.currentSurahName = surahModel.name;
+          } catch (_) {}
           final request = http.Request('GET', Uri.parse(url))
             ..headers.addAll({'User-Agent': 'Mozilla/5.0', 'Accept': '*/*'});
           final response = await client
@@ -342,6 +400,10 @@ class RadioDownloadService extends ChangeNotifier {
 
           final totalBytes = response.contentLength ?? 0;
           var receivedBytes = 0;
+          final estimator = DownloadSpeedEstimator();
+          info.receivedBytes = 0;
+          info.totalBytes = totalBytes;
+          info.bytesPerSecond = 0;
           sink = tmpFile.openWrite();
 
           await for (final chunk in response.stream) {
@@ -351,6 +413,7 @@ class RadioDownloadService extends ChangeNotifier {
 
             receivedBytes += chunk.length;
             sink.add(chunk);
+            final speed = estimator.update(receivedBytes);
 
             final surahFraction =
                 totalBytes > 0
@@ -361,10 +424,14 @@ class RadioDownloadService extends ChangeNotifier {
 
             final now = DateTime.now();
             if ((overallProgress - lastNotifiedProgress).abs() >= 0.02 ||
-                now.difference(lastNotifyTime).inMilliseconds >= 200) {
+                now.difference(lastNotifyTime).inMilliseconds >= 250) {
               info.progress = overallProgress;
+              info.receivedBytes = receivedBytes;
+              info.totalBytes = totalBytes;
+              info.bytesPerSecond = speed;
               lastNotifiedProgress = overallProgress;
               lastNotifyTime = now;
+              _syncNotification();
               notifyListeners();
             }
           }
@@ -451,6 +518,9 @@ class RadioDownloadService extends ChangeNotifier {
     } finally {
       _activeClients.remove(station.id)?.close();
       _activeStationDownloads.remove(station.id);
+      info.currentSurahName = null;
+      info.bytesPerSecond = 0;
+      _syncNotification();
     }
 
     notifyListeners();
@@ -564,9 +634,22 @@ class RadioDownloadService extends ChangeNotifier {
     }
   }
 
+  /// حذف جميع السور المحمّلة لجميع القراء
+  Future<void> deleteAllStationsDownloads() async {
+    final stationIds = <int>{
+      ..._downloadInfo.keys,
+      ..._nativeSurahNumbers.keys,
+      ..._externalSurahPaths.keys,
+    };
+    for (final id in stationIds) {
+      await deleteAllDownloads(id);
+    }
+  }
+
   void cancelDownload(int stationId) {
     _cancelFlags[stationId] = true;
     _activeClients.remove(stationId)?.close();
+    _syncNotification();
   }
 
   // ══ الملفات المحملة ══
@@ -659,19 +742,27 @@ class RadioDownloadService extends ChangeNotifier {
     return Directory('${base.path}/radio_offline/$stationId');
   }
 
-  Future<void> _saveDownloadedStation(int stationId) async {
-    final prefs = await SharedPreferences.getInstance();
-    final list = prefs.getStringList('downloaded_stations') ?? [];
-    if (!list.contains(stationId.toString())) {
-      list.add(stationId.toString());
-      await prefs.setStringList('downloaded_stations', list);
-    }
+  Future<void> _saveDownloadedStation(int stationId) {
+    return _enqueuePrefs(() async {
+      final prefs = await SharedPreferences.getInstance();
+      final list = List<String>.from(
+        prefs.getStringList('downloaded_stations') ?? [],
+      );
+      if (!list.contains(stationId.toString())) {
+        list.add(stationId.toString());
+        await prefs.setStringList('downloaded_stations', list);
+      }
+    });
   }
 
-  Future<void> _removeDownloadedStation(int stationId) async {
-    final prefs = await SharedPreferences.getInstance();
-    final list = prefs.getStringList('downloaded_stations') ?? [];
-    list.remove(stationId.toString());
-    await prefs.setStringList('downloaded_stations', list);
+  Future<void> _removeDownloadedStation(int stationId) {
+    return _enqueuePrefs(() async {
+      final prefs = await SharedPreferences.getInstance();
+      final list = List<String>.from(
+        prefs.getStringList('downloaded_stations') ?? [],
+      );
+      list.remove(stationId.toString());
+      await prefs.setStringList('downloaded_stations', list);
+    });
   }
 }

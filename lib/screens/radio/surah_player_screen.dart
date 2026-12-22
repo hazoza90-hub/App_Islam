@@ -5,8 +5,6 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/services/Radio_Intillegence.dart';
 import 'package:islamic_app/screens/radio/services/audio_coordinator.dart';
-import 'package:islamic_app/screens/radio/services/radio_download_service.dart';
-import 'package:islamic_app/screens/radio/widgets_recitations_screen/models/downloadable_item.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/item_download_service.dart';
 import 'package:islamic_app/screens/radio/widgets_surah_player_screen/sp_app_bar.dart';
 import 'package:islamic_app/screens/radio/widgets_surah_player_screen/sp_controls.dart';
@@ -25,6 +23,7 @@ import 'package:provider/provider.dart';
 import 'data/quran_data.dart';
 import 'data/recitation_categories_data.dart';
 import 'widgets/global_radio_mini_bar.dart';
+import 'widgets/unified_download_progress_card.dart';
 import 'models/radio_station.dart';
 import 'models/surah_model.dart';
 
@@ -260,6 +259,7 @@ class _SurahPlayerScreenState extends State<SurahPlayerScreen>
 
           // â•گâ•گ ط§ظ„ظ…ط­طھظˆظ‰ â•گâ•گ
           SafeArea(
+            bottom: false,
             child: _PlayerContent(
               station: widget.station,
               surah: _surah,
@@ -315,6 +315,8 @@ class _PlayerContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+
     return Column(
       children: [
         // â•گâ•گ AppBar - ط«ط§ط¨طھ ظ„ط§ ظٹطھط؛ظٹط± â•گâ•گ
@@ -328,116 +330,153 @@ class _PlayerContent extends StatelessWidget {
           onDownload: onDownload,
         ),
 
-        const Spacer(),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final minHeight =
+                  (constraints.maxHeight - bottomInset - 16)
+                      .clamp(0.0, double.infinity);
 
-        // â•گâ•گ ط¨ط§ط¯ط¬ ط§ظ„ظˆط¶ط¹ â•گâ•گ
-        SpModeBadge(
-          isOnline: isOnline,
-          primary: primary,
-          onDownload: onDownload,
-        ),
+              return SingleChildScrollView(
+                physics: const AlwaysScrollableScrollPhysics(
+                  parent: BouncingScrollPhysics(),
+                ),
+                padding: EdgeInsets.only(bottom: 16 + bottomInset),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: minHeight),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const SizedBox(height: 8),
 
-        const SizedBox(height: 16),
+                      // â•گâ•گ ط§ظ„ظ…ط­طھظˆظ‰ ط§ظ„ط±ط¦ظٹط³ظٹ â•گâ•گ
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          // â•گâ•گ ط¨ط§ط¯ط¬ ط§ظ„ظˆط¶ط¹ â•گâ•گ
+                          SpModeBadge(
+                            isOnline: isOnline,
+                            primary: primary,
+                            onDownload: onDownload,
+                          ),
 
-        // â•گâ•گ ط؛ظ„ط§ظپ ط§ظ„ط£ظ„ط¨ظˆظ… - ظٹطھط­ط¯ط« ظ…ط¹ isPlaying ظپظ‚ط· â•گâ•گ
-        _AlbumArtSection(
-          animHelper: animHelper,
-          surah: surah,
-          primary: primary,
-          isTablet: isTablet,
-          stationEmoji: station.iconEmoji,
-          isOnline: isOnline,
-        ),
+                          const SizedBox(height: 16),
 
-        const SizedBox(height: 28),
+                          // â•گâ•گ ط؛ظ„ط§ظپ ط§ظ„ط£ظ„ط¨ظˆظ… - ظٹطھط­ط¯ط« ظ…ط¹ isPlaying ظپظ‚ط· â•گâ•گ
+                          _AlbumArtSection(
+                            animHelper: animHelper,
+                            surah: surah,
+                            primary: primary,
+                            isTablet: isTablet,
+                            stationEmoji: station.iconEmoji,
+                            isOnline: isOnline,
+                          ),
 
-        // â•گâ•گ ظ…ط¹ظ„ظˆظ…ط§طھ ط§ظ„ط³ظˆط±ط© â•گâ•گ
-        SpSurahInfo(
-          surah: surah,
-          isDark: isDark,
-          isTablet: isTablet,
-          isLooping: false,
-          primary: primary,
-          onToggleLoop: () {},
-        ),
+                          const SizedBox(height: 28),
 
-        const SizedBox(height: 20),
+                          // â•گâ•گ ظ…ط¹ظ„ظˆظ…ط§طھ ط§ظ„ط³ظˆط±ط© â•گâ•گ
+                          SpSurahInfo(
+                            surah: surah,
+                            isDark: isDark,
+                            isTablet: isTablet,
+                            isLooping: false,
+                            primary: primary,
+                            onToggleLoop: () {},
+                          ),
 
-        // â•گâ•گ ط´ط±ظٹط· ط§ظ„طھظ‚ط¯ظ… - ظٹطھط­ط¯ط« ط¨ط´ظƒظ„ ظ…ط³طھظ‚ظ„ â•گâ•گ
-        _ProgressSection(
-          primary: primary,
-          isDark: isDark,
-          isTablet: isTablet,
-          isOnline: isOnline,
-        ),
+                          const SizedBox(height: 20),
 
-        const SizedBox(height: 18),
+                          // â•گâ•گ ط´ط±ظٹط· ط§ظ„طھظ‚ط¯ظ… - ظٹطھط­ط¯ط« ط¨ط´ظƒظ„ ظ…ط³طھظ‚ظ„ â•گâ•گ
+                          _ProgressSection(
+                            primary: primary,
+                            isDark: isDark,
+                            isTablet: isTablet,
+                            isOnline: isOnline,
+                          ),
 
-        // â•گâ•گ ط£ط²ط±ط§ط± ط§ظ„طھط­ظƒظ… â•گâ•گ
-        _ControlsSection(
-          primary: primary,
-          isDark: isDark,
-          isTablet: isTablet,
-          isOnline: isOnline,
-          station: station,
-          onNext: onNext,
-          onPrevious: onPrevious,
-        ),
+                          const SizedBox(height: 18),
 
-        const SizedBox(height: 14),
+                          // â•گâ•گ ط£ط²ط±ط§ط± ط§ظ„طھط­ظƒظ… â•گâ•گ
+                          _ControlsSection(
+                            primary: primary,
+                            isDark: isDark,
+                            isTablet: isTablet,
+                            isOnline: isOnline,
+                            station: station,
+                            onNext: onNext,
+                            onPrevious: onPrevious,
+                          ),
 
-        // â•گâ•گ ط£ط²ط±ط§ط± ط¥ط¶ط§ظپظٹط© â•گâ•گ
-        SpExtraControls(
-          isDark: isDark,
-          isTablet: isTablet,
-          isOnline: isOnline,
-          primary: primary,
-          onDownload: onDownload,
-          onShowInfo: () => SpSurahInfoDialog.show(
-            context: context,
-            surah: surah,
-            isDark: isDark,
-            primary: primary,
-            isOnline: isOnline,
+                          const SizedBox(height: 14),
+
+                          // â•گâ•گ ط£ط²ط±ط§ط± ط¥ط¶ط§ظپظٹط© â•گâ•گ
+                          SpExtraControls(
+                            isDark: isDark,
+                            isTablet: isTablet,
+                            isOnline: isOnline,
+                            primary: primary,
+                            onDownload: onDownload,
+                            onShowInfo: () => SpSurahInfoDialog.show(
+                              context: context,
+                              surah: surah,
+                              isDark: isDark,
+                              primary: primary,
+                              isOnline: isOnline,
+                            ),
+                            onRadioMode: null,
+                          ),
+
+                          // â•گâ•گ ظ‚ط³ظ… ط§ظ„طھط­ظ…ظٹظ„ â•گâ•گ
+                          if (itemId != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 12),
+                              child: _DownloadSectionWidget(
+                                surah: surah,
+                                station: station,
+                                primary: primary,
+                                isDark: isDark,
+                                isOnline: isOnline,
+                                itemId: itemId!,
+                                tempItem: tempItem!,
+                                onDownload: onDownload,
+                              ),
+                            ),
+                        ],
+                      ),
+
+                      // â•گâ•گ Playlist / Online Info â•گâ•گ
+                      Padding(
+                        padding: const EdgeInsets.only(top: 16),
+                        child:
+                            !isOnline
+                                ? Consumer<AudioCoordinator>(
+                                    builder: (_, coordinator, __) =>
+                                        SpOfflinePlaylist(
+                                      isDark: isDark,
+                                      isTablet: isTablet,
+                                      primary: primary,
+                                      station: station,
+                                      currentSurah: surah,
+                                      onPlaySurah: (num) =>
+                                          coordinator.playSurahTrack(
+                                        station: station,
+                                        surahNumber: num,
+                                        isLocal: true,
+                                      ),
+                                    ),
+                                  )
+                                : SpOnlineInfo(
+                                    isDark: isDark,
+                                    isTablet: isTablet,
+                                  ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
-          onRadioMode: null,
         ),
-
-        // â•گâ•گ ظ‚ط³ظ… ط§ظ„طھط­ظ…ظٹظ„ â•گâ•گ
-        if (itemId != null)
-          _DownloadSectionWidget(
-            surah: surah,
-            station: station,
-            primary: primary,
-            isDark: isDark,
-            isOnline: isOnline,
-            itemId: itemId!,
-            tempItem: tempItem!,
-            onDownload: onDownload,
-          ),
-
-        const Spacer(),
-
-        // â•گâ•گ Playlist / Online Info â•گâ•گ
-        if (!isOnline)
-          Consumer<AudioCoordinator>(
-            builder: (_, coordinator, __) => SpOfflinePlaylist(
-              isDark: isDark,
-              isTablet: isTablet,
-              primary: primary,
-              station: station,
-              currentSurah: surah,
-              onPlaySurah: (num) => coordinator.playSurahTrack(
-                station: station,
-                surahNumber: num,
-                isLocal: true,
-              ),
-            ),
-          )
-        else
-          SpOnlineInfo(isDark: isDark, isTablet: isTablet),
-
-        const SizedBox(height: 16),
       ],
     );
   }
@@ -638,41 +677,43 @@ class _DownloadSectionWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Selector<ItemDownloadService,
-        ({bool isDownloaded, bool isDownloading, double progress, String? localPath})>(
-      selector: (_, service) => (
-      isDownloaded: service.isDownloaded(itemId),
-      isDownloading:
-      service.getStatus(itemId) == ItemDownloadStatus.downloading,
-      progress: service.getProgress(itemId),
-      localPath: service.getLocalPath(itemId),
-      ),
-      builder: (_, state, __) {
+    return Consumer<ItemDownloadService>(
+      builder: (_, service, __) {
+        final isDownloaded = service.isDownloaded(itemId);
+        final localPath = service.getLocalPath(itemId);
+        final info = service.getProgressInfo(itemId);
+        final trackedInfo =
+            (info != null && info.isTrackedActive) ? info : null;
+
         return Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (isOnline && !state.isDownloaded && !state.isDownloading)
+              if (trackedInfo != null) ...[
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: UnifiedDownloadProgressCard(
+                    info: trackedInfo,
+                    primary: primary,
+                    forceDark: isDark,
+                    onPause: () => service.pauseDownload(itemId),
+                    onResume: () => service.resumeDownload(itemId),
+                    onCancel: () => service.cancelDownload(itemId),
+                  ),
+                ),
+              ] else if (isOnline && !isDownloaded) ...[
                 _DownloadInviteCard(
                   surahName: surah.localizedName(context),
                   stationName: station.localizedName(context),
                   onDownload: onDownload,
                 ),
+              ],
 
-              if (state.isDownloading)
-                _DownloadProgressCard(
-                  surahName: surah.localizedName(context),
-                  progress: state.progress,
-                  onCancel: () => context
-                      .read<ItemDownloadService>()
-                      .cancelDownload(itemId),
-                ),
-
-              if (state.isDownloaded && state.localPath != null)
+              if (isDownloaded && localPath != null)
                 _SavePathCard(
                   surahName: surah.localizedName(context),
-                  localPath: state.localPath!,
+                  localPath: localPath,
                   isDark: isDark,
                   itemId: itemId,
                 ),
@@ -768,79 +809,6 @@ class _DownloadInviteCard extends StatelessWidget {
                   ),
                 ],
               ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// â•گâ•گ Download Progress â•گâ•گ
-class _DownloadProgressCard extends StatelessWidget {
-  final String surahName;
-  final double progress;
-  final VoidCallback onCancel;
-
-  const _DownloadProgressCard({
-    required this.surahName,
-    required this.progress,
-    required this.onCancel,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.orange.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.orange.withValues(alpha: 0.2)),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.downloading_rounded,
-                  size: 16, color: Colors.orange),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  context.tr.radioDownloadingSurah(surahName),
-                  style: GoogleFonts.cairo(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.orange,
-                  ),
-                ),
-              ),
-              Text(
-                '${(progress * 100).toInt()}%',
-                style: GoogleFonts.cairo(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: Colors.orange,
-                ),
-              ),
-              const SizedBox(width: 8),
-              GestureDetector(
-                onTap: onCancel,
-                child: const Icon(Icons.close_rounded,
-                    size: 16, color: Colors.orange),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(4),
-            child: LinearProgressIndicator(
-              value: progress > 0 ? progress : null,
-              backgroundColor: Colors.orange.withValues(alpha: 0.15),
-              valueColor: const AlwaysStoppedAnimation(Colors.orange),
-              minHeight: 4,
             ),
           ),
         ],

@@ -483,7 +483,7 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
                                     if (st == VideoDownloadStatus.downloading) {
                                       return OutlinedButton.icon(
                                         onPressed:
-                                            () => dl.cancelDownload(vidId),
+                                            () => dl.pauseDownload(vidId),
                                         icon: SizedBox(
                                           width: 14,
                                           height: 14,
@@ -503,6 +503,63 @@ class _VideoFeedScreenState extends State<VideoFeedScreen>
                                         style: OutlinedButton.styleFrom(
                                           side: const BorderSide(
                                             color: Colors.orange,
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                    if (st == VideoDownloadStatus.queued) {
+                                      return OutlinedButton.icon(
+                                        onPressed:
+                                            () => dl.cancelDownload(vidId),
+                                        icon: const Icon(
+                                          Icons.schedule_rounded,
+                                          size: 16,
+                                        ),
+                                        label: Text(
+                                          'في الانتظار',
+                                          style: GoogleFonts.cairo(
+                                            color: Colors.amberAccent,
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 12,
+                                          ),
+                                        ),
+                                        style: OutlinedButton.styleFrom(
+                                          side: const BorderSide(
+                                            color: Colors.amberAccent,
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                    if (st == VideoDownloadStatus.paused ||
+                                        st == VideoDownloadStatus.error) {
+                                      return OutlinedButton.icon(
+                                        onPressed:
+                                            () => dl.resumeDownload(vidId),
+                                        icon: Icon(
+                                          st == VideoDownloadStatus.error
+                                              ? Icons.refresh_rounded
+                                              : Icons.play_arrow_rounded,
+                                          size: 18,
+                                        ),
+                                        label: Text(
+                                          st == VideoDownloadStatus.error
+                                              ? context.tr.radioRetry
+                                              : 'استئناف',
+                                          style: GoogleFonts.cairo(
+                                            color:
+                                                st == VideoDownloadStatus.error
+                                                    ? Colors.redAccent
+                                                    : Colors.amberAccent,
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 12,
+                                          ),
+                                        ),
+                                        style: OutlinedButton.styleFrom(
+                                          side: BorderSide(
+                                            color:
+                                                st == VideoDownloadStatus.error
+                                                    ? Colors.redAccent
+                                                    : Colors.amberAccent,
                                           ),
                                         ),
                                       );

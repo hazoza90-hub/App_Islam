@@ -3,7 +3,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/data/recitation_categories_data.dart';
@@ -16,8 +15,9 @@ import 'package:islamic_app/screens/radio/widgets_recitation_surahs_screen/theme
 import 'package:islamic_app/screens/radio/widgets_recitation_surahs_screen/theme/rs_shapes.dart';
 import 'package:provider/provider.dart';
 
+import '../models/download_progress_info.dart';
 import '../services/Radio_Intillegence.dart';
-import '../widgets_recitations_screen/models/downloadable_item.dart';
+import '../widgets/unified_download_progress_card.dart';
 
 class RsSurahTile extends StatelessWidget {
   final SurahModel surah;
@@ -55,35 +55,22 @@ class RsSurahTile extends StatelessWidget {
       itemId = ItemDownloadService.itemIdFromRecitationItem(tempItem);
     }
 
-    return Selector<ItemDownloadService, _RsDownloadState>(
-      selector: (_, service) {
-        if (itemId == null) {
-          return const _RsDownloadState(
-            isDownloaded: false,
-            isDownloading: false,
-            localPath: null,
-          );
-        }
-
-        return _RsDownloadState(
-          isDownloaded: service.isDownloaded(itemId),
-          isDownloading:
-          service.getStatus(itemId) == ItemDownloadStatus.downloading,
-          localPath: service.getLocalPath(itemId),
-        );
-      },
-      builder: (_, downloadState, __) {
-        final actuallyDownloaded =
-            isDownloaded || downloadState.isDownloaded;
-        final expectedUrl = actuallyDownloaded
-            ? (downloadState.localPath ?? '')
-            : (surahUrl ?? '');
+    return Consumer<ItemDownloadService>(
+      builder: (_, service, __) {
+        final info = itemId != null ? service.getProgressInfo(itemId) : null;
+        final isItemDownloaded = itemId != null && service.isDownloaded(itemId);
+        final localPath = itemId != null ? service.getLocalPath(itemId) : null;
+        final trackedInfo =
+            (info != null && info.isTrackedActive) ? info : null;
+        final actuallyDownloaded = isDownloaded || isItemDownloaded;
+        final expectedUrl =
+            actuallyDownloaded ? (localPath ?? '') : (surahUrl ?? '');
 
         return Selector<RadioIntillegence, _RsPlaybackState>(
           selector: (_, radio) {
             final isCurrent =
                 expectedUrl.isNotEmpty &&
-                    radio.currentStation?.url == expectedUrl;
+                radio.currentStation?.url == expectedUrl;
 
             return _RsPlaybackState(
               isCurrent: isCurrent,
@@ -96,19 +83,17 @@ class RsSurahTile extends StatelessWidget {
               onTap: () async {
                 final coordinator = context.read<AudioCoordinator>();
 
-                // ✅ شغّل أولاً (فوري الآن بعد إصلاح _runSwitch)
                 unawaited(
                   coordinator.playSurahTrack(
                     station: station,
                     surahNumber: surah.number,
                     isLocal: actuallyDownloaded,
-                    localPath: downloadState.localPath,
+                    localPath: localPath,
                   ),
                 );
 
                 if (!context.mounted) return;
 
-                // ✅ ثم افتح الشاشة
                 Navigator.push(
                   context,
                   MaterialPageRoute(
@@ -134,22 +119,48 @@ class RsSurahTile extends StatelessWidget {
                   cardColor: cardColor,
                   primary: primary,
                 ),
-                child: Row(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    _buildSurahNumber(context, playbackState.isCurrent),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _buildSurahInfo(
-                        context,
-                        playbackState.isCurrent,
+                    Row(
+                      children: [
+                        _buildSurahNumber(context, playbackState.isCurrent),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _buildSurahInfo(
+                            context,
+                            playbackState.isCurrent,
+                          ),
+                        ),
+                        _buildActions(
+                          context: context,
+                          service: service,
+                          itemId: itemId,
+                          playbackState: playbackState,
+                          isActuallyDownloaded: actuallyDownloaded,
+                          localPath: localPath,
+                          trackedInfo: trackedInfo,
+                        ),
+                      ],
+                    ),
+                    if (trackedInfo != null && itemId != null) ...[
+                      const SizedBox(height: 8),
+                      Builder(
+                        builder: (_) {
+                          final activeId = itemId!;
+                          return UnifiedDownloadProgressCard(
+                            info: trackedInfo,
+                            primary: primary,
+                            showTitle: false,
+                            compact: true,
+                            forceDark: isDark,
+                            onPause: () => service.pauseDownload(activeId),
+                            onResume: () => service.resumeDownload(activeId),
+                            onCancel: () => service.cancelDownload(activeId),
+                          );
+                        },
                       ),
-                    ),
-                    _buildActions(
-                      context: context,
-                      playbackState: playbackState,
-                      isActuallyDownloaded: actuallyDownloaded,
-                      localPath: downloadState.localPath,
-                    ),
+                    ],
                   ],
                 ),
               ),
@@ -211,14 +222,17 @@ class RsSurahTile extends StatelessWidget {
 
   Widget _buildActions({
     required BuildContext context,
+    required ItemDownloadService service,
+    required String? itemId,
     required _RsPlaybackState playbackState,
     required bool isActuallyDownloaded,
     required String? localPath,
+    required DownloadProgressInfo? trackedInfo,
   }) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (!isActuallyDownloaded)
+        if (!isActuallyDownloaded && trackedInfo == null)
           GestureDetector(
             onTap: () => _downloadSurah(context),
             child: Container(
@@ -245,6 +259,35 @@ class RsSurahTile extends StatelessWidget {
                     ),
                   ),
                 ],
+              ),
+            ),
+          )
+        else if (trackedInfo != null && itemId != null)
+          GestureDetector(
+            onTap: () {
+              if (trackedInfo.isDownloading || trackedInfo.isQueued) {
+                service.pauseDownload(itemId);
+              } else {
+                service.resumeDownload(itemId);
+              }
+            },
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color:
+                    (trackedInfo.isError ? Colors.redAccent : Colors.orange)
+                        .withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                trackedInfo.isDownloading && trackedInfo.hasKnownTotal
+                    ? '${trackedInfo.percent}%'
+                    : DownloadProgressInfo.statusLabel(trackedInfo.status),
+                style: GoogleFonts.cairo(
+                  fontSize: RsSizes.downloadBtnLabelSize,
+                  fontWeight: FontWeight.w700,
+                  color: trackedInfo.isError ? Colors.redAccent : Colors.orange,
+                ),
               ),
             ),
           ),
@@ -355,29 +398,6 @@ class RsSurahTile extends StatelessWidget {
       ),
     );
   }
-}
-
-class _RsDownloadState {
-  final bool isDownloaded;
-  final bool isDownloading;
-  final String? localPath;
-
-  const _RsDownloadState({
-    required this.isDownloaded,
-    required this.isDownloading,
-    required this.localPath,
-  });
-
-  @override
-  bool operator ==(Object other) {
-    return other is _RsDownloadState &&
-        other.isDownloaded == isDownloaded &&
-        other.isDownloading == isDownloading &&
-        other.localPath == localPath;
-  }
-
-  @override
-  int get hashCode => Object.hash(isDownloaded, isDownloading, localPath);
 }
 
 class _RsPlaybackState {

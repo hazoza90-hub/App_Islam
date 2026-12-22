@@ -60,6 +60,75 @@ class RecItemDownloadButton extends StatelessWidget {
           onTap: () => _handleTap(context, service, itemId, status),
         );
 
+    // â•گâ•گ ظپظٹ ط§ظ„ط§ظ†طھط¸ط§ط± â•گâ•گ
+      case ItemDownloadStatus.queued:
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: Colors.blueGrey.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: Colors.blueGrey.withValues(alpha: 0.3)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.schedule_rounded,
+                size: 12,
+                color: Colors.blueGrey,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                'في الانتظار',
+                style: GoogleFonts.cairo(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.blueGrey,
+                ),
+              ),
+              const SizedBox(width: 4),
+              GestureDetector(
+                onTap: () => service.cancelDownload(itemId),
+                child: const Icon(
+                  Icons.close_rounded,
+                  size: 12,
+                  color: Colors.blueGrey,
+                ),
+              ),
+            ],
+          ),
+        );
+
+    // â•گâ•گ ظ…طھظˆظ‚ظپ ظ…ط¤ظ‚طھط§ظ‹ â•گâ•گ
+      case ItemDownloadStatus.paused:
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: Colors.amber.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: Colors.amber.withValues(alpha: 0.3)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.play_arrow_rounded,
+                size: 13,
+                color: Colors.amber,
+              ),
+              const SizedBox(width: 3),
+              Text(
+                progress > 0 ? 'استئناف ${(progress * 100).toInt()}%' : 'استئناف',
+                style: GoogleFonts.cairo(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.amber,
+                ),
+              ),
+            ],
+          ),
+        );
+
     // â•گâ•گ ط¬ط§ط±ظٹ ط§ظ„طھط­ظ…ظٹظ„ â•گâ•گ
       case ItemDownloadStatus.downloading:
         return Container(
@@ -93,6 +162,15 @@ class RecItemDownloadButton extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 4),
+              GestureDetector(
+                onTap: () => service.pauseDownload(itemId),
+                child: const Icon(
+                  Icons.pause_rounded,
+                  size: 12,
+                  color: Colors.orange,
+                ),
+              ),
+              const SizedBox(width: 2),
               GestureDetector(
                 onTap: () => service.cancelDownload(itemId),
                 child: const Icon(
@@ -174,11 +252,17 @@ class RecItemDownloadButton extends StatelessWidget {
       ) {
     switch (status) {
       case ItemDownloadStatus.notDownloaded:
-      case ItemDownloadStatus.error:
         _showDownloadConfirm(context, service);
         break;
-      case ItemDownloadStatus.downloading:
+      case ItemDownloadStatus.error:
+      case ItemDownloadStatus.paused:
+        service.resumeDownload(itemId);
+        break;
+      case ItemDownloadStatus.queued:
         service.cancelDownload(itemId);
+        break;
+      case ItemDownloadStatus.downloading:
+        service.pauseDownload(itemId);
         break;
       case ItemDownloadStatus.downloaded:
         _showDownloadedOptions(context, service, itemId);
@@ -331,7 +415,7 @@ class RecItemDownloadButton extends StatelessWidget {
             GestureDetector(
               onTap: () {
                 Navigator.pop(context);
-                service.deleteDownload(itemId);
+                _confirmDelete(context, service, itemId);
               },
               child: Container(
                 width: double.infinity,
@@ -366,6 +450,63 @@ class RecItemDownloadButton extends StatelessWidget {
             const SizedBox(height: 8),
           ],
         ),
+      ),
+    );
+  }
+
+  void _confirmDelete(
+    BuildContext context,
+    ItemDownloadService service,
+    String itemId,
+  ) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: RecColors.cardBackground(context),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+        ),
+        title: Text(
+          context.tr.radioDeleteDownload,
+          style: GoogleFonts.cairo(
+            fontWeight: FontWeight.w800,
+            color: RecColors.textPrimary(context),
+          ),
+        ),
+        content: Text(
+          context.tr.radioDeleteItemConfirm(item.title),
+          style: GoogleFonts.cairo(
+            color: RecColors.textSecondary(context),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(
+              context.tr.cancel,
+              style: GoogleFonts.cairo(color: Colors.grey),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              service.deleteDownload(itemId);
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.red,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            child: Text(
+              context.tr.radioDelete,
+              style: GoogleFonts.cairo(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

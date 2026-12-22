@@ -20,7 +20,9 @@ import 'package:islamic_app/screens/prayer/more/services/adhan_image_preload_ser
 import 'package:islamic_app/screens/prayer/more/services/radio_services.dart';
 import 'package:islamic_app/screens/radio/data/radio_data.dart';
 import 'package:islamic_app/screens/radio/data/recitation_categories_data.dart';
+import 'package:islamic_app/screens/radio/downloads_hub_screen.dart';
 import 'package:islamic_app/screens/radio/services/audio_coordinator.dart';
+import 'package:islamic_app/screens/radio/services/download_notification_service.dart';
 import 'package:islamic_app/screens/radio/services/listening_history_service.dart';
 import 'package:islamic_app/screens/radio/widgets/cached_image_widget.dart';
 import 'package:islamic_app/screens/radio/video/services/direct_video_player_session.dart';
@@ -345,6 +347,8 @@ class _AppBootstrapState extends State<AppBootstrap>
     super.initState();
     // التسجيل قبل بناء MaterialApp يضمن اعتراض زر الرجوع قبل Navigator
     WidgetsBinding.instance.addObserver(this);
+    DownloadNotificationService().onOpenDownloadsTap =
+        _openDownloadsHubFromNotification;
     _loadPrefs();
 
     _startupFuture = _initializeApp();
@@ -365,8 +369,38 @@ class _AppBootstrapState extends State<AppBootstrap>
 
   @override
   void dispose() {
+    if (DownloadNotificationService().onOpenDownloadsTap ==
+        _openDownloadsHubFromNotification) {
+      DownloadNotificationService().onOpenDownloadsTap = null;
+    }
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _openDownloadsHubFromNotification() {
+    final nav = navigatorKey.currentState;
+    if (nav == null) return;
+    // Minimize YouTube overlay if expanded so the Downloads Hub is visible immediately.
+    if (YouTubePlayerSession().isExpanded) {
+      YouTubePlayerSession().minimize();
+    }
+    var alreadyOnDownloadsHub = false;
+    nav.popUntil((route) {
+      if (route.settings.name == '/downloads_hub') {
+        alreadyOnDownloadsHub = true;
+      }
+      return true;
+    });
+    if (alreadyOnDownloadsHub) return;
+    nav.push(
+      MaterialPageRoute<void>(
+        settings: const RouteSettings(name: '/downloads_hub'),
+        builder:
+            (_) => DownloadsHubScreen(
+              primary: appColors[_selectedColorIndex],
+            ),
+      ),
+    );
   }
 
   @override

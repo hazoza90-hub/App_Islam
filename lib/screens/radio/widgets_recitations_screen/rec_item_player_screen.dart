@@ -10,7 +10,6 @@ import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/playlist_service.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:islamic_app/screens/radio/data/recitation_categories_data.dart';
-import 'package:islamic_app/screens/radio/widgets_recitations_screen/models/downloadable_item.dart';
 import 'package:islamic_app/screens/radio/models/radio_station.dart';
 import 'package:islamic_app/screens/radio/services/audio_coordinator.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/item_download_service.dart';
@@ -21,6 +20,7 @@ import 'package:provider/provider.dart';
 
 import '../../channels/services/channels_prefetch_service.dart';
 import '../data/radio_data.dart';
+import '../models/download_progress_info.dart';
 import '../video/audio_video_swiper.dart';
 import '../video/services/direct_video_player_session.dart';
 import '../video/services/playback_position_service.dart';
@@ -31,6 +31,7 @@ import '../video/services/video_size_service.dart';
 import '../video/services/youtube_player_session.dart';
 import '../widgets/cached_image_widget.dart';
 import '../widgets/global_radio_mini_bar.dart';
+import '../widgets/unified_download_progress_card.dart';
 import 'models/playlist_model.dart';
 import 'services/duration_cache_service.dart';
 
@@ -3128,36 +3129,159 @@ class _RecItemPlayerScreenState extends State<RecItemPlayerScreen>
   // â•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گâ•گ
 
   Widget _buildDownloadSection(bool isTablet) {
-    final itemId =
-    ItemDownloadService.itemIdFromRecitationItem(widget.item);
+    final audioUrl = widget.item.audioUrl?.trim() ?? '';
+    final videoUrl = (widget.videoUrl ?? widget.item.videoUrl)?.trim() ?? '';
+    final videoSource = widget.videoSource ?? widget.item.videoSource;
+
+    final isSharedMp4 = DownloadProgressInfo.isSharedMp4Media(
+      audioUrl: audioUrl,
+      videoUrl: videoUrl,
+      videoSource: videoSource,
+    );
+    final hasDirectVideo =
+        videoUrl.isNotEmpty &&
+        videoSource != VideoSource.youtube &&
+        VideoCacheManager.isNetworkUrl(videoUrl);
+
+    // Case 1: Shared .mp4 URL -> route exclusively through VideoDownloadService
+    if (isSharedMp4) {
+      final targetUrl =
+          (hasDirectVideo && videoUrl.isNotEmpty) ? videoUrl : audioUrl;
+      if (targetUrl.isEmpty) return const SizedBox.shrink();
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: _VideoDownloadSectionCard(
+          url: targetUrl,
+          title: widget.item.title,
+          subtitle: widget.item.subtitle,
+          label: 'تحميل المقطع (صوت + فيديو)',
+          primary: widget.primary,
+          onConfirmDelete: (videoDl, videoId) => _confirmVideoDelete(videoDl, videoId),
+        ),
+      );
+    }
+
+    // Case 2: Distinct audioUrl + direct non-YouTube videoUrl
+    if (audioUrl.isNotEmpty && hasDirectVideo && audioUrl != videoUrl) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _buildAudioDownloadBlock(
+              isTablet,
+              customHint: 'تحميل الصوت فقط',
+            ),
+            const SizedBox(height: 10),
+            _VideoDownloadSectionCard(
+              url: videoUrl,
+              title: widget.item.title,
+              subtitle: widget.item.subtitle,
+              label: 'تحميل الفيديو',
+              primary: widget.primary,
+              onConfirmDelete:
+                  (videoDl, videoId) => _confirmVideoDelete(videoDl, videoId),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // Case 3: Audio-only item
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 24),
+      child: _buildAudioDownloadBlock(isTablet),
+    );
+  }
+
+  Widget _buildAudioDownloadBlock(bool isTablet, {String? customHint}) {
+    final itemId = ItemDownloadService.itemIdFromRecitationItem(widget.item);
 
     return Consumer<ItemDownloadService>(
       builder: (_, service, __) {
         final isDownloaded = service.isDownloaded(itemId);
         final localPath = service.getLocalPath(itemId);
+        final info = service.getProgressInfo(itemId);
+        final trackedInfo =
+            (info != null && info.isTrackedActive) ? info : null;
 
-        return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // â•گâ•گ ط¥ط°ط§ ط£ظˆظ†ظ„ط§ظٹظ† ظˆط؛ظٹط± ظ…ط­ظ…ظ‘ظ„: ط§ط¹ط±ط¶ ط¯ط¹ظˆط© ظ„ظ„طھط­ظ…ظٹظ„ â•گâ•گ
-                if (!widget.isLocal && !isDownloaded) ...[
-                  _AudioDownloadInvite(
-                    item: widget.item,
-                    primary: widget.primary,
-                    isTablet: isTablet,
-                  ),
-                ],
-
-              // â•گâ•گ ظ…ط­ظ…ظ‘ظ„: ط§ط¹ط±ط¶ ظ…ط³ط§ط± ط§ظ„ط­ظپط¸ â•گâ•گ
-              if (isDownloaded && localPath != null) ...[
-                _buildSavePath(localPath, service, itemId, isTablet),
-              ],
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (trackedInfo != null) ...[
+              UnifiedDownloadProgressCard(
+                info: trackedInfo,
+                primary: widget.primary,
+                onPause: () => service.pauseDownload(itemId),
+                onResume: () => service.resumeDownload(itemId),
+                onCancel: () => service.cancelDownload(itemId),
+              ),
+            ] else if (!widget.isLocal && !isDownloaded) ...[
+              _AudioDownloadInvite(
+                item: widget.item,
+                primary: widget.primary,
+                isTablet: isTablet,
+                customLabel: customHint,
+              ),
             ],
-          ),
+
+            if (isDownloaded && localPath != null) ...[
+              _buildSavePath(localPath, service, itemId, isTablet),
+            ],
+          ],
         );
       },
+    );
+  }
+
+  void _confirmVideoDelete(VideoDownloadService videoDl, String videoId) {
+    showDialog<void>(
+      context: context,
+      builder: (_) => AlertDialog(
+        backgroundColor: RecColors.cardBackground(context),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+        ),
+        title: Text(
+          context.tr.radioDeleteDownload,
+          style: GoogleFonts.cairo(
+            fontWeight: FontWeight.w800,
+            color: RecColors.textPrimary(context),
+          ),
+        ),
+        content: Text(
+          context.tr.radioDeleteVideoConfirm,
+          style: GoogleFonts.cairo(color: RecColors.textSecondary(context)),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(
+              context.tr.cancel,
+              style: GoogleFonts.cairo(color: Colors.grey),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              Navigator.pop(context);
+              videoDl.deleteDownload(videoId);
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.red,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            child: Text(
+              context.tr.radioDelete,
+              style: GoogleFonts.cairo(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -3419,11 +3543,13 @@ class _AudioDownloadInvite extends StatefulWidget {
   final RecitationItem item;
   final Color primary;
   final bool isTablet;
+  final String? customLabel;
 
   const _AudioDownloadInvite({
     required this.item,
     required this.primary,
     required this.isTablet,
+    this.customLabel,
   });
 
   @override
@@ -3547,7 +3673,7 @@ class _AudioDownloadInviteState extends State<_AudioDownloadInvite> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  context.tr.radioDownloadItemOfflineHint,
+                  widget.customLabel ?? context.tr.radioDownloadItemOfflineHint,
                   style: GoogleFonts.cairo(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
@@ -3586,6 +3712,207 @@ class _AudioDownloadInviteState extends State<_AudioDownloadInvite> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _VideoDownloadSectionCard extends StatelessWidget {
+  final String url;
+  final String title;
+  final String subtitle;
+  final String label;
+  final Color primary;
+  final void Function(VideoDownloadService service, String videoId)
+  onConfirmDelete;
+
+  const _VideoDownloadSectionCard({
+    required this.url,
+    required this.title,
+    required this.subtitle,
+    required this.label,
+    required this.primary,
+    required this.onConfirmDelete,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final videoId = VideoDownloadService.videoIdFromUrl(url);
+
+    return Consumer<VideoDownloadService>(
+      builder: (_, videoDl, __) {
+        final info = videoDl.getProgressInfo(videoId);
+        final isDownloaded = videoDl.isDownloaded(videoId);
+        final trackedInfo =
+            (info != null && info.isTrackedActive) ? info : null;
+
+        if (trackedInfo != null) {
+          return UnifiedDownloadProgressCard(
+            info: trackedInfo,
+            primary: primary,
+            onPause: () => videoDl.pauseDownload(videoId),
+            onResume: () => videoDl.resumeDownload(videoId),
+            onCancel: () => videoDl.cancelDownload(videoId),
+          );
+        }
+
+        if (isDownloaded) {
+          return Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.green.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: Colors.green.withValues(alpha: 0.2)),
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.download_done_rounded,
+                  color: Colors.green,
+                  size: 18,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'محفوظ على الجهاز (MP4)',
+                        style: GoogleFonts.cairo(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.green,
+                        ),
+                      ),
+                      FutureBuilder<String>(
+                        future: videoDl.getFileSize(videoId),
+                        builder: (_, snap) => Text(
+                          snap.data ?? '...',
+                          style: GoogleFonts.cairo(
+                            fontSize: 10.5,
+                            color: Colors.green.withValues(alpha: 0.75),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                GestureDetector(
+                  onTap: () => onConfirmDelete(videoDl, videoId),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.red.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.delete_rounded,
+                          color: Colors.red,
+                          size: 13,
+                        ),
+                        const SizedBox(width: 3),
+                        Text(
+                          context.tr.radioDelete,
+                          style: GoogleFonts.cairo(
+                            fontSize: 10,
+                            color: Colors.red,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+
+        final cachedSize = VideoSizeService().getCachedSizeSync(url);
+        return Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: primary.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: primary.withValues(alpha: 0.2)),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.video_library_rounded, color: primary, size: 20),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      label,
+                      style: GoogleFonts.cairo(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: RecColors.textPrimary(context),
+                      ),
+                    ),
+                    Text(
+                      cachedSize != null
+                          ? '${context.tr.radioSizeLabel}: ${VideoSizeService.formatBytes(cachedSize)}'
+                          : 'MP4 للاستماع والمشاهدة بدون إنترنت',
+                      style: GoogleFonts.cairo(
+                        fontSize: 10,
+                        color: RecColors.textSecondary(context),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              GestureDetector(
+                onTap: () {
+                  videoDl.downloadVideo(
+                    videoUrl: url,
+                    title: title,
+                    subtitle: subtitle,
+                  );
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: primary.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: primary.withValues(alpha: 0.3)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.download_rounded, size: 14, color: primary),
+                      const SizedBox(width: 4),
+                      Text(
+                        context.tr.radioDownloadBtn,
+                        style: GoogleFonts.cairo(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: primary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

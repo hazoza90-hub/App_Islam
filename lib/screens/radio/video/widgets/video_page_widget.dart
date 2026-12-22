@@ -7,6 +7,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:provider/provider.dart';
 import '../../data/recitation_categories_data.dart';
+import '../../widgets/unified_download_progress_card.dart';
 import '../services/smart_video_controller.dart';
 import '../services/video_download_service.dart';
 import '../services/video_size_service.dart';
@@ -745,9 +746,9 @@ class VideoPageWidgetState extends State<VideoPageWidget> {
                             color: Colors.orange,
                           ),
                           GestureDetector(
-                            onTap: () => dl.cancelDownload(vid),
+                            onTap: _showDownloadSheet,
                             child: const Icon(
-                              Icons.close_rounded,
+                              Icons.pause_rounded,
                               color: Colors.white,
                               size: 16,
                             ),
@@ -764,6 +765,33 @@ class VideoPageWidgetState extends State<VideoPageWidget> {
                       ),
                     ),
                   ],
+                );
+              }
+              if (st == VideoDownloadStatus.queued) {
+                return _SideBtn(
+                  size: s,
+                  icon: Icons.schedule_rounded,
+                  label: 'انتظار',
+                  color: Colors.amberAccent,
+                  onTap: _showDownloadSheet,
+                );
+              }
+              if (st == VideoDownloadStatus.paused) {
+                return _SideBtn(
+                  size: s,
+                  icon: Icons.play_arrow_rounded,
+                  label: 'استئناف',
+                  color: Colors.amberAccent,
+                  onTap: _showDownloadSheet,
+                );
+              }
+              if (st == VideoDownloadStatus.error) {
+                return _SideBtn(
+                  size: s,
+                  icon: Icons.refresh_rounded,
+                  label: 'إعادة',
+                  color: Colors.redAccent,
+                  onTap: _showDownloadSheet,
                 );
               }
               return _SideBtn(
@@ -876,7 +904,6 @@ class _DownloadSheetState extends State<_DownloadSheet> {
       child: Consumer<VideoDownloadService>(
         builder: (_, dl, __) {
           final st = dl.getStatus(widget.videoId);
-          final pr = dl.getProgress(widget.videoId);
           return Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -952,21 +979,16 @@ class _DownloadSheetState extends State<_DownloadSheet> {
                 ),
               ),
               const SizedBox(height: 16),
-              if (st == VideoDownloadStatus.downloading) ...[
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: LinearProgressIndicator(
-                    value: pr > 0 ? pr : null,
-                    backgroundColor: Colors.white12,
-                    valueColor: AlwaysStoppedAnimation(widget.primary),
-                    minHeight: 5,
-                  ),
+              if (dl.getProgressInfo(widget.videoId)?.isTrackedActive == true) ...[
+                UnifiedDownloadProgressCard(
+                  info: dl.getProgressInfo(widget.videoId)!,
+                  primary: widget.primary,
+                  showTitle: false,
+                  forceDark: true,
+                  onPause: () => dl.pauseDownload(widget.videoId),
+                  onResume: () => dl.resumeDownload(widget.videoId),
+                  onCancel: () => dl.cancelDownload(widget.videoId),
                 ),
-                const SizedBox(height: 8),
-                _btn(context.tr.cancel, Icons.close_rounded, Colors.red, () {
-                  dl.cancelDownload(widget.videoId);
-                  Navigator.pop(context);
-                }),
               ] else if (st == VideoDownloadStatus.downloaded) ...[
                 Container(
                   width: double.infinity,
@@ -999,10 +1021,7 @@ class _DownloadSheetState extends State<_DownloadSheet> {
                   context.tr.radioDelete,
                   Icons.delete_rounded,
                   Colors.red,
-                  () {
-                    dl.deleteDownload(widget.videoId);
-                    Navigator.pop(context);
-                  },
+                  () => _confirmDelete(context, dl),
                 ),
               ] else
                 _btn(
@@ -1013,8 +1032,9 @@ class _DownloadSheetState extends State<_DownloadSheet> {
                     dl.downloadVideo(
                       videoUrl: widget.videoUrl,
                       title: widget.item.title,
+                      subtitle: widget.item.subtitle,
                     );
-                    Navigator.pop(context);
+                    // لا نُغلق النافذة ليظهر شريط التقدم فوراً
                   },
                   filled: true,
                 ),
@@ -1022,6 +1042,51 @@ class _DownloadSheetState extends State<_DownloadSheet> {
             ],
           );
         },
+      ),
+    );
+  }
+
+  void _confirmDelete(BuildContext context, VideoDownloadService dl) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF151C28),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text(
+          context.tr.radioDeleteDownload,
+          style: GoogleFonts.cairo(
+            fontWeight: FontWeight.w800,
+            color: Colors.white,
+          ),
+        ),
+        content: Text(
+          context.tr.radioDeleteVideoConfirm,
+          style: GoogleFonts.cairo(color: Colors.white70),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(
+              context.tr.cancel,
+              style: GoogleFonts.cairo(color: Colors.grey),
+            ),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () {
+              Navigator.pop(ctx);
+              dl.deleteDownload(widget.videoId);
+              if (mounted) Navigator.pop(context);
+            },
+            child: Text(
+              context.tr.radioDelete,
+              style: GoogleFonts.cairo(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -1,11 +1,11 @@
 ﻿// lib/screens/radio/widgets_recitations_screen/rec_sub_items_download_screen.dart
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:islamic_app/languages/app_localizations.dart';
 import 'package:islamic_app/screens/radio/data/recitation_categories_data.dart';
-import 'package:islamic_app/screens/radio/widgets_recitations_screen/models/downloadable_item.dart';
+import 'package:islamic_app/screens/radio/models/download_progress_info.dart';
+import 'package:islamic_app/screens/radio/widgets/unified_download_progress_card.dart';
 import 'package:islamic_app/screens/radio/widgets_recitations_screen/services/item_download_service.dart';
 import 'package:provider/provider.dart';
 
@@ -76,11 +76,10 @@ class _RecSubItemsDownloadScreenState
               ),
             ),
 
-            Selector<ItemDownloadService, _SubDownloadsSnapshot>(
-              selector: (_, service) {
+            Consumer<ItemDownloadService>(
+              builder: (_, service, __) {
                 final downloadedIndices = <int>{};
-                final downloadingIndices = <int>{};
-                final progressByIndex = <int, double>{};
+                final trackedByIndex = <int, DownloadProgressInfo>{};
 
                 for (final entry in _itemIdsByIndex.entries) {
                   final index = entry.key;
@@ -89,29 +88,25 @@ class _RecSubItemsDownloadScreenState
                   if (service.isDownloaded(itemId)) {
                     downloadedIndices.add(index);
                   }
-
-                  final status = service.getStatus(itemId);
-                  if (status == ItemDownloadStatus.downloading) {
-                    downloadingIndices.add(index);
-                    progressByIndex[index] = service.getProgress(itemId);
+                  final info = service.getProgressInfo(itemId);
+                  if (info != null && info.isTrackedActive) {
+                    trackedByIndex[index] = info;
                   }
                 }
 
-                return _SubDownloadsSnapshot(
+                final snapshot = _SubDownloadsSnapshot(
                   downloadedIndices: downloadedIndices,
-                  downloadingIndices: downloadingIndices,
-                  progressByIndex: progressByIndex,
+                  trackedByIndex: trackedByIndex,
                 );
-              },
-              builder: (_, snapshot, __) {
+
                 return Column(
                   children: [
                     SizedBox(height: safePadding.top),
                     _buildAppBar(),
                     _buildParentInfo(snapshot),
                     _buildQuickSelect(snapshot),
-                    Expanded(child: _buildItemsList(snapshot)),
-                    _buildDownloadButton(snapshot),
+                    Expanded(child: _buildItemsList(snapshot, service)),
+                    _buildDownloadButton(snapshot, service),
                   ],
                 );
               },
@@ -289,7 +284,7 @@ class _RecSubItemsDownloadScreenState
               setState(() {
                 for (int i = 0; i < _subItems.length; i++) {
                   if (!snapshot.downloadedIndices.contains(i) &&
-                      !snapshot.downloadingIndices.contains(i)) {
+                      !snapshot.trackedByIndex.containsKey(i)) {
                     _selectedIndices.add(i);
                   }
                 }
@@ -344,7 +339,10 @@ class _RecSubItemsDownloadScreenState
     );
   }
 
-  Widget _buildItemsList(_SubDownloadsSnapshot snapshot) {
+  Widget _buildItemsList(
+    _SubDownloadsSnapshot snapshot,
+    ItemDownloadService service,
+  ) {
     return ListView.builder(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
       itemCount: _subItems.length,
@@ -352,14 +350,14 @@ class _RecSubItemsDownloadScreenState
       addRepaintBoundaries: true,
       itemBuilder: (_, i) {
         final sub = _subItems[i];
+        final itemId = _itemIdsByIndex[i]!;
         final isDownloaded = snapshot.downloadedIndices.contains(i);
-        final isDownloading = snapshot.downloadingIndices.contains(i);
-        final progress = snapshot.progressByIndex[i] ?? 0;
+        final trackedInfo = snapshot.trackedByIndex[i];
         final isSelected = _selectedIndices.contains(i);
 
         return GestureDetector(
           onTap: () {
-            if (isDownloaded || isDownloading) return;
+            if (isDownloaded || trackedInfo != null) return;
             setState(() {
               if (isSelected) {
                 _selectedIndices.remove(i);
@@ -470,44 +468,16 @@ class _RecSubItemsDownloadScreenState
                     ),
                   ],
                 ),
-                if (isDownloading) ...[
+                if (trackedInfo != null) ...[
                   const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(3),
-                          child: LinearProgressIndicator(
-                            value: progress > 0 ? progress : null,
-                            backgroundColor:
-                            RecColors.primary(widget.primary, 0.1),
-                            valueColor:
-                            AlwaysStoppedAnimation(widget.primary),
-                            minHeight: 4,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        progress > 0 ? '${(progress * 100).toInt()}%' : '...',
-                        style: GoogleFonts.cairo(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          color: widget.primary,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      GestureDetector(
-                        onTap: () => context
-                            .read<ItemDownloadService>()
-                            .cancelDownload(_itemIdsByIndex[i]!),
-                        child: const Icon(
-                          Icons.close_rounded,
-                          size: 14,
-                          color: Colors.red,
-                        ),
-                      ),
-                    ],
+                  UnifiedDownloadProgressCard(
+                    info: trackedInfo,
+                    primary: widget.primary,
+                    showTitle: false,
+                    compact: true,
+                    onPause: () => service.pauseDownload(itemId),
+                    onResume: () => service.resumeDownload(itemId),
+                    onCancel: () => service.cancelDownload(itemId),
                   ),
                 ],
               ],
@@ -518,14 +488,26 @@ class _RecSubItemsDownloadScreenState
     );
   }
 
-  Widget _buildDownloadButton(_SubDownloadsSnapshot snapshot) {
+  Widget _buildDownloadButton(
+    _SubDownloadsSnapshot snapshot,
+    ItemDownloadService service,
+  ) {
     final actualSelected = _selectedIndices
         .where((i) =>
-    !snapshot.downloadedIndices.contains(i) &&
-        !snapshot.downloadingIndices.contains(i))
+            !snapshot.downloadedIndices.contains(i) &&
+            !snapshot.trackedByIndex.containsKey(i))
         .length;
 
-    final anyDownloading = snapshot.downloadingIndices.isNotEmpty;
+    final trackedList = snapshot.trackedByIndex.values.toList();
+    final trackedIds = snapshot.trackedByIndex.keys
+        .map((i) => _itemIdsByIndex[i]!)
+        .toSet();
+    final hasBatch = trackedList.isNotEmpty;
+    final hasRunning = trackedList.any((t) => t.isDownloading || t.isQueued);
+    final activeTask = trackedList.cast<DownloadProgressInfo?>().firstWhere(
+      (t) => t!.isDownloading,
+      orElse: () => trackedList.isNotEmpty ? trackedList.first : null,
+    );
 
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
@@ -541,41 +523,87 @@ class _RecSubItemsDownloadScreenState
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (actualSelected > 0 && !anyDownloading) ...[
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: RecColors.primary(widget.primary, 0.06),
-                borderRadius: BorderRadius.circular(12),
+          if (hasBatch) ...[
+            if (activeTask != null) ...[
+              UnifiedDownloadProgressCard(
+                info: activeTask,
+                primary: widget.primary,
+                compact: true,
+                onPause:
+                    hasRunning
+                        ? () => service.pauseAll(onlyIds: trackedIds)
+                        : null,
+                onResume:
+                    !hasRunning
+                        ? () => service.resumeAll(onlyIds: trackedIds)
+                        : null,
+                onCancel: () => service.cancelAll(onlyIds: trackedIds),
               ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
-                children: [
-                  _summaryItem(
-                    context.tr.radioWillDownload,
-                    context.tr.radioRecitationsCount(actualSelected),
-                    widget.primary,
+              const SizedBox(height: 8),
+            ],
+            Row(
+              children: [
+                Expanded(
+                  child: _actionBtn(
+                    label:
+                        hasRunning
+                            ? 'إيقاف الكل (${trackedList.length})'
+                            : 'استئناف الكل (${trackedList.length})',
+                    icon:
+                        hasRunning
+                            ? Icons.pause_rounded
+                            : Icons.play_arrow_rounded,
+                    color: hasRunning ? Colors.orange : widget.primary,
+                    onTap: () {
+                      if (hasRunning) {
+                        service.pauseAll(onlyIds: trackedIds);
+                      } else {
+                        service.resumeAll(onlyIds: trackedIds);
+                      }
+                    },
                   ),
-                ],
-              ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _actionBtn(
+                    label: 'إلغاء الكل',
+                    icon: Icons.close_rounded,
+                    color: Colors.red,
+                    onTap: () => service.cancelAll(onlyIds: trackedIds),
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 10),
+            if (actualSelected > 0) const SizedBox(height: 8),
           ],
-          if (anyDownloading)
-            _actionBtn(
-              label: context.tr.radioDownloadingEllipsis,
-              icon: Icons.hourglass_top_rounded,
-              color: Colors.orange,
-              onTap: () {},
-            )
-          else if (actualSelected > 0)
+          if (actualSelected > 0) ...[
+            if (!hasBatch) ...[
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: RecColors.primary(widget.primary, 0.06),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceAround,
+                  children: [
+                    _summaryItem(
+                      context.tr.radioWillDownload,
+                      context.tr.radioRecitationsCount(actualSelected),
+                      widget.primary,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
             _actionBtn(
               label: context.tr.radioDownloadNRecitations(actualSelected),
               icon: Icons.download_rounded,
               color: widget.primary,
               onTap: _startDownload,
-            )
-          else
+            ),
+          ] else if (!hasBatch)
             Container(
               height: 52,
               decoration: BoxDecoration(
@@ -679,29 +707,12 @@ class _RecSubItemsDownloadScreenState
 
 class _SubDownloadsSnapshot {
   final Set<int> downloadedIndices;
-  final Set<int> downloadingIndices;
-  final Map<int, double> progressByIndex;
+  final Map<int, DownloadProgressInfo> trackedByIndex;
 
   const _SubDownloadsSnapshot({
     required this.downloadedIndices,
-    required this.downloadingIndices,
-    required this.progressByIndex,
+    required this.trackedByIndex,
   });
-
-  @override
-  bool operator ==(Object other) {
-    return other is _SubDownloadsSnapshot &&
-        setEquals(other.downloadedIndices, downloadedIndices) &&
-        setEquals(other.downloadingIndices, downloadingIndices) &&
-        mapEquals(other.progressByIndex, progressByIndex);
-  }
-
-  @override
-  int get hashCode => Object.hash(
-    downloadedIndices.length,
-    downloadingIndices.length,
-    progressByIndex.length,
-  );
 }
 
 class _DlBgPainter extends CustomPainter {
